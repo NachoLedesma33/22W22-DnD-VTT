@@ -35,7 +35,7 @@ import { fileURLToPath } from 'node:url'
 import { platform } from 'node:os'
 import { pathToFileURL } from 'node:url'
 
-export const PUERTO_WEB = 5173
+export const PUERTO_WEB = Number(process.env.ROLEITO_TUNNEL_PORT || 5173)
 
 /** Donde se deja la URL publica del tunel, para que la app la sepa sola. */
 export const ARCHIVO_URL = join(

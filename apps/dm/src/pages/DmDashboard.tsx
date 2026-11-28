@@ -441,6 +441,7 @@ export default function DmDashboard() {
     // intervalo fijo (1 s) una red inestable martillaba el tunel, abriendo y
     // cerrando un socket cada segundo contra el peaje de Cloudflare.
     let wsAttempt = 0;
+    let openedAt = 0;
     const wsUrl = '/api'.replace(/^http/, 'ws') + `/ws/campaigns/${campaignId}`;
 
     const connectWs = () => {
@@ -453,6 +454,7 @@ export default function DmDashboard() {
         wsOpenRef.current = true;
         setWsLive(true);
         wsAttempt = 0;
+        openedAt = Date.now();
       };
       sock.onmessage = async (ev) => {
         if (cancelled) return;
@@ -520,8 +522,10 @@ export default function DmDashboard() {
         if (ws === sock) ws = null;
         wsOpenRef.current = false;
         setWsLive(false);
+        const stable = openedAt > 0 && Date.now() - openedAt > 5000;
+        openedAt = 0;
+        wsAttempt = stable ? 0 : wsAttempt + 1;
         reconnectTimer = window.setTimeout(connectWs, wsReconnectDelay(wsAttempt));
-        wsAttempt += 1;
       };
       sock.onerror = () => {
         if (ws === sock) sock.close();

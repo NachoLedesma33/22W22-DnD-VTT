@@ -280,12 +280,14 @@ WS_MAX_MESSAGE_BYTES = int(os.getenv("ROLEITO_WS_MAX_BYTES", "65536"))
 WS_MAX_FRAMES_PER_SEC = int(os.getenv("ROLEITO_WS_MAX_FRAMES", "200"))
 
 
-def is_ws_origin_allowed(origin: str | None, host: str | None) -> bool:
+def is_ws_origin_allowed(origin: str | None, host: str | None, forwarded_host: str | None = None) -> bool:
     """Browsers mandan Origin en el handshake; los scripts no.
 
     Detras del tunel el Origin y el Host son el mismo dominio publico, asi que
-    ademas de la lista CORS se acepta el mismo origen. Cualquier otro origen
-    es un sitio ajeno intentando colgarse de la sala.
+    ademas de la lista CORS se acepta el mismo origen. Detras de un proxy dev
+    (Vite changeOrigin) el Host llega como backend local; se acepta si el Origin
+    coincide con X-Forwarded-Host o si ambos extremos son loopback. Cualquier
+    otro origen es un sitio ajeno intentando colgarse de la sala.
     """
     if not origin:
         return True
@@ -293,6 +295,12 @@ def is_ws_origin_allowed(origin: str | None, host: str | None) -> bool:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return False
     if origin.rstrip("/") in WS_ALLOWED_ORIGINS:
+        return True
+    origin_host = (parsed.hostname or "").lower()
+    req_host = (host or "").split(":")[0].lower()
+    if origin_host in ("localhost", "127.0.0.1", "::1") and req_host in ("localhost", "127.0.0.1", "::1"):
+        return True
+    if bool(forwarded_host) and parsed.netloc.lower() == forwarded_host.lower():
         return True
     return bool(host) and parsed.netloc.lower() == host.lower()
 
@@ -357,7 +365,9 @@ async def invite_ws(
     db: AsyncSession = Depends(get_session),
 ):
     if not is_ws_origin_allowed(
-        websocket.headers.get("origin"), websocket.headers.get("host")
+        websocket.headers.get("origin"),
+        websocket.headers.get("host"),
+        websocket.headers.get("x-forwarded-host"),
     ):
         await websocket.close(code=1008)
         return
@@ -407,7 +417,9 @@ async def campaign_ws(
     db: AsyncSession = Depends(get_session),
 ):
     if not is_ws_origin_allowed(
-        websocket.headers.get("origin"), websocket.headers.get("host")
+        websocket.headers.get("origin"),
+        websocket.headers.get("host"),
+        websocket.headers.get("x-forwarded-host"),
     ):
         await websocket.close(code=1008)
         return

@@ -1,15 +1,13 @@
-import { useEffect, useState, useRef, useCallback, useMemo, Suspense } from 'react';
+import { useEffect, useState, useRef, useCallback, useMemo, Suspense, lazy } from 'react';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import AudioSettingsMenu from '@/components/AudioSettingsMenu';
 import i18n from '@/lib/i18n';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
 import { BookOpen, CalendarDays, Dices, Flame, Flashlight, FolderOpen, Target, Volume2, VolumeX, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, RotateCcw, RotateCw, Printer, Download, Activity, Package, Sparkles, Image as ImageIcon, StickyNote, ChevronDown, Users } from 'lucide-react';
-import * as THREE from 'three';
-import SceneRenderer from '@/components/SceneRenderer';
+const SceneRenderer = lazy(() => import('@/components/SceneRenderer'));
 import AssetTray from '@/components/AssetTray';
-import DiceRoller, { rollDice } from '@/components/DiceRoller';
+import { rollDice } from '@/components/DiceRoller';
+const DiceRoller = lazy(() => import('@/components/DiceRoller'));
 import { PlayerPanelToggles, PlayerPanels, type PlayerPanelId, type PlayerPanelToggle } from '@/components/player/PlayerPanels';
 import HudPanel from '@/components/HudPanel';
 import { STATUS_OPTIONS } from '@/lib/statusMarkers';
@@ -99,22 +97,7 @@ function abilityIconChip(icon: string | null, name: string) {
   return <img src={view.url} alt="" className="w-full h-full object-cover" />;
 }
 
-function MiniModelPreview({ url }: { url: string }) {
-  const groupRef = useRef<THREE.Group>(null);
-  const { scene } = useGLTF(url);
-
-  useFrame(({ clock }) => {
-    if (groupRef.current) {
-      groupRef.current.rotation.y = clock.elapsedTime * 0.8;
-    }
-  });
-
-  return (
-    <group ref={groupRef} position={[0, -0.3, 0]} scale={[0.8, 0.8, 0.8]}>
-      <primitive object={scene.clone()} />
-    </group>
-  );
-}
+// MiniModelPreview 3D removed from picker for load perf; portrait/initials fallback below.
 
 function attrSymbol(v: string): string {
   if (v === '+') return '+';
@@ -250,14 +233,15 @@ export default function PlayerView() {
     setAssetRefreshKey((k) => k + 1);
   }, []);
 
-  // Poll assets every 10s as fallback (WS may not deliver)
+  // Poll assets as fallback (WS may not deliver). Slow when WS live to cut tunnel RTT load.
   useEffect(() => {
     if (!data?.campaign_id || choice?.kind !== 'character') return;
+    const ms = live ? 30000 : 10000;
     const interval = setInterval(() => {
       setAssetRefreshKey((k) => k + 1);
-    }, 10000);
+    }, ms);
     return () => clearInterval(interval);
-  }, [data?.campaign_id, choice?.kind]);
+  }, [data?.campaign_id, choice?.kind, live]);
 
   useEffect(() => {
     void loadAssets();
@@ -276,14 +260,15 @@ export default function PlayerView() {
   const renderedPosRef = useRef<Map<string, { x: number; z: number; rotation: number }>>(new Map());
   const rafRef = useRef<number>(0);
 
+  const campaignId = data?.campaign_id;
   useEffect(() => {
-    if (!code || !data) return;
+    if (!code || !campaignId) return;
     let cancelled = false;
     let timer: number;
 
     const pollRolls = async () => {
       try {
-        const newRolls = await api.rolls.recent(data.campaign_id, lastRollTsRef.current);
+        const newRolls = await api.rolls.recent(campaignId, lastRollTsRef.current);
         if (cancelled) return;
         if (newRolls.length > 0) {
           lastRollTsRef.current = Date.now();
@@ -292,15 +277,15 @@ export default function PlayerView() {
       } catch {
         // best-effort
       }
-      if (!cancelled) timer = window.setTimeout(pollRolls, 1000);
+      if (!cancelled) timer = window.setTimeout(pollRolls, live ? 15000 : 2000);
     };
 
-    timer = window.setTimeout(pollRolls, 1000);
+    timer = window.setTimeout(pollRolls, live ? 15000 : 2000);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [code, data, pushMany]);
+  }, [code, campaignId, live, pushMany]);
 
   useEffect(() => {
     if (audioStarted) return;
@@ -1985,19 +1970,7 @@ export default function PlayerView() {
                     onClick={() => chooseCharacter(p.id)}
                     className="flex items-center gap-2.5 p-3 rounded-lg border border-[var(--bg-tertiary)]/60 hover:border-[var(--accent)]/70 hover:bg-[var(--accent)]/10 transition-colors text-left"
                   >
-                    {p.model_path ? (
-                      <div className="w-10 h-10 rounded-full overflow-hidden border border-[var(--bg-tertiary)] bg-[var(--bg-tertiary)] shrink-0">
-                        <Suspense fallback={
-                          <div className="w-full h-full flex items-center justify-center text-[8px] text-white">3D</div>
-                        }>
-                          <Canvas camera={{ position: [0, 0.5, 2], fov: 35 }}>
-                            <ambientLight intensity={1.2} />
-                            <directionalLight position={[2, 2, 1]} intensity={1.2} />
-                            <MiniModelPreview url={staticUrl(p.model_path)!} />
-                          </Canvas>
-                        </Suspense>
-                      </div>
-                    ) : p.portrait_path ? (
+                    {p.portrait_path ? (
                       <img
                         src={staticUrl(p.portrait_path)!}
                         alt={p.name}
@@ -2034,18 +2007,20 @@ export default function PlayerView() {
       </div>
 
       {showDiceRoller && data && myChar && (
-        <DiceRoller
-          onClose={() => setShowDiceRoller(false)}
-          campaignId={data.campaign_id}
-          rollerName={myChar.name}
-          fixedEntityKey={`char:${myChar.id}`}
-          characters={[]}
-          npcs={[]}
-          onRollCreated={(response) => {
-            lastRollTsRef.current = Date.now();
-            push(rollToToast(response));
-          }}
-        />
+        <Suspense fallback={null}>
+          <DiceRoller
+            onClose={() => setShowDiceRoller(false)}
+            campaignId={data.campaign_id}
+            rollerName={myChar.name}
+            fixedEntityKey={`char:${myChar.id}`}
+            characters={[]}
+            npcs={[]}
+            onRollCreated={(response) => {
+              lastRollTsRef.current = Date.now();
+              push(rollToToast(response));
+            }}
+          />
+        </Suspense>
       )}
 
       {data && (

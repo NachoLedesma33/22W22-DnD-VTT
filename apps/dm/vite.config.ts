@@ -1,6 +1,9 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type PreviewServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import { compression } from 'vite-plugin-compression2'
+import { createReadStream, existsSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 
 /**
  * El proxy hacia el backend: `/api` y el WebSocket del POV.
@@ -32,6 +35,41 @@ import path from 'path'
  */
 const BACKEND = process.env.ROLEITO_BACKEND ?? 'http://localhost:8000';
 
+const MIME: Record<string, string> = {
+  '.js': 'application/javascript',
+  '.mjs': 'application/javascript',
+  '.css': 'text/css',
+  '.html': 'text/html',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json',
+  '.wasm': 'application/wasm',
+}
+
+function precompressedPreview() {
+  return {
+    name: 'precompressed-preview',
+    configurePreviewServer(server: PreviewServer) {
+      server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+        const url = (req.url || '').split('?')[0]
+        const ext = path.extname(url)
+        if (!MIME[ext]) return next()
+        const accept = String(req.headers['accept-encoding'] || '')
+        const outDir = path.resolve(server.config.build.outDir)
+        const file = path.join(outDir, url.replace(/^\//, ''))
+        const enc = accept.includes('br') && existsSync(`${file}.br`) ? 'br' : accept.includes('gzip') && existsSync(`${file}.gz`) ? 'gzip' : null
+        if (!enc) return next()
+        res.setHeader('Content-Encoding', enc)
+        res.setHeader('Content-Type', MIME[ext])
+        res.setHeader('Vary', 'Accept-Encoding')
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+        if (req.method === 'HEAD') { res.statusCode = 200; res.end(); return }
+        createReadStream(`${file}.${enc}`).pipe(res)
+      })
+    },
+  }
+}
+
 const apiProxy = {
   '/api': {
     target: BACKEND,
@@ -41,11 +79,28 @@ const apiProxy = {
 }
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    compression({ algorithms: ['gzip', 'brotliCompress'], threshold: 1024 }),
+    precompressedPreview(),
+  ],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
       '@core': path.resolve(__dirname, '../../core'),
+    },
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('three') || id.includes('@react-three') || id.includes('three.quarks')) return 'three-vendor';
+          if (id.includes('react-dom') || id.includes('react-router') || id.includes('/react/')) return 'react-vendor';
+          if (id.includes('i18next') || id.includes('react-i18next')) return 'i18n-vendor';
+          if (id.includes('@radix-ui') || id.includes('lucide-react') || id.includes('motion') || id.includes('sonner') || id.includes('cmdk')) return 'ui-vendor';
+        },
+      },
     },
   },
   server: {

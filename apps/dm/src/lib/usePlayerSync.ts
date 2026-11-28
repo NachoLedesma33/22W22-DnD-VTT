@@ -10,10 +10,12 @@ import { wsReconnectDelay } from './wsBackoff';
  */
 /**
  * Respaldo del WS. Arranca rapido para recuperar una conexion caida y se
- * aleja si el WS no levanta: 16 ms fijos eran 62 peticiones/s por jugador.
+ * aleja si el WS no levanta. Con WS sano solo un latido lento para corregir
+ * drift; con WS caido sube hasta POLL_SLOW_MS.
  */
 const POLL_FAST_MS = 250;
-const POLL_SLOW_MS = 2000;
+const POLL_SLOW_MS = 5000;
+const POLL_LIVE_MS = 15000;
 
 /** Duración del crossfade al cambiar de escena. */
 const FADE_IN_MS = 380;
@@ -297,26 +299,39 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
       }
     };
 
-    // Backoff del sondeo. Antes: 16 ms fijos. Con el WS caido eso son 62
-    // peticiones por segundo y POR JUGADOR, y cada una son 6 SELECTs + un sha1
-    // del estado entero de la campana. En una mesa de 5 personas son 310
-    // peticiones/s de respaldo para algo que el WS ya cubria: el respaldo se
-    // estaba comiendo el backend entero. Arranca en 250 ms y sube hasta 2 s si
-    // sigue sin abrir, y vuelve a 250 ms apenas el WS levanta.
+    // Backoff del sondeo. Con WS caido: 250ms→5s. Con WS vivo: latido 15s
+    // para corregir drift sin martillar API/túnel.
     let pollDelayMs = POLL_FAST_MS;
     const scheduleNextPoll = () => {
-      if (!cancelled) timer = window.setTimeout(tick, pollDelayMs);
-      pollDelayMs = Math.min(pollDelayMs * 2, POLL_SLOW_MS);
+      if (cancelled) return;
+      const wsOpen = ws && ws.readyState === WebSocket.OPEN;
+      const delay = wsOpen ? POLL_LIVE_MS : pollDelayMs;
+      timer = window.setTimeout(tick, delay);
+      if (!wsOpen) pollDelayMs = Math.min(pollDelayMs * 2, POLL_SLOW_MS);
     };
 
     // El WS del jugador tiene su propio backoff (1 s, 2 s, 4 s... tope 15 s).
-    // Antes reconectaba atado al poll: como el poll llega hasta 2 s, una red
-    // inestable abria y cerraba un socket cada 2 s para siempre, sin parar.
     let wsAttempt = 0;
     let wsNextAttemptAt = 0;
+    let openedAt = 0;
 
     const tick = async () => {
-      if (ws && ws.readyState === WebSocket.OPEN) return; // el WS cubre el sync
+      const wsOpen = ws && ws.readyState === WebSocket.OPEN;
+      if (wsOpen) {
+        // WS sano: latido lento, sin snapshot pesado salvo cambio real.
+        try {
+          const res = await fetch(`/api/campaigns/invite/${code}/revision`);
+          if (res.ok) {
+            const { revision } = (await res.json()) as { revision: string };
+            if (!cancelled) setLive(true);
+            await applyRevision(revision);
+          }
+        } catch {
+          /* best-effort */
+        }
+        if (!cancelled) scheduleNextPoll();
+        return;
+      }
       const wsDead = !ws || ws.readyState === WebSocket.CLOSED;
       if (wsDead && Date.now() >= wsNextAttemptAt) connectWs();
       await pollRevision();
@@ -334,6 +349,7 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
         pollDelayMs = POLL_FAST_MS;
         wsAttempt = 0;
         wsNextAttemptAt = 0;
+        openedAt = Date.now();
         void pollRevision();
       };
       sock.onmessage = (ev) => {
@@ -375,9 +391,10 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
         if (cancelled) return;
         if (ws === sock) ws = null;
         setLive(false);
-        // El proximo intento espera: el socket se abrio y se cerro.
+        const stable = openedAt > 0 && Date.now() - openedAt > 5000;
+        openedAt = 0;
+        wsAttempt = stable ? 0 : wsAttempt + 1;
         wsNextAttemptAt = Date.now() + wsReconnectDelay(wsAttempt);
-        wsAttempt += 1;
         scheduleNextPoll();
       };
     };

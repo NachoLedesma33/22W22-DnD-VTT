@@ -82,7 +82,7 @@ export default function ItemRenderer({ item, isSelected, readOnly = false, showZ
   }
 
   if (item.metadata.type === 'image') {
-    return <ImageSprite item={item} isSelected={isSelected} onClick={onClick} onContextMenu={onContextMenu} />
+    return <ImageSprite item={item} isSelected={isSelected} onClick={onClick} onContextMenu={onContextMenu} renderMode={renderMode} />
   }
 
   if (item.image) {
@@ -161,9 +161,11 @@ const WALL_MATERIAL_COLORS: Record<string, string> = {
   magic: '#a855f7',
 }
 
-function ImageSprite({ item, isSelected, onClick, onContextMenu }: { item: SceneItem; isSelected?: boolean; onClick?: () => void; onContextMenu?: (e: MouseEvent) => void }) {
+function ImageSprite({ item, isSelected, onClick, onContextMenu, renderMode = DEFAULT_RENDER_MODE }: { item: SceneItem; isSelected?: boolean; onClick?: () => void; onContextMenu?: (e: MouseEvent) => void; renderMode?: RenderMode }) {
   const [texture, setTexture] = useState<THREE.Texture | null>(null)
   const [aspect, setAspect] = useState(1)
+  const Y = getY(renderMode)
+  const baseY = Y.zoneFill + 0.002
 
   useEffect(() => {
     if (!item.image) return
@@ -181,28 +183,29 @@ function ImageSprite({ item, isSelected, onClick, onContextMenu }: { item: Scene
     }
   }, [item.image])
 
+  const w = 1
+  const h = 1 / aspect
+
   return (
     <group
-      position={[item.x, 0, item.y]}
+      position={[item.x, baseY, item.y]}
       rotation={[0, (item.rotation * Math.PI) / 180, 0]}
       scale={item.scale}
       onClick={(e) => { e.stopPropagation(); onClick?.() }}
       onContextMenu={(e) => { e.stopPropagation(); onContextMenu?.(e.nativeEvent) }}
     >
-      <Billboard>
-        <mesh>
-          {texture ? <planeGeometry args={[1, 1 / aspect]} /> : <circleGeometry args={[0.4, 32]} />}
-          <meshBasicMaterial map={texture ?? undefined} color="#ffffff" transparent opacity={item.opacity ?? 1} side={THREE.DoubleSide} toneMapped={false} />
+      <Billboard follow lockX={false} lockY={false} lockZ={false}>
+        <mesh position={[0, h / 2, 0]} renderOrder={5}>
+          {texture ? <planeGeometry args={[w, h]} /> : <circleGeometry args={[0.4, 32]} />}
+          <meshBasicMaterial map={texture ?? undefined} color="#ffffff" transparent opacity={item.opacity ?? 1} side={THREE.DoubleSide} toneMapped={false} depthWrite={false} />
         </mesh>
         {isSelected && (
-          <mesh>
-            <ringGeometry args={[0.42, 0.48, 32]} />
-            <meshBasicMaterial color="#3b82f6" />
+          <mesh position={[0, h / 2, -0.001]} renderOrder={6}>
+            <planeGeometry args={[w + 0.04, h + 0.04]} />
+            <meshBasicMaterial color="#3b82f6" transparent opacity={0.25} side={THREE.DoubleSide} depthWrite={false} />
           </mesh>
         )}
-      </Billboard>
-      <Billboard position={[0, -0.6, 0]}>
-        <Text fontSize={0.15} color="white" outlineWidth={0.02} outlineColor="black" anchorX="center" anchorY="top">
+        <Text position={[0, h + 0.08, 0]} fontSize={0.15} color="white" outlineWidth={0.02} outlineColor="black" anchorX="center" anchorY="bottom">
           {item.name}
         </Text>
       </Billboard>

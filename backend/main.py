@@ -5,6 +5,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -108,6 +109,7 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["X-TTS-Duration-Ms", "X-TTS-Provider"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 
 _limiter = limiter_from_env()
@@ -188,17 +190,16 @@ app.include_router(calendar_router, prefix="/api")
 
 os.makedirs(ASSETS_DIR, exist_ok=True)
 class AssetsStatic(StaticFiles):
-    """Los assets (mapas, imagenes, audio) se revalidan siempre.
+    """Assets: revalidar siempre, pero permitir 304 por ETag/hash.
 
-    El nombre del archivo NO cambia cuando el DM sube otro (el mapa se llama
-    `map.png` siempre), asi que un cache largo serviria la version vieja ✗.
-    Con `no-cache` el navegador manda el ETag y el backend responde 304: no se
-    baja el archivo otra vez, pero nunca se ve una version vieja ✓.
+    Mapas/imágenes pueden reemplazarse con mismo nombre; no-cache evita versión vieja.
     """
 
     def file_response(self, *args, **kwargs):
         response = super().file_response(*args, **kwargs)
-        response.headers["Cache-Control"] = "no-cache"
+        # Revalida siempre; si no cambió, navegador usa 304 (mucho menos bytes por túnel).
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        response.headers.setdefault("Vary", "Accept-Encoding")
         return response
 
     async def get_response(self, path: str, scope):

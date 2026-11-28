@@ -901,27 +901,52 @@ function DraggableToken({
       }}
     >
       {entity.modelUrl ? (
-        <TokenModel
-          id={entity.sceneCharId}
-          name={entity.name}
-          type={entity.type}
-          position={[0, 0, 0]}
-          modelUrl={entity.modelUrl}
-          rotation={(entity.rotation ?? 0) + (entity.facingOffset ?? 0)}
-          isSelected={isSelected}
-          tokenScale={entity.tokenScale ?? 1}
-          brightness={entity.brightness ?? 0}
-          invisible={invisible}
-          petrified={petrified}
-          onHeight={setModelH}
-          onPointerDown={handlePointerDown}
-          onContextMenu={(e) => {
-            const domEvent = e as unknown as PointerEvent;
-            domEvent.stopPropagation?.();
-            domEvent.preventDefault?.();
-            onContextMenu?.(entity.sceneCharId, domEvent.clientX, domEvent.clientY);
-          }}
-        />
+        <Suspense
+          fallback={
+            <TokenSprite
+              id={entity.sceneCharId}
+              name={entity.name}
+              type={entity.type}
+              position={[0, 0, 0]}
+              portraitUrl={entity.portraitUrl}
+              frameUrl={entity.frameUrl}
+              frameScale={entity.frameScale ?? 1}
+              isSelected={isSelected}
+              tokenScale={entity.tokenScale ?? 1}
+              invisible={invisible}
+              petrified={petrified}
+              onPointerDown={handlePointerDown}
+              onContextMenu={(e) => {
+                const domEvent = e as unknown as PointerEvent;
+                domEvent.stopPropagation?.();
+                domEvent.preventDefault?.();
+                onContextMenu?.(entity.sceneCharId, domEvent.clientX, domEvent.clientY);
+              }}
+            />
+          }
+        >
+          <TokenModel
+            id={entity.sceneCharId}
+            name={entity.name}
+            type={entity.type}
+            position={[0, 0, 0]}
+            modelUrl={entity.modelUrl}
+            rotation={(entity.rotation ?? 0) + (entity.facingOffset ?? 0)}
+            isSelected={isSelected}
+            tokenScale={entity.tokenScale ?? 1}
+            brightness={entity.brightness ?? 0}
+            invisible={invisible}
+            petrified={petrified}
+            onHeight={setModelH}
+            onPointerDown={handlePointerDown}
+            onContextMenu={(e) => {
+              const domEvent = e as unknown as PointerEvent;
+              domEvent.stopPropagation?.();
+              domEvent.preventDefault?.();
+              onContextMenu?.(entity.sceneCharId, domEvent.clientX, domEvent.clientY);
+            }}
+          />
+        </Suspense>
       ) : (
         <TokenSprite
           id={entity.sceneCharId}
