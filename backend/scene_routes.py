@@ -433,15 +433,14 @@ async def upload_scene_background(
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
 
+    from services.assets import remove_asset_file, save_campaign_file
+
     ext = os.path.splitext(file.filename or "background.png")[1] or ".png"
-    scene_dir = os.path.join(ASSETS_DIR, campaign_id, "scenes", scene_id)
-    os.makedirs(scene_dir, exist_ok=True)
-    file_path = os.path.join(scene_dir, f"background{ext}")
-
-    content = await file.read()
-    with open(file_path, "wb") as f:
-        f.write(content)
-
+    remove_asset_file(scene.background_path)
+    file_path = save_campaign_file(
+        campaign_id, "scenes", scene_id,
+        filename=f"background{ext}", content=await file.read(), optimize=True,
+    )
     scene.background_path = file_path
     await db.commit()
     await db.refresh(scene)
@@ -467,15 +466,14 @@ async def upload_scene_audio(
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
 
+    from services.assets import remove_asset_file, save_campaign_file
+
     ext = os.path.splitext(file.filename or "audio.mp3")[1] or ".mp3"
-    scene_dir = os.path.join(ASSETS_DIR, campaign_id, "scenes", scene_id)
-    os.makedirs(scene_dir, exist_ok=True)
-    file_path = os.path.join(scene_dir, f"audio{ext}")
-
-    content = await file.read()
-    with open(file_path, "wb") as f:
-        f.write(content)
-
+    remove_asset_file(scene.audio_path)
+    file_path = save_campaign_file(
+        campaign_id, "scenes", scene_id,
+        filename=f"audio{ext}", content=await file.read(), optimize=False,
+    )
     scene.audio_path = file_path
     await db.commit()
     await db.refresh(scene)
@@ -656,13 +654,17 @@ class PlayerMoveRequest(BaseModel):
     source: str = "player"
 
 
-@router.patch("/campaigns/{campaign_id}/scenes/{scene_id}/move")
-async def player_move_character(
+async def apply_character_move(
+    db: AsyncSession,
+    *,
     campaign_id: str,
     scene_id: str,
-    data: PlayerMoveRequest,
-    db: AsyncSession = Depends(get_session),
-):
+    character_id: str,
+    x: float,
+    z: float,
+    rotation: float = 0.0,
+    source: str = "player",
+) -> dict:
     result = await db.execute(
         select(Scene).where(
             Scene.id == scene_id,
@@ -676,7 +678,7 @@ async def player_move_character(
     sc_r = await db.execute(
         select(SceneCharacter).where(
             SceneCharacter.scene_id == scene_id,
-            SceneCharacter.entity_id == data.character_id,
+            SceneCharacter.entity_id == character_id,
             SceneCharacter.entity_type == "character",
         )
     )
@@ -684,14 +686,13 @@ async def player_move_character(
     if not sc:
         raise HTTPException(status_code=404, detail="Character not on this scene")
 
-    move_key = (campaign_id, scene_id, data.character_id)
-    now = time.time()
-    if data.source == "dm":
-        _LAST_DM_MOVE[move_key] = now
-    elif data.source == "player":
+    move_key = (campaign_id, scene_id, character_id)
+    now_ts = time.time()
+    if source == "dm":
+        _LAST_DM_MOVE[move_key] = now_ts
+    elif source == "player":
         last_dm = _LAST_DM_MOVE.get(move_key)
-        if last_dm is not None and (now - last_dm) < 0.5:
-            # El DM se movio hace menos de 500 ms: se ignora el move del jugador.
+        if last_dm is not None and (now_ts - last_dm) < 0.5:
             return {
                 "x": sc.x,
                 "z": sc.z,
@@ -702,10 +703,10 @@ async def player_move_character(
     prev_x = sc.x
     prev_z = sc.z
     prev_rot = sc.rotation or 0.0
-    new_rot = _normalize_rotation(data.rotation)
+    new_rot = _normalize_rotation(rotation)
 
-    sc.x = data.x
-    sc.z = data.z
+    sc.x = x
+    sc.z = z
     sc.rotation = new_rot
 
     # Boundary collision: clamp to map bounds
@@ -724,8 +725,8 @@ async def player_move_character(
         sc.z = (math.floor(sc.z / grid_size) + 0.5) * grid_size
 
     # Velocity estimate for smooth client extrapolation
-    now = time.time()
-    dt = now - (sc.last_move_at or 0)
+    now_ts = time.time()
+    dt = now_ts - (sc.last_move_at or 0)
     max_v = 40.0
     if 0.016 <= dt <= 1.5:
         sc.vx = max(min((sc.x - prev_x) / dt, max_v), -max_v)
@@ -736,21 +737,31 @@ async def player_move_character(
         sc.vx = 0.0
         sc.vz = 0.0
         sc.vrot = 0.0
-    sc.last_move_at = now
+    sc.last_move_at = now_ts
 
     await db.commit()
-    # Los triggers de zona: si el token entro en una zona con trigger, se
-    # dispara su evento en el bus de la campana (el DM lo ve en el monitor).
     try:
         await fire_zone_triggers(db, scene, sc.entity_id, prev_x, prev_z, sc.x, sc.z)
-    except Exception:  # pragma: no cover - un trigger roto no rompe el movimiento
+    except Exception:  # pragma: no cover
         logger.exception("No se pudieron disparar los triggers de zona")
-    # Sin `db.refresh()`: el engine usa `expire_on_commit=False`, asi que los
-    # atributos que acabamos de escribir siguen cargados y son los que devuelve la
-    # respuesta. El refresh era un SELECT de mas por movimiento (medido: 14 ms).
-    #
-    # Y NO es `broadcast_revision`: mover un token no es un cambio de estado de
-    # campana, es una posicion. Con revision, cada observador respondia bajando el
-    # snapshot entero (~47 KB) por cada tick de teclado.
     await broadcast_positions(campaign_id, scene_id, [_sc_response(sc).model_dump()])
-    return _sc_response(sc)
+    return _sc_response(sc).model_dump()
+
+
+@router.patch("/campaigns/{campaign_id}/scenes/{scene_id}/move")
+async def player_move_character(
+    campaign_id: str,
+    scene_id: str,
+    data: PlayerMoveRequest,
+    db: AsyncSession = Depends(get_session),
+):
+    return await apply_character_move(
+        db,
+        campaign_id=campaign_id,
+        scene_id=scene_id,
+        character_id=data.character_id,
+        x=data.x,
+        z=data.z,
+        rotation=data.rotation,
+        source=data.source,
+    )

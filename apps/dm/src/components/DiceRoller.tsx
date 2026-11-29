@@ -86,7 +86,7 @@ function responseToRoll(r: DiceRollResponse): DiceRoll {
   };
 }
 
-const HISTORY_POLL_MS = 1000;
+const HISTORY_POLL_MS = 5000;
 
 interface ErrorBoundaryState {
   hasError: boolean

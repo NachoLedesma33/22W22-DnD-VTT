@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, Suspense, useCallback, useMemo } from 'react';
+import { useEffect, useState, useRef, Suspense, lazy, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/lib/i18n';
 import { useParams, Link } from 'react-router-dom';
@@ -8,7 +8,7 @@ import { useSceneGraph } from '@/lib/useSceneGraph';
 import { useWallDetection } from '@/lib/useWallDetection';
 import { usePortals } from '@/lib/usePortals';
 import { useDoorInteraction } from '@core/scene/door-interaction';
-import SceneRenderer from '@/components/SceneRenderer';
+const SceneRenderer = lazy(() => import('@/components/SceneRenderer'));
 import { WEATHER_META, WEATHER_NONE_LABEL, WEATHER_KIND_LABEL, clampWeatherIntensity, WEATHER_INTENSITY_MIN, WEATHER_INTENSITY_MAX } from '@/components/WeatherFX';
 import { createEmptyDrawState, createWallItem, type DrawState } from '@/components/WallDrawer';
 import { createEmptyZoneDraft, createZoneItem, ZONE_COLORS, ZONE_DEFAULT_COLOR, type ZoneDraft } from '@/components/ZoneDrawer';
@@ -67,6 +67,7 @@ import { LIGHT_THRESHOLD } from '@/lib/playerPerception';
 import InviteMenu from '@/components/InviteMenu';
 import { wsReconnectDelay } from '@/lib/wsBackoff';
 import { usePendingDigest } from '@/lib/usePendingDigest';
+import { createLatestWinsSender } from '@/lib/latestWins';
 import TopBar from '@/components/TopBar';
 import MinimizedBar from '@/components/MinimizedBar';
 import HudPanel from '@/components/HudPanel';
@@ -379,6 +380,19 @@ export default function DmDashboard() {
   sceneCharsRef.current = sceneChars;
   const lastLocalChangeRef = useRef(0);
   const wsOpenRef = useRef(false);
+  type MoveTarget = { x: number; z: number; rotation: number; entityType: string; entityId: string };
+  const moveSendersRef = useRef(new Map<string, ReturnType<typeof createLatestWinsSender<MoveTarget>>>());
+  const dmWsRef = useRef<WebSocket | null>(null);
+  const sendDmWs = useCallback((msg: Record<string, unknown>) => {
+    const ws = dmWsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(JSON.stringify(msg));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
   /** El WS del DM: si cae, el aviso de "reconectando" (el jugador lo ve). */
   const [wsLive, setWsLive] = useState(true);
 
@@ -449,6 +463,7 @@ export default function DmDashboard() {
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
       const sock = new WebSocket(wsUrl);
       ws = sock;
+      dmWsRef.current = sock;
       sock.onopen = () => {
         if (cancelled) return;
         wsOpenRef.current = true;
@@ -520,6 +535,7 @@ export default function DmDashboard() {
       sock.onclose = () => {
         if (cancelled) return;
         if (ws === sock) ws = null;
+        if (dmWsRef.current === sock) dmWsRef.current = null;
         wsOpenRef.current = false;
         setWsLive(false);
         const stable = openedAt > 0 && Date.now() - openedAt > 5000;
@@ -538,6 +554,7 @@ export default function DmDashboard() {
       clearTimeout(reconnectTimer);
       wsOpenRef.current = false;
       if (ws) ws.close();
+      if (dmWsRef.current === ws) dmWsRef.current = null;
     };
   }, [campaignId, activeScene]);
 
@@ -547,7 +564,7 @@ export default function DmDashboard() {
     let timer: number;
     const poll = async () => {
       if (wsOpenRef.current) {
-        if (!cancelled) timer = window.setTimeout(poll, 3000);
+        if (!cancelled) timer = window.setTimeout(poll, 15000);
         return;
       }
       try {
@@ -556,7 +573,7 @@ export default function DmDashboard() {
       } catch {}
       if (!cancelled) timer = window.setTimeout(poll, 3000);
     };
-    timer = window.setTimeout(poll, 3000);
+    timer = window.setTimeout(poll, wsOpenRef.current ? 15000 : 3000);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [campaignId, activeScene]);
 
@@ -1444,12 +1461,19 @@ const startFogMode = useCallback(() => {
     return () => { running = false; cancelAnimationFrame(rafRef.current); };
   }, []);
 
+  const lightReqCountRef = useRef(0);
+  useEffect(() => { lightReqCountRef.current = lightRequests.length; }, [lightRequests.length]);
+
   useEffect(() => {
     if (!campaignId) return;
     let cancelled = false;
     let timer: number;
 
     const pollRolls = async () => {
+      if (document.visibilityState === 'hidden') {
+        if (!cancelled) timer = window.setTimeout(pollRolls, wsLive ? 5000 : 1500);
+        return;
+      }
       try {
         const newRolls = await api.rolls.recent(campaignId, lastRollTsRef.current);
         if (cancelled) return;
@@ -1464,24 +1488,24 @@ const startFogMode = useCallback(() => {
         const reqs = await api.lightRequests.list(campaignId);
         const pending = reqs.filter((r) => r.status === 'pending');
         if (!cancelled) {
-          if (pending.length > lightRequests.length && 'Notification' in window && Notification.permission === 'granted') {
+          if (pending.length > lightReqCountRef.current && 'Notification' in window && Notification.permission === 'granted') {
             const newest = pending[pending.length - 1];
-            new Notification('Petición de luz', { body: `${newest.character_name ?? 'Un jugador'} pide luz`, icon: '/favicon.ico' });
+            new Notification('Petición de luz', { body: `${newest.character_name ?? 'Un jugador'} pide luz`, icon: '/favicon22w22.png' });
           }
           setLightRequests(pending);
         }
       } catch {
         // best-effort
       }
-      if (!cancelled) timer = window.setTimeout(pollRolls, 1000);
+      if (!cancelled) timer = window.setTimeout(pollRolls, wsLive ? 5000 : 1500);
     };
 
-    timer = window.setTimeout(pollRolls, 1000);
+    timer = window.setTimeout(pollRolls, wsLive ? 3000 : 1000);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [campaignId, pushMany]);
+  }, [campaignId, pushMany, wsLive]);
 
   const handleSceneSwitch = useCallback(async (sceneId: string) => {
     const scene = scenes.find((s) => s.id === sceneId);
@@ -1835,7 +1859,69 @@ const startFogMode = useCallback(() => {
     setSelectedTokenId((prev) => prev === tokenId ? null : tokenId);
   }, [distanceFrom, attachLightMode, handleAttachComplete, pendingVfx, selectedTokenId, activeScene, push, t]);
 
-  const handleTokenDrag = useCallback(async (sceneCharId: string, x: number, z: number) => {
+  const getMoveSender = useCallback((sceneCharId: string) => {
+    const wsMode = wsOpenRef.current ? 'ws' : 'http';
+    const key = `${sceneCharId}:${wsMode}`;
+    let sender = moveSendersRef.current.get(key);
+    if (sender) return sender;
+    // Drop stale mode sender for same token
+    for (const k of Array.from(moveSendersRef.current.keys())) {
+      if (k.startsWith(`${sceneCharId}:`) && k !== key) {
+        moveSendersRef.current.get(k)?.dispose();
+        moveSendersRef.current.delete(k);
+      }
+    }
+    sender = createLatestWinsSender(async (target: { x: number; z: number; rotation: number; entityType: string; entityId: string }) => {
+      const cid = campaignId;
+      const sid = activeScene?.id;
+      if (!cid || !sid) return;
+      try {
+        if (target.entityType === 'character') {
+          const sentByWs = wsOpenRef.current && sendDmWs({
+            type: 'dm_move',
+            scene_id: sid,
+            character_id: target.entityId,
+            x: target.x,
+            z: target.z,
+            rotation: target.rotation,
+          });
+          if (!sentByWs) {
+            await api.scenes.moveCharacter(cid, sid, {
+              character_id: target.entityId,
+              x: target.x,
+              z: target.z,
+              rotation: target.rotation,
+              source: 'dm',
+            });
+          }
+        } else {
+          const current = sceneCharsRef.current;
+          const updated = current.map((scn) =>
+            scn.id === sceneCharId
+              ? { id: scn.id, entity_type: scn.entity_type, entity_id: scn.entity_id, x: target.x, y: scn.y, z: target.z, visible: !!scn.visible, order: scn.order, token_scale: scn.token_scale ?? 1, move_speed: scn.move_speed ?? 1, facing_offset: scn.facing_offset ?? 0, vision_type: scn.vision_type ?? 'normal', vision_range: scn.vision_range ?? 6.0, statuses: scn.statuses ?? [] }
+              : { id: scn.id, entity_type: scn.entity_type, entity_id: scn.entity_id, x: scn.x, y: scn.y, z: scn.z, visible: !!scn.visible, order: scn.order, token_scale: scn.token_scale ?? 1, move_speed: scn.move_speed ?? 1, facing_offset: scn.facing_offset ?? 0, vision_type: scn.vision_type ?? 'normal', vision_range: scn.vision_range ?? 6.0, statuses: scn.statuses ?? [] }
+          );
+          await api.scenes.updateCharacters(cid, sid, updated);
+        }
+      } catch {
+        // best-effort; final drop/next move reconciles
+      }
+    }, wsOpenRef.current ? 200 : 100);
+    moveSendersRef.current.set(key, sender);
+    return sender;
+  }, [campaignId, activeScene?.id, sendDmWs]);
+
+  useEffect(() => {
+    for (const s of moveSendersRef.current.values()) s.dispose();
+    moveSendersRef.current.clear();
+  }, [campaignId, activeScene?.id]);
+
+  useEffect(() => () => {
+    for (const s of moveSendersRef.current.values()) s.dispose();
+    moveSendersRef.current.clear();
+  }, []);
+
+  const handleTokenDrag = useCallback((sceneCharId: string, x: number, z: number) => {
     if (!campaignId || !activeScene) return;
     const sc = sceneCharsRef.current.find((s) => s.id === sceneCharId);
     if (!sc) return;
@@ -1852,18 +1938,13 @@ const startFogMode = useCallback(() => {
     setSceneChars((prev) =>
       prev.map((s) => s.id === sceneCharId ? { ...s, x, z } : s)
     );
-    if (sc.entity_type !== 'character') return;
-    try {
-      await api.scenes.moveCharacter(campaignId, activeScene.id, {
-        character_id: sc.entity_id,
-        x, z,
-        rotation: sc.rotation ?? 0,
-        source: 'dm',
-      });
-    } catch {
-      // best-effort
-    }
-  }, [campaignId, activeScene]);
+    getMoveSender(sceneCharId).push({
+      x, z,
+      rotation: sc.rotation ?? 0,
+      entityType: sc.entity_type,
+      entityId: sc.entity_id,
+    });
+  }, [campaignId, activeScene, getMoveSender]);
 
   const handleTokenDrop = useCallback(async (sceneCharId: string, x: number, z: number) => {
     if (!campaignId || !activeScene) return;
@@ -1897,36 +1978,20 @@ const startFogMode = useCallback(() => {
       prev.map((s) => s.id === sceneCharId ? { ...s, x, z } : s)
     );
 
-    if (sc.entity_type === 'character') {
-      try {
-        await api.scenes.moveCharacter(campaignId, activeScene.id, {
-          character_id: sc.entity_id,
-          x, z,
-          rotation: sc.rotation ?? 0,
-          source: 'dm',
-        });
-      } catch {
-        // best-effort
-      }
-      return;
-    }
-
-    const current = sceneCharsRef.current;
-    const updated = current.map((scn) =>
-      scn.id === sceneCharId
-        ? { id: scn.id, entity_type: scn.entity_type, entity_id: scn.entity_id, x, y: scn.y, z, visible: !!scn.visible, order: scn.order, token_scale: scn.token_scale ?? 1, move_speed: scn.move_speed ?? 1, facing_offset: scn.facing_offset ?? 0, vision_type: scn.vision_type ?? 'normal', vision_range: scn.vision_range ?? 6.0, statuses: scn.statuses ?? [] }
-        : { id: scn.id, entity_type: scn.entity_type, entity_id: scn.entity_id, x: scn.x, y: scn.y, z: scn.z, visible: !!scn.visible, order: scn.order, token_scale: scn.token_scale ?? 1, move_speed: scn.move_speed ?? 1, facing_offset: scn.facing_offset ?? 0, vision_type: scn.vision_type ?? 'normal', vision_range: scn.vision_range ?? 6.0, statuses: scn.statuses ?? [] }
-    );
-    try {
-      await api.scenes.updateCharacters(campaignId, activeScene.id, updated);
-    } catch (err) {
-      console.error('Failed to persist token position:', err);
-    }
-  }, [campaignId, activeScene, graphRef, mapAspect, push]);
+    const sender = getMoveSender(sceneCharId);
+    sender.push({
+      x, z,
+      rotation: sc.rotation ?? 0,
+      entityType: sc.entity_type,
+      entityId: sc.entity_id,
+    });
+    await sender.flush();
+  }, [campaignId, activeScene, graphRef, mapAspect, push, getMoveSender]);
 
   // Accesibilidad: flechas de teclado mueven el token seleccionado.
   useEffect(() => {
     if (!selectedTokenId || !activeScene) return;
+    let lastArrowAt = 0;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const sc = sceneCharsRef.current.find((s) => s.id === selectedTokenId);
@@ -1939,6 +2004,9 @@ const startFogMode = useCallback(() => {
       else if (e.key === 'ArrowDown') dz = step;
       else return;
       e.preventDefault();
+      const now = Date.now();
+      if (now - lastArrowAt < 100) return;
+      lastArrowAt = now;
       handleTokenDrop(selectedTokenId, sc.x + dx, sc.z + dz);
     };
     window.addEventListener('keydown', onKey);
@@ -2160,12 +2228,14 @@ const startFogMode = useCallback(() => {
         });
     };
     load();
-    const timer = window.setInterval(load, 3000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') load();
+    }, wsLive ? 10000 : 3000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [campaignId, activeScene]);
+  }, [campaignId, activeScene, wsLive]);
 
   // Que personajes de jugador se le escapan al DM (N3).
   //

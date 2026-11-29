@@ -109,6 +109,13 @@ MIGRATIONS = [
     ("contact_messages", "consent_version", "ALTER TABLE contact_messages ADD COLUMN consent_version TEXT DEFAULT '2026-11-27'"),
 ]
 
+# Indices idempotentes para hot-paths (polling/WS/revision).
+_ENSURE_INDEXES: list[str] = [
+    "CREATE INDEX IF NOT EXISTS ix_combat_cc_pending_lookup ON combat_combatants(combat_id, entity_type, entity_id, pending_roll)",
+    "CREATE INDEX IF NOT EXISTS ix_combat_cc_combat ON combat_combatants(combat_id)",
+    "CREATE INDEX IF NOT EXISTS ix_combats_campaign_scene_status ON combats(campaign_id, scene_id, status)",
+]
+
 VIDA_ATTRS = ["vigor", "intelligence", "dexterity", "cunning"]
 
 
@@ -191,6 +198,11 @@ async def _migrate():
                     sync_conn.execute(text(stmt))
                 except Exception as e:
                     logger.warning(f"Data migration skip: {e}")
+            for stmt in _ENSURE_INDEXES:
+                try:
+                    sync_conn.execute(text(stmt))
+                except Exception as e:
+                    logger.warning(f"Index ensure skip: {e}")
         await conn.run_sync(_run_migrations)
 
 

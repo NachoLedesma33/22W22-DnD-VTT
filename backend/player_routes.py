@@ -323,15 +323,14 @@ async def upload_map_image(
     if not map_record:
         raise HTTPException(status_code=404, detail="Map not found")
 
+    from services.assets import remove_asset_file, save_campaign_file
+
     ext = os.path.splitext(file.filename or "map.png")[1] or ".png"
-    campaign_dir = os.path.join(ASSETS_DIR, campaign_id, "maps", map_id)
-    os.makedirs(campaign_dir, exist_ok=True)
-    file_path = os.path.join(campaign_dir, f"map{ext}")
-
-    content = await file.read()
-    with open(file_path, "wb") as f:
-        f.write(content)
-
+    remove_asset_file(map_record.file_path)
+    file_path = save_campaign_file(
+        campaign_id, "maps", map_id,
+        filename=f"map{ext}", content=await file.read(), optimize=True,
+    )
     map_record.file_path = file_path
     await db.commit()
     await db.refresh(map_record)
@@ -396,22 +395,33 @@ async def upload_asset(
     if not campaign_r.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Campaign not found")
 
-    asset_id = str(uuid.uuid4())
-    ext = os.path.splitext(file.filename or "asset")[1] or ".png"
-    campaign_dir = os.path.join(ASSETS_DIR, campaign_id, "assets")
-    os.makedirs(campaign_dir, exist_ok=True)
-    file_path = os.path.join(campaign_dir, f"{asset_id}{ext}")
+    from services.assets import save_campaign_file
 
+    asset_id = str(uuid.uuid4())
+    raw_name = file.filename or "asset"
+    ext = os.path.splitext(raw_name)[1] or ".png"
     content = await file.read()
-    with open(file_path, "wb") as f:
-        f.write(content)
+    file_path = save_campaign_file(
+        campaign_id, "assets", filename=f"{asset_id}{ext}", content=content, optimize=True,
+    )
+    final_name = os.path.basename(file_path)
+    final_ext = os.path.splitext(final_name)[1].lower()
+    display_name = os.path.splitext(name or raw_name)[0] + final_ext
+    if final_ext in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+        resolved_type = "image"
+    elif final_ext in {".glb", ".gltf", ".fbx"}:
+        resolved_type = "model"
+    elif final_ext in {".mp4", ".webm"}:
+        resolved_type = "video"
+    else:
+        resolved_type = asset_type
 
     asset = Asset(
         id=asset_id,
         campaign_id=campaign_id,
-        name=name or file.filename or "Untitled",
+        name=display_name,
         file_path=file_path,
-        asset_type=asset_type,
+        asset_type=resolved_type,
         entity_type=entity_type,
         entity_id=entity_id,
     )

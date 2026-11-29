@@ -1,6 +1,9 @@
 import { useRef, useMemo, useCallback, useEffect, memo } from 'react';
 import { Text, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { extendGltfLoader } from '@/lib/gltf';
+
+useGLTF.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
 
 interface TokenModelProps {
   id: string;
@@ -35,7 +38,7 @@ const TokenModel = memo(function TokenModel({
   onContextMenu,
 }: TokenModelProps) {
   const groupRef = useRef<THREE.Group>(null);
-  const { scene } = useGLTF(modelUrl);
+  const { scene } = useGLTF(modelUrl, true, true, extendGltfLoader);
 
   // Per-instance clone — created once, never recreated
   const cloneRef = useRef<THREE.Group | null>(null);

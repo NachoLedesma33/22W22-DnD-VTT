@@ -36,6 +36,7 @@ import { getSharedAudio, normalizeSharedAudio, setSharedAudio, useAudioSettings 
 import { AmbientMixer, AMBIENT_TRACKS, type AmbientScene } from '@/lib/ambientAudio';
 import { staticUrl } from '@/lib/staticUrl';
 import { type VfxType } from '@/lib/vfxParticles';
+import { createLatestWinsSender } from '@/lib/latestWins';
 
 const API_BASE = '/api';
 const vfxFingerprint = (type: VfxType, from: [number, number, number], to: [number, number, number]) =>
@@ -182,6 +183,7 @@ export default function PlayerView() {
   });
   const [askingLight, setAskingLight] = useState(false);
   const [imageAspect, setImageAspect] = useState(1);
+
   const [markers, setMarkers] = useState<Array<{ id: number; x: number; z: number; color: string }>>([]);
   const [vfx, setVfx] = useState<Array<{ id: number; type: VfxType; from: [number, number, number]; to: [number, number, number]; startedAt: number; duration: number }>>([]);
   const localVfxEchoRef = useRef<Map<string, number>>(new Map());
@@ -203,10 +205,28 @@ export default function PlayerView() {
   // Sync con el DM: join inicial, WebSocket y poll de revisions. Los refs se
   // crean acÃ¡ porque el loop de movimiento también los usa.
   const {
-    data, myChar, choice, pickerOpen, loading, error, live, panelRevision,
+    data, myChar, choice, pickerOpen, loading, error, live, wsOpen, panelRevision,
     notesDraft, fading, setNotesDraft, setChoice, setPickerOpen, setMyChar,
-    syncNotesDraft, fetchMyChar,
+    syncNotesDraft, fetchMyChar, sendWs,
   } = usePlayerSync(code, { sceneIdRef, choiceRef, wasdTargetRef, onMarker: (m) => {
+
+  // Preload retrato LCP cuando se conoce (mejora discovery en SPA).
+  useEffect(() => {
+    const url = myChar?.portrait_path ? staticUrl(myChar.portrait_path) : null;
+    if (!url) return;
+    const id = 'pv-lcp-preload';
+    let link = document.getElementById(id) as HTMLLinkElement | null;
+    if (!link) {
+      link = document.createElement('link');
+      link.id = id;
+      link.rel = 'preload';
+      link.as = 'image';
+      document.head.appendChild(link);
+    }
+    link.href = url;
+    link.setAttribute('fetchpriority', 'high');
+    return () => { link?.remove(); };
+  }, [myChar?.portrait_path]);
     const id = Date.now();
     setMarkers((prev) => [...prev, { id, x: m.x, z: m.z, color: m.color ?? '#facc15' }]);
     window.setTimeout(() => setMarkers((prev) => prev.filter((p) => p.id !== id)), m.ttl_ms ?? 3000);
@@ -222,6 +242,10 @@ export default function PlayerView() {
     const effect = { id: Date.now(), type: v.type as VfxType, from, to, startedAt: performance.now(), duration: 1500 };
     setVfx((prev) => [...prev, effect]);
     window.setTimeout(() => setVfx((prev) => prev.filter((e) => e.id !== effect.id)), 2000);
+  }, onCombatPending: (p) => {
+    if (!p) { setPendingRoll(null); return; }
+    const charId = choiceRef.current?.kind === 'character' ? choiceRef.current.id : null;
+    if (charId && p.entity_id === charId) setPendingRoll(p);
   }, onAssetShared: () => {
     void loadAssets();
   } });
@@ -236,11 +260,16 @@ export default function PlayerView() {
   // Poll assets as fallback (WS may not deliver). Slow when WS live to cut tunnel RTT load.
   useEffect(() => {
     if (!data?.campaign_id || choice?.kind !== 'character') return;
-    const ms = live ? 30000 : 10000;
-    const interval = setInterval(() => {
-      setAssetRefreshKey((k) => k + 1);
-    }, ms);
-    return () => clearInterval(interval);
+    const ms = live ? 60000 : 10000;
+    let timer: number;
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        if (document.visibilityState !== 'hidden') setAssetRefreshKey((k) => k + 1);
+        schedule();
+      }, ms);
+    };
+    schedule();
+    return () => clearTimeout(timer);
   }, [data?.campaign_id, choice?.kind, live]);
 
   useEffect(() => {
@@ -259,6 +288,8 @@ export default function PlayerView() {
   const lastFrameAtRef = useRef(0);
   const renderedPosRef = useRef<Map<string, { x: number; z: number; rotation: number }>>(new Map());
   const rafRef = useRef<number>(0);
+  const moveSenderRef = useRef<ReturnType<typeof createLatestWinsSender<{ x: number; z: number; rotation: number }>> | null>(null);
+  const moveSenderKeyRef = useRef<string | null>(null);
 
   const campaignId = data?.campaign_id;
   useEffect(() => {
@@ -268,19 +299,21 @@ export default function PlayerView() {
 
     const pollRolls = async () => {
       try {
-        const newRolls = await api.rolls.recent(campaignId, lastRollTsRef.current);
-        if (cancelled) return;
-        if (newRolls.length > 0) {
-          lastRollTsRef.current = Date.now();
-          pushMany(newRolls.map(rollToToast));
+        if (document.visibilityState !== 'hidden') {
+          const newRolls = await api.rolls.recent(campaignId, lastRollTsRef.current);
+          if (cancelled) return;
+          if (newRolls.length > 0) {
+            lastRollTsRef.current = Date.now();
+            pushMany(newRolls.map(rollToToast));
+          }
         }
       } catch {
         // best-effort
       }
-      if (!cancelled) timer = window.setTimeout(pollRolls, live ? 15000 : 2000);
+      if (!cancelled) timer = window.setTimeout(pollRolls, live ? 30000 : 2000);
     };
 
-    timer = window.setTimeout(pollRolls, live ? 15000 : 2000);
+    timer = window.setTimeout(pollRolls, live ? 30000 : 2000);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -355,35 +388,41 @@ export default function PlayerView() {
     ambientMixerRef.current = null;
   }, []);
 
-  // Prompt de iniciativa para este jugador (si el DM lo agregÃ³ al combate)
+  // Prompt de iniciativa para este jugador. WS-first: con WS abierto evitamos
+  // poll HTTP; solo fallback lento si WS cae.
+  const charChoiceId = choice?.kind === 'character' ? choice.id : null;
   useEffect(() => {
-    if (choice?.kind !== 'character' || !data || !data.scene_id) return;
+    if (charChoiceId == null || !data?.campaign_id || !data.scene_id) return;
+    const campaignId = data.campaign_id;
     const sceneId = data.scene_id;
     let cancelled = false;
     let timer: number;
 
     const pollPending = async () => {
+      if (wsOpen) {
+        if (!cancelled) timer = window.setTimeout(pollPending, 30000);
+        return;
+      }
+      let nextDelay = 5000;
       try {
-        const p = await api.combat.getPendingRoll(
-          data.campaign_id,
-          sceneId,
-          choice.id
-        );
-        if (cancelled) return;
-        setPendingRoll(p);
+        if (document.visibilityState !== 'hidden') {
+          const p = await api.combat.getPendingRoll(campaignId, sceneId, charChoiceId);
+          if (cancelled) return;
+          setPendingRoll(p);
+          nextDelay = p ? 1500 : 5000;
+        }
       } catch {
         // best-effort
       }
-      if (!cancelled) timer = window.setTimeout(pollPending, 1500);
+      if (!cancelled) timer = window.setTimeout(pollPending, nextDelay);
     };
 
-    timer = window.setTimeout(pollPending, 500);
+    timer = window.setTimeout(pollPending, wsOpen ? 30000 : 800);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [choice?.kind, choice?.kind === 'character' ? (choice as { kind: 'character'; id: string }).id : null, data?.campaign_id, data?.scene_id]);
+  }, [charChoiceId, data?.campaign_id, data?.scene_id, wsOpen]);
 
   const handleInitiativeRoll = useCallback(async () => {
     if (choice?.kind !== 'character' || !pendingRoll) return;
@@ -606,6 +645,8 @@ export default function PlayerView() {
   // frame. Es best-effort: si falla, el DM ve todo (que es lo de antes) âœ“.
   const revealSigRef = useRef<string>('')
   const revealAtRef = useRef(0)
+  const revealInFlightRef = useRef(false)
+  const revealPendingRef = useRef<PerceptionMask | null>(null)
   const publishReveal = useCallback(
     (mask: PerceptionMask) => {
       const d = dataRef.current
@@ -613,14 +654,19 @@ export default function PlayerView() {
       if (!d || !c || c.kind !== 'character') return
       const sig = revealSignature(mask.data)
       const ahora = Date.now()
-      if (sig === revealSigRef.current || ahora - revealAtRef.current < 500) return
-      revealSigRef.current = sig
-      revealAtRef.current = ahora
+      if (sig === revealSigRef.current) return
+      if (revealInFlightRef.current || ahora - revealAtRef.current < 1500) {
+        revealPendingRef.current = mask
+        return
+      }
       const sc = d.characters.find((ch) => ch.entity_id === c.id)
       if (!sc) return
       const visionRange = sc.vision_range ?? 6
       const { w: mapW, h: mapH } = mapperRef.current
       const res = losResolution(visionRange, mapW, mapH)
+      revealSigRef.current = sig
+      revealAtRef.current = ahora
+      revealInFlightRef.current = true
       void api.campaigns
         .publishReveal(code ?? '', {
           player_id: c.id,
@@ -633,6 +679,12 @@ export default function PlayerView() {
         })
         .catch(() => {
           // best-effort: sin reveal, el DM ve todo
+        })
+        .finally(() => {
+          revealInFlightRef.current = false
+          const pending = revealPendingRef.current
+          revealPendingRef.current = null
+          if (pending) window.setTimeout(() => publishReveal(pending), 250)
         })
     },
     [code],
@@ -684,7 +736,52 @@ export default function PlayerView() {
     })
   }, [code])
 
-  const reportMove = async (x: number, z: number, rotation: number, snap: boolean) => {
+  useEffect(() => {
+    const cur = choice?.kind === 'character' ? choice : null;
+    const key = cur && data?.campaign_id && data?.scene_id
+      ? `${data.campaign_id}:${data.scene_id}:${cur.id}:player-drag:${wsOpen ? 'ws' : 'http'}`
+      : null;
+    if (moveSenderKeyRef.current === key) return;
+    moveSenderRef.current?.dispose();
+    moveSenderKeyRef.current = key;
+    moveSenderRef.current = key
+      ? createLatestWinsSender(async (target: { x: number; z: number; rotation: number }) => {
+          const currentData = dataRef.current;
+          const c = choiceRef.current;
+          if (!currentData || c?.kind !== 'character' || !currentData.scene_id) return;
+          // Prefer WS: 0 HTTP requests during movement. Fallback HTTP if WS not open.
+          const sentByWs = wsOpen && sendWs({
+            type: 'player_move',
+            scene_id: currentData.scene_id,
+            character_id: c.id,
+            x: target.x,
+            z: target.z,
+            rotation: target.rotation,
+          });
+          if (sentByWs) return;
+          try {
+            const res = await api.scenes.moveCharacter(currentData.campaign_id, currentData.scene_id, {
+              character_id: c.id,
+              x: target.x,
+              z: target.z,
+              rotation: target.rotation,
+              source: 'player',
+            }) as { ignored?: boolean; x: number; z: number; rotation?: number };
+            if (res?.ignored) {
+              const serverPos = { x: res.x, z: res.z, rotation: res.rotation ?? target.rotation };
+              wasdTargetRef.current = serverPos;
+              setWasdTarget(serverPos);
+            }
+          } catch {
+            // best-effort; next move resends latest state
+          }
+        }, wsOpen ? 200 : 100)
+      : null;
+  }, [choice?.kind, choice?.kind === 'character' ? (choice as { kind: 'character'; id: string }).id : null, data?.campaign_id, data?.scene_id, wsOpen, sendWs]);
+
+  useEffect(() => () => { moveSenderRef.current?.dispose(); moveSenderRef.current = null; }, []);
+
+  const reportMove = (x: number, z: number, rotation: number, snap: boolean, final = false) => {
     const currentData = dataRef.current;
     const cur = choiceRef.current;
     if (!currentData || !cur || cur.kind !== 'character') return;
@@ -716,20 +813,10 @@ export default function PlayerView() {
     const target = { x, z, rotation: ((rotation % (2 * Math.PI)) + Math.PI) % (2 * Math.PI) - Math.PI };
     wasdTargetRef.current = target;
     setWasdTarget(target);
-    api.scenes.moveCharacter(currentData.campaign_id, currentData.scene_id!, {
-      character_id: cur.id,
-      x, z,
-      rotation: target.rotation,
-      source: 'player',
-    }).then((res: { ignored?: boolean; x: number; z: number; rotation?: number }) => {
-      if (res && res.ignored) {
-        // El DM movió este token hace <500ms: el backend ignoró nuestro move.
-        // Revertir al estado autoritativo del servidor.
-        const serverPos = { x: res.x, z: res.z, rotation: res.rotation ?? target.rotation };
-        wasdTargetRef.current = serverPos;
-        setWasdTarget(serverPos);
-      }
-    }).catch(() => {});
+    const sender = moveSenderRef.current;
+    if (!sender) return;
+    sender.push(target);
+    if (final) void sender.flush();
   };
 
   // Smooth interpolation targets for other characters' positions
@@ -874,53 +961,22 @@ export default function PlayerView() {
     const ROTATE_SPEED = Math.PI / 8;
     const keysPressed = keysPressedRef.current;
     let moveTimer: number;
-
-    /**
-     * Un PATCH por tick, nunca dos a la vez.
-     *
-     * Con 40 ms de tick y un PATCH que tardaba 130 ms (medido) se acumulaban ~3
-     * peticiones por cada una que salia: el token se quedaba atras segundos y
-     * arrastraba a los observadores, que veian un snapshot entero por cada PATCH
-     * atrasado. Ahora, si hay uno en vuelo, este tick se guarda y sale solo
-     * cuando el anterior termina.
-     */
-    let moveInFlight = false;
-    let pending: { x: number; z: number; rotation: number } | null = null;
-
-    const sendMove = async (target: { x: number; z: number; rotation: number }) => {
-      moveInFlight = true;
-      const currentData = dataRef.current;
-      const cur = choiceRef.current;
-      if (!currentData || cur?.kind !== 'character') {
-        moveInFlight = false;
-        return;
-      }
-      try {
-        await api.scenes.moveCharacter(currentData.campaign_id, currentData.scene_id!, {
-          character_id: cur.id,
-          x: target.x,
-          z: target.z,
-          rotation: target.rotation,
-          source: 'player',
-        });
-      } catch {
-        /* la posicion se reenvia en el proximo tick */
-      } finally {
-        moveInFlight = false;
-        if (pending) {
-          const next = pending;
-          pending = null;
-          void sendMove(next);
-        }
-      }
+    let lastUiSyncAt = 0;
+    const syncWasdUi = (target: { x: number; z: number; rotation: number }, force = false) => {
+      const now = Date.now();
+      if (!force && now - lastUiSyncAt < 100) return;
+      lastUiSyncAt = now;
+      setWasdTarget((prev) =>
+        prev && prev.x === target.x && prev.z === target.z && prev.rotation === target.rotation ? prev : target,
+      );
     };
 
-    /** Vuelca la posicion pendiente sin esperar al proximo tick. */
+    /** Coalesced sender compartido con drag: 1 en vuelo + última pendiente, cap ~10/s. */
+    const pushMove = (target: { x: number; z: number; rotation: number }) => {
+      moveSenderRef.current?.push(target);
+    };
     const flushMove = async () => {
-      if (!pending) return;
-      const next = pending;
-      pending = null;
-      await sendMove(next);
+      await moveSenderRef.current?.flush();
     };
 
     const applyMovement = async () => {
@@ -1008,12 +1064,8 @@ export default function PlayerView() {
         // grid cell keeps the character stuck on a grid line forever.
         const target = { x, z, rotation: ((rotation % (2 * Math.PI)) + Math.PI) % (2 * Math.PI) - Math.PI };
         wasdTargetRef.current = target;
-        setWasdTarget(target);
-        if (moveInFlight) {
-          pending = target;
-        } else {
-          void sendMove(target);
-        }
+        syncWasdUi(target);
+        pushMove(target);
       }
     };
 
@@ -1031,7 +1083,11 @@ export default function PlayerView() {
       // Posicion final: el tick puede haber descartado un movimiento por colision
       // o por tener uno en vuelo. Sin esto el token se queda donde lo dejo el
       // ultimo tick que SI llego.
-      if (keysPressed.size === 0) void flushMove();
+      if (keysPressed.size === 0) {
+        const cur = wasdTargetRef.current;
+        if (cur) syncWasdUi(cur, true);
+        void flushMove();
+      }
     };
 
     const gameLoop = () => {
@@ -1528,7 +1584,6 @@ export default function PlayerView() {
               occluders={sceneOccluders}
               fogRegions={sceneFogRegions}
               fogPerception={perception}
-              followCharId={mySceneCharId}
               sensedIds={sensedIdSet(sensed)}
               showZones
               readOnly
@@ -1558,7 +1613,7 @@ export default function PlayerView() {
                         (ch) => ch.type === 'character' && data.player_characters.some((p) => p.id === ch.entity_id && p.id === choice.id)
                       )?.rotation ?? 0);
                       setDraggingCharId(null);
-                      reportMove(x, z, rotation, true);
+                      reportMove(x, z, rotation, true, true);
                     }
                   : undefined
               }
@@ -1569,7 +1624,7 @@ export default function PlayerView() {
                         (ch) => ch.type === 'character' && data.player_characters.some((p) => p.id === ch.entity_id && p.id === choice.id)
                       )?.rotation ?? 0);
                       setDraggingCharId((prev) => (prev ? prev : _sceneCharId));
-                      reportMove(x, z, rotation, false);
+                      reportMove(x, z, rotation, false, false);
                     }
                   : undefined
               }
@@ -1728,6 +1783,10 @@ export default function PlayerView() {
                   src={staticUrl(myChar.portrait_path)!}
                   alt={myChar.name}
                   className="w-full max-w-[140px] aspect-[3/4] mx-auto rounded-lg object-cover object-[center_20%] border border-[var(--bg-tertiary)]"
+                  loading="eager"
+                  // @ts-expect-error React 18 DOM types omit fetchpriority; browser attr still needed.
+                  fetchpriority="high"
+                  decoding="async"
                 />
               ) : (
                 <div className="w-full max-w-[140px] aspect-[3/4] mx-auto rounded-lg bg-[var(--accent)]/20 border border-[var(--accent)]/40 flex items-center justify-center text-xl font-bold text-white">
@@ -1975,6 +2034,8 @@ export default function PlayerView() {
                         src={staticUrl(p.portrait_path)!}
                         alt={p.name}
                         className="w-10 h-10 rounded-full object-cover border border-[var(--bg-tertiary)]"
+                        loading="lazy"
+                        decoding="async"
                       />
                     ) : (
                       <div className="w-10 h-10 rounded-full bg-[var(--bg-tertiary)] border border-[var(--bg-tertiary)] flex items-center justify-center text-xs font-bold text-[var(--text-primary)]">

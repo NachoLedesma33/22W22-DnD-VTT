@@ -133,6 +133,7 @@ async def upload_ability_icon(
         ability_id,
         filename=f"icon{ext}",
         content=await file.read(),
+        optimize=True,
     )
 
     ability.icon = file_path
@@ -177,6 +178,7 @@ async def upload_ability_audio(
         ability_id,
         filename=f"audio{ext}",
         content=await file.read(),
+        optimize=False,
     )
 
     ability.audio_path = file_path

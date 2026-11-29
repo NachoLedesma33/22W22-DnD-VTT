@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, Suspense } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { useGLTF, OrbitControls } from '@react-three/drei';
+import { extendGltfLoader } from '@/lib/gltf';
 import * as THREE from 'three';
 import { api } from '@/lib/api';
 import { useTranslation } from 'react-i18next';
@@ -30,7 +31,7 @@ function FrameThumb({ option, className = 'h-20 w-20' }: { option: FrameOption; 
 
 function ModelPreview({ url }: { url: string }) {
   const groupRef = useRef<THREE.Group>(null);
-  const { scene } = useGLTF(url);
+  const { scene } = useGLTF(url, true, true, extendGltfLoader);
 
   useFrame(({ clock }) => {
     if (groupRef.current) {

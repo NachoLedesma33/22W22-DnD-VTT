@@ -91,6 +91,12 @@ export default defineConfig({
     },
   },
   build: {
+    modulePreload: {
+      // Avoid forcing heavy 3D/UI chunks on first paint; route-level lazy imports load them.
+      resolveDependencies(_filename, deps) {
+        return deps.filter((d) => !/(three-vendor|ui-vendor|SceneRenderer)/.test(d));
+      },
+    },
     rollupOptions: {
       output: {
         manualChunks(id) {

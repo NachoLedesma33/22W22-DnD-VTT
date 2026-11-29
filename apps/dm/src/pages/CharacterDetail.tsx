@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, Suspense } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { useGLTF, OrbitControls } from '@react-three/drei';
+import { extendGltfLoader } from '@/lib/gltf';
 import * as THREE from 'three';
 import { api, Character } from '@/lib/api';
 import type { VidaAttr } from '@/lib/api';
@@ -31,7 +32,7 @@ function portraitUrl(path: string | null): string | null {
 
 function ModelPreview({ url }: { url: string }) {
   const groupRef = useRef<THREE.Group>(null);
-  const { scene } = useGLTF(url);
+  const { scene } = useGLTF(url, true, true, extendGltfLoader);
 
   useFrame(({ clock }) => {
     if (groupRef.current) {

@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, Suspense } from 'react';
+import { useEffect, useRef, useState, Suspense, lazy } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, Scene, SceneCharacter, Character, NPC, Map } from '@/lib/api';
 import { staticUrl } from '@/lib/staticUrl';
-import SceneRenderer from '@/components/SceneRenderer';
+const SceneRenderer = lazy(() => import('@/components/SceneRenderer'));
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import type { Occluder } from '@/lib/lightOcclusion';
@@ -62,12 +62,14 @@ export default function SceneDetail() {
     let timer: number;
     const poll = async () => {
       try {
-        const sc = await api.scenes.getCharacters(campaignId, sceneId);
-        if (!cancelled) setSceneChars(sc);
+        if (document.visibilityState !== 'hidden') {
+          const sc = await api.scenes.getCharacters(campaignId, sceneId);
+          if (!cancelled) setSceneChars(sc);
+        }
       } catch {}
-      if (!cancelled) timer = window.setTimeout(poll, 100);
+      if (!cancelled) timer = window.setTimeout(poll, 3000);
     };
-    timer = window.setTimeout(poll, 100);
+    timer = window.setTimeout(poll, 1500);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [campaignId, sceneId]);
 

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_session
 from models import Combat, CombatCombatant, Scene
 from schemas import CombatantIn, CombatResponse
+from routes import ws_manager
 
 router = APIRouter(tags=["combat"])
 
@@ -190,6 +191,20 @@ async def add_combatants(
 
     await db.commit()
     combatants = await _combatants(db, combat_id)
+    for item in data:
+        if item.entity_type == "character" and item.initiative is None:
+            await ws_manager.broadcast(campaign_id, {
+                "type": "combat_pending",
+                "scene_id": combat.scene_id,
+                "character_id": item.entity_id,
+                "pending": {
+                    "combat_id": combat.id,
+                    "campaign_id": campaign_id,
+                    "scene_id": combat.scene_id,
+                    "entity_type": "character",
+                    "entity_id": item.entity_id,
+                },
+            })
     return _to_response(combat, combatants)
 
 
@@ -232,6 +247,12 @@ async def initiative_roll(
 
     await db.commit()
     combatants = await _combatants(db, combat_id)
+    await ws_manager.broadcast(campaign_id, {
+        "type": "combat_pending",
+        "scene_id": combat.scene_id,
+        "character_id": data.entity_id,
+        "pending": None,
+    })
     return _to_response(combat, combatants)
 
 

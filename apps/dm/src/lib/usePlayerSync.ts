@@ -9,13 +9,12 @@ import { wsReconnectDelay } from './wsBackoff';
  * GET chico contra localhost; con el WS abierto el tick no llega a ejecutarse.
  */
 /**
- * Respaldo del WS. Arranca rapido para recuperar una conexion caida y se
- * aleja si el WS no levanta. Con WS sano solo un latido lento para corregir
- * drift; con WS caido sube hasta POLL_SLOW_MS.
+ * Respaldo del WS. Con WS sano NO se hace HTTP poll de revision: el server
+ * pushea revision/realtime por WS. Poll HTTP solo cuando WS caido.
  */
-const POLL_FAST_MS = 250;
-const POLL_SLOW_MS = 5000;
-const POLL_LIVE_MS = 15000;
+const POLL_FAST_MS = 2000;
+const POLL_SLOW_MS = 10000;
+const POLL_LIVE_MS = 30000;
 
 /** Duración del crossfade al cambiar de escena. */
 const FADE_IN_MS = 380;
@@ -75,6 +74,7 @@ export interface UsePlayerSyncRefs {
   wasdTargetRef: MutableRefObject<{ x: number; z: number; rotation: number } | null>;
   onMarker?: (m: { x: number; z: number; color?: string; ttl_ms?: number }) => void;
   onVfx?: (v: { type: string; from: [number, number, number]; to: [number, number, number] }) => void;
+  onCombatPending?: (p: { combat_id: string; campaign_id: string; scene_id: string; entity_type: string; entity_id: string } | null) => void;
   onAssetShared?: () => void;
 }
 
@@ -87,6 +87,8 @@ export interface UsePlayerSyncResult {
   error: string | null;
   /** WebSocket o poll vivos: la vista muestra el punto de conexión. */
   live: boolean;
+  /** WS realtime abierto (para mover por WS y evitar HTTP flood). */
+  wsOpen: boolean;
   /** Se pasa a los paneles del jugador para que recarguen cuando cambia. */
   panelRevision: string;
   notesDraft: string;
@@ -99,6 +101,8 @@ export interface UsePlayerSyncResult {
   setFading: (v: 'in' | 'out' | null) => void;
   /** Trae la ficha del personaje. La usa el selector de personaje del componente. */
   fetchMyChar: (campaignId: string, charId: string) => Promise<Character | null>;
+  /** Envía mensaje realtime por WS; false si WS no está abierto. */
+  sendWs: (msg: Record<string, unknown>) => boolean;
 }
 
 /**
@@ -111,7 +115,15 @@ export interface UsePlayerSyncResult {
  * barato el poll.
  */
 export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs): UsePlayerSyncResult {
-  const { sceneIdRef, choiceRef, wasdTargetRef, onMarker, onVfx, onAssetShared } = refs;
+  const { sceneIdRef, choiceRef, wasdTargetRef, onMarker, onVfx, onCombatPending, onAssetShared } = refs;
+  const onMarkerRef = useRef(onMarker);
+  const onVfxRef = useRef(onVfx);
+  const onCombatPendingRef = useRef(onCombatPending);
+  const onAssetSharedRef = useRef(onAssetShared);
+  onMarkerRef.current = onMarker;
+  onVfxRef.current = onVfx;
+  onCombatPendingRef.current = onCombatPending;
+  onAssetSharedRef.current = onAssetShared;
 
   const [data, setData] = useState<JoinData | null>(null);
   const [myChar, setMyChar] = useState<Character | null>(null);
@@ -120,9 +132,11 @@ export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs)
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [live, setLive] = useState(false);
+  const [wsOpen, setWsOpen] = useState(false);
   const [panelRevision, setPanelRevision] = useState('');
   const [fading, setFading] = useState<'in' | 'out' | null>(null);
   const [notesDraft, setNotesDraft] = useState('');
+  const wsRef = useRef<WebSocket | null>(null);
   /**
    * Primer snapshot aplicado. El loop de sync depende de ESTO y no de `data`:
    * `data` cambia identidad con cada merge de `scene_characters` (un movimiento
@@ -133,8 +147,8 @@ export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs)
   const [joined, setJoined] = useState(false);
   const lastRevRef = useRef<string>('');
 
-  const fetchSnapshot = useCallback(async (): Promise<JoinData> => {
-    const res = await fetch(`/api/campaigns/invite/${code}`);
+  const fetchSnapshot = useCallback(async (opts?: { signal?: AbortSignal }): Promise<JoinData> => {
+    const res = await fetch(`/api/campaigns/invite/${code}`, { signal: opts?.signal });
     if (!res.ok) throw new Error(i18n.t('pv.invalidCode', 'Código de invitación inválido'));
     return res.json();
   }, [code]);
@@ -171,8 +185,10 @@ export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs)
   // Join inicial: una vez por código.
   useEffect(() => {
     if (!code) return;
-    fetchSnapshot()
+    const ac = new AbortController();
+    fetchSnapshot({ signal: ac.signal })
       .then((snap) => {
+        if (ac.signal.aborted) return;
         sceneIdRef.current = snap.scene_id;
         setData(snap);
         setJoined(true);
@@ -188,7 +204,7 @@ export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs)
           choiceRef.current = c;
           setChoice(c);
           fetchMyChar(snap.campaign_id, stored).then((ch) => {
-            if (ch) {
+            if (ch && !ac.signal.aborted) {
               setMyChar(ch);
               syncNotesDraft(ch);
             }
@@ -198,9 +214,11 @@ export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs)
         }
       })
       .catch((err: Error) => {
+        if (ac.signal.aborted) return;
         setError(err.message || i18n.t('pv.joinFailed', 'No se pudo unir a la campaña'));
         setLoading(false);
       });
+    return () => ac.abort();
   }, [code, fetchSnapshot, fetchMyChar, syncNotesDraft, sceneIdRef, choiceRef]);
 
   /**
@@ -265,20 +283,21 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
     let cancelled = false;
     let timer: number;
     let ws: WebSocket | null = null;
+    const ac = new AbortController();
 
     const applyRevision = async (revision: string) => {
       if (cancelled) return;
       if (revision === lastRevRef.current) return;
       lastRevRef.current = revision;
       setPanelRevision(revision);
-      const snap = await fetchSnapshot();
+      const snap = await fetchSnapshot({ signal: ac.signal });
       if (cancelled) return;
       applySnapshot(snap);
 
       const c = choiceRef.current;
       if (c?.kind === 'character') {
         fetchMyChar(snap.campaign_id, c.id).then((ch) => {
-          if (ch) {
+          if (ch && !cancelled) {
             setMyChar(ch);
             syncNotesDraft(ch);
           }
@@ -288,7 +307,7 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
 
     const pollRevision = async () => {
       try {
-        const res = await fetch(`/api/campaigns/invite/${code}/revision`);
+        const res = await fetch(`/api/campaigns/invite/${code}/revision`, { signal: ac.signal });
         if (!res.ok) throw new Error('revision failed');
         const { revision } = (await res.json()) as { revision: string };
         if (cancelled) return;
@@ -316,20 +335,11 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
     let openedAt = 0;
 
     const tick = async () => {
-      const wsOpen = ws && ws.readyState === WebSocket.OPEN;
-      if (wsOpen) {
-        // WS sano: latido lento, sin snapshot pesado salvo cambio real.
-        try {
-          const res = await fetch(`/api/campaigns/invite/${code}/revision`);
-          if (res.ok) {
-            const { revision } = (await res.json()) as { revision: string };
-            if (!cancelled) setLive(true);
-            await applyRevision(revision);
-          }
-        } catch {
-          /* best-effort */
-        }
-        if (!cancelled) scheduleNextPoll();
+      const wsOpenNow = ws && ws.readyState === WebSocket.OPEN;
+      if (wsOpenNow) {
+        // WS sano: no HTTP revision poll. Server pushes revision via WS.
+        if (!cancelled) setLive(true);
+        scheduleNextPoll();
         return;
       }
       const wsDead = !ws || ws.readyState === WebSocket.CLOSED;
@@ -343,9 +353,11 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
       const sock = new WebSocket(`/api/ws/invite/${code}`);
       ws = sock;
+      wsRef.current = sock;
       sock.onopen = () => {
         if (cancelled) return;
         setLive(true);
+        setWsOpen(true);
         pollDelayMs = POLL_FAST_MS;
         wsAttempt = 0;
         wsNextAttemptAt = 0;
@@ -375,13 +387,17 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
             applySceneCharacters(msg.scene_id, msg.characters ?? []);
           } else if (msg.type === 'marker') {
             setLive(true);
-            onMarker?.({ x: msg.x ?? 0, z: msg.z ?? 0, color: msg.color, ttl_ms: msg.ttl_ms });
+            onMarkerRef.current?.({ x: msg.x ?? 0, z: msg.z ?? 0, color: msg.color, ttl_ms: msg.ttl_ms });
           } else if (msg.type === 'vfx') {
             setLive(true);
-            onVfx?.({ type: (msg as { vfx_type?: string }).vfx_type ?? 'fire', from: (msg as { from?: [number, number, number] }).from ?? [0, 0.6, 0], to: (msg as { to?: [number, number, number] }).to ?? [0, 0.6, 0] });
+            onVfxRef.current?.({ type: (msg as { vfx_type?: string }).vfx_type ?? 'fire', from: (msg as { from?: [number, number, number] }).from ?? [0, 0.6, 0], to: (msg as { to?: [number, number, number] }).to ?? [0, 0.6, 0] });
+          } else if (msg.type === 'combat_pending') {
+            setLive(true);
+            const p = (msg as { pending?: unknown }).pending;
+            onCombatPendingRef.current?.(p as { combat_id: string; campaign_id: string; scene_id: string; entity_type: string; entity_id: string } | null);
           } else if (msg.type === 'asset_shared') {
             setLive(true);
-            onAssetShared?.();
+            onAssetSharedRef.current?.();
           }
         } catch {
           // mensaje no JSON: ignorar
@@ -389,8 +405,12 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
       };
       sock.onclose = () => {
         if (cancelled) return;
-        if (ws === sock) ws = null;
+        if (ws === sock) {
+          ws = null;
+          if (wsRef.current === sock) wsRef.current = null;
+        }
         setLive(false);
+        setWsOpen(false);
         const stable = openedAt > 0 && Date.now() - openedAt > 5000;
         openedAt = 0;
         wsAttempt = stable ? 0 : wsAttempt + 1;
@@ -403,10 +423,24 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
     scheduleNextPoll();
     return () => {
       cancelled = true;
+      ac.abort();
       window.clearTimeout(timer);
       if (ws) ws.close();
+      if (wsRef.current === ws) wsRef.current = null;
+      setWsOpen(false);
     };
   }, [code, joined, fetchSnapshot, applySnapshot, fetchMyChar, syncNotesDraft, choiceRef, applySceneCharacters]);
+
+  const sendWs = useCallback((msg: Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(JSON.stringify(msg));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
   return {
     data,
@@ -416,6 +450,7 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
     loading,
     error,
     live,
+    wsOpen,
     panelRevision,
     notesDraft,
     fading,
@@ -426,5 +461,6 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
     syncNotesDraft,
     setFading,
     fetchMyChar,
+    sendWs,
   };
 }

@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import os
 from database import get_session
 from models import Character, NPC
-from services.assets import save_campaign_file
+from services.assets import remove_asset_file, save_campaign_file
 from services.vida import apply_npc_vida_response, apply_vida_response
 from auth import require_dm
 
@@ -49,12 +49,14 @@ async def upload_character_portrait(
 ):
     char = await _get_character(db, campaign_id, character_id)
     ext = os.path.splitext(file.filename or "portrait.png")[1] or ".png"
+    remove_asset_file(char.portrait_path)
     char.portrait_path = save_campaign_file(
         campaign_id,
         "characters",
         character_id,
         filename=f"portrait{ext}",
         content=await file.read(),
+        optimize=True,
     )
     await db.commit()
     await db.refresh(char)
@@ -70,12 +72,14 @@ async def upload_npc_portrait(
 ):
     npc = await _get_npc(db, campaign_id, npc_id)
     ext = os.path.splitext(file.filename or "portrait.png")[1] or ".png"
+    remove_asset_file(npc.portrait_path)
     npc.portrait_path = save_campaign_file(
         campaign_id,
         "npcs",
         npc_id,
         filename=f"portrait{ext}",
         content=await file.read(),
+        optimize=True,
     )
     await db.commit()
     await db.refresh(npc)
@@ -95,12 +99,14 @@ async def upload_character_model(
     char = await _get_character(db, campaign_id, character_id)
     filename = file.filename or "model.glb"
     ext = os.path.splitext(filename)[1] or ".glb"
+    remove_asset_file(char.model_path)
     char.model_path = save_campaign_file(
         campaign_id,
         "characters",
         character_id,
         filename=f"model{ext}",
         content=await file.read(),
+        optimize=True,
     )
     await db.commit()
     await db.refresh(char)
@@ -117,12 +123,14 @@ async def upload_npc_model(
     npc = await _get_npc(db, campaign_id, npc_id)
     filename = file.filename or "model.glb"
     ext = os.path.splitext(filename)[1] or ".glb"
+    remove_asset_file(npc.model_path)
     npc.model_path = save_campaign_file(
         campaign_id,
         "npcs",
         npc_id,
         filename=f"model{ext}",
         content=await file.read(),
+        optimize=True,
     )
     await db.commit()
     await db.refresh(npc)

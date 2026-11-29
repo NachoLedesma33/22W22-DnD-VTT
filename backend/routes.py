@@ -2,7 +2,7 @@
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import delete, select
-from database import get_session
+from database import get_session, async_session
 from models import (
     Campaign,
     Ability,
@@ -305,8 +305,8 @@ def is_ws_origin_allowed(origin: str | None, host: str | None, forwarded_host: s
     return bool(host) and parsed.netloc.lower() == host.lower()
 
 
-async def drain_ws(websocket: WebSocket) -> None:
-    """Los frames entrantes se descartan, con techo de tamano y de caudal."""
+async def drain_ws(websocket: WebSocket, on_message=None) -> None:
+    """Lee frames entrantes; opcionalmente despacha mensajes permitidos."""
     window_start = time.monotonic()
     frames = 0
     while True:
@@ -325,6 +325,17 @@ async def drain_ws(websocket: WebSocket) -> None:
         if frames > WS_MAX_FRAMES_PER_SEC:
             await websocket.close(code=1008)
             return
+        if on_message and text:
+            try:
+                payload = json.loads(text)
+            except Exception:
+                continue
+            if isinstance(payload, dict):
+                try:
+                    await on_message(payload)
+                except Exception:
+                    # Never let client message crash WS loop
+                    continue
 
 
 async def broadcast_revision(db: AsyncSession, campaign_id: str) -> None:
@@ -347,11 +358,11 @@ async def broadcast_positions(
     produjo 71 snapshots (3.3 MB) en 9.6 s y el observador cayo a 10 FPS. Con este
     mensaje el observador parchea `characters` en memoria y no descarga nada.
 
-    Ojo con la revision: el epoch SI se bumpea (aca y en `broadcast_revision`),
-    asi que quien solo tiene el sondeo de respaldo la ve cambiar y baja el
-    snapshot. Ese camino es el lento y es aceptable: es el respaldo del respaldo.
+    No bumpa epoch de revision: movimiento no cambia el content-hash del snapshot
+    de campaña. Evita que el heartbeat de polling del jugador (WS vivo, 15s)
+    descargue snapshot completo por cada movimiento. Clientes WS reciben
+    scene_characters; fallback poll-only verá posición en próximo revision real.
     """
-    invalidate_player_revision(campaign_id)
     await ws_manager.broadcast(
         campaign_id,
         {"type": "scene_characters", "scene_id": scene_id, "characters": characters},
@@ -376,8 +387,52 @@ async def invite_ws(
         await websocket.close(code=4404)
         return
     await ws_manager.connect(campaign.id, websocket)
+
+    move_window_start = time.monotonic()
+    move_count = 0
+    max_move_per_sec = int(os.getenv("ROLEITO_WS_MOVE_MAX_PER_SEC", "20"))
+
+    async def on_message(msg: dict) -> None:
+        nonlocal move_window_start, move_count
+        if msg.get("type") != "player_move":
+            return
+        now = time.monotonic()
+        if now - move_window_start >= 1.0:
+            move_window_start, move_count = now, 0
+        move_count += 1
+        if move_count > max_move_per_sec:
+            return
+        scene_id = msg.get("scene_id")
+        character_id = msg.get("character_id")
+        if not isinstance(scene_id, str) or not isinstance(character_id, str):
+            return
+        try:
+            x = float(msg.get("x", 0.0))
+            z = float(msg.get("z", 0.0))
+            rotation = float(msg.get("rotation", 0.0))
+        except Exception:
+            return
+        from scene_routes import apply_character_move
+
+        async with async_session() as move_db:
+            try:
+                await apply_character_move(
+                    move_db,
+                    campaign_id=campaign.id,
+                    scene_id=scene_id,
+                    character_id=character_id,
+                    x=x,
+                    z=z,
+                    rotation=rotation,
+                    source="player",
+                )
+            except HTTPException:
+                return
+            except Exception:
+                return
+
     try:
-        await drain_ws(websocket)
+        await drain_ws(websocket, on_message=on_message)
     finally:
         ws_manager.disconnect(campaign.id, websocket)
 
@@ -429,8 +484,50 @@ async def campaign_ws(
         await websocket.close(code=4404)
         return
     await ws_manager.connect(campaign.id, websocket)
+
+    move_window_start = time.monotonic()
+    move_count = 0
+    max_move_per_sec = int(os.getenv("ROLEITO_WS_MOVE_MAX_PER_SEC", "30"))
+
+    async def on_message(msg: dict) -> None:
+        nonlocal move_window_start, move_count
+        if msg.get("type") != "dm_move":
+            return
+        now = time.monotonic()
+        if now - move_window_start >= 1.0:
+            move_window_start, move_count = now, 0
+        move_count += 1
+        if move_count > max_move_per_sec:
+            return
+        scene_id = msg.get("scene_id")
+        character_id = msg.get("character_id")
+        if not isinstance(scene_id, str) or not isinstance(character_id, str):
+            return
+        try:
+            x = float(msg.get("x", 0.0))
+            z = float(msg.get("z", 0.0))
+            rotation = float(msg.get("rotation", 0.0))
+        except Exception:
+            return
+        from scene_routes import apply_character_move
+
+        async with async_session() as move_db:
+            try:
+                await apply_character_move(
+                    move_db,
+                    campaign_id=campaign.id,
+                    scene_id=scene_id,
+                    character_id=character_id,
+                    x=x,
+                    z=z,
+                    rotation=rotation,
+                    source="dm",
+                )
+            except Exception:
+                return
+
     try:
-        await drain_ws(websocket)
+        await drain_ws(websocket, on_message=on_message)
     finally:
         ws_manager.disconnect(campaign.id, websocket)
 
@@ -487,7 +584,7 @@ async def upload_asset(
     _auth: AuthSession = Depends(require_dm),
 ):
     """Sube un asset (imagen, video, modelo 3D) a la campaña."""
-    allowed_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".glb", ".gltf", ".fbx"}
+    allowed_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".tif", ".mp4", ".webm", ".glb", ".gltf", ".fbx"}
     ext = os.path.splitext(file.filename or "asset")[1].lower()
     if ext not in allowed_exts:
         raise HTTPException(status_code=400, detail=f"Extensión no permitida: {ext}")
@@ -500,7 +597,9 @@ async def upload_asset(
     import uuid
     asset_id = str(uuid.uuid4())
     filename = f"{asset_id}{ext}"
-    file_path = save_campaign_file(campaign_id, "uploads", filename=filename, content=content)
+    file_path = save_campaign_file(campaign_id, "uploads", filename=filename, content=content, optimize=True)
+    ext = os.path.splitext(file_path)[1].lower()
+    filename = os.path.basename(file_path)
 
     # Determine type
     if ext in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
@@ -510,11 +609,14 @@ async def upload_asset(
     else:
         asset_type = "model"
 
+    final_name = os.path.basename(file_path)
+    display_name = os.path.splitext(file.filename or final_name)[0] + os.path.splitext(final_name)[1]
+
     # Create Asset record
     asset = Asset(
         id=asset_id,
         campaign_id=campaign_id,
-        name=file.filename or filename,
+        name=display_name,
         file_path=file_path,
         asset_type=asset_type,
         category=category,
@@ -524,14 +626,14 @@ async def upload_asset(
 
     rel_path = file_path.replace("\\", "/")
     idx = rel_path.find("data/assets")
-    url = "/api/static/" + rel_path[idx + len("data/assets/"):].lstrip("/") if idx != -1 else f"/api/static/{campaign_id}/uploads/{filename}"
+    url = "/api/static/" + rel_path[idx + len("data/assets/"):].lstrip("/") if idx != -1 else f"/api/static/{campaign_id}/uploads/{final_name}"
 
     return {
         "asset_id": asset_id,
-        "name": file.filename or filename,
+        "name": display_name,
         "type": asset_type,
         "url": url,
-        "size": len(content),
+        "size": os.path.getsize(file_path),
     }
 
 @campaigns_router.get("/campaigns/{campaign_id}/assets")
@@ -903,8 +1005,9 @@ async def upload_audio_track(
     track_id = secrets.token_hex(8)
     filename = f"{track_id}{ext}"
     file_path = save_campaign_file(
-        campaign_id, "audio", "tracks", filename=filename, content=await file.read()
+        campaign_id, "audio", "tracks", filename=filename, content=await file.read(), optimize=False,
     )
+    filename = os.path.basename(file_path)
     settings = dict(campaign.settings_json or {})
     audio = dict(settings.get("audio") or {})
     tracks = list(audio.get("custom_tracks") or [])

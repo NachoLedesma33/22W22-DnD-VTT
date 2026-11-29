@@ -12,11 +12,18 @@ Un path de JSON = `data/assets/campaña/...` (con `/`, para cruzar SO).
 import base64
 import hashlib
 import hmac
+import io
+import logging
 import ntpath
 import os
 import secrets
+import shutil
+import subprocess
+import tempfile
 import time
 from urllib.parse import quote
+
+logger = logging.getLogger("roleito.assets")
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -103,10 +110,112 @@ def verify_asset_signature(
     return hmac.compare_digest(expected, sig)
 
 
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff", ".tif", ".webp"}
+MODEL_EXTS = {".glb", ".gltf"}
+
+
+def _safe_stem(filename: str) -> str:
+    stem = os.path.splitext(os.path.basename(filename))[0].strip(". ")
+    return stem or "asset"
+
+
+def _convert_image_to_webp(content: bytes, source_ext: str) -> tuple[bytes, str] | None:
+    ext = source_ext.lower()
+    if ext not in IMAGE_EXTS or ext == ".webp":
+        return None
+    try:
+        from PIL import Image, ImageSequence
+
+        with Image.open(io.BytesIO(content)) as img:
+            is_animated = bool(getattr(img, "is_animated", False) and getattr(img, "n_frames", 1) > 1)
+            buf = io.BytesIO()
+            if is_animated:
+                frames = []
+                durations = []
+                for frame in ImageSequence.Iterator(img):
+                    frames.append(frame.convert("RGBA"))
+                    durations.append(frame.info.get("duration", img.info.get("duration", 80)))
+                frames[0].save(
+                    buf,
+                    format="WEBP",
+                    save_all=True,
+                    append_images=frames[1:],
+                    duration=durations,
+                    loop=img.info.get("loop", 0),
+                    quality=82,
+                    method=6,
+                )
+            else:
+                target = "RGBA" if ("A" in img.getbands() or img.mode == "P" and "transparency" in img.info) else "RGB"
+                img.convert(target).save(buf, format="WEBP", quality=82, method=6)
+            out = buf.getvalue()
+            if not out:
+                return None
+            return out, ".webp"
+    except Exception:
+        logger.warning("image->webp conversion failed for ext=%s", ext, exc_info=True)
+        return None
+
+
+def _convert_model_to_glb(content: bytes, source_ext: str, filename: str) -> tuple[bytes, str] | None:
+    ext = source_ext.lower()
+    if ext not in MODEL_EXTS:
+        return None
+    # Skip if already small-ish; still try for big glb where savings likely.
+    npx = shutil.which("npx") or shutil.which("npx.cmd")
+    if not npx:
+        return None
+    with tempfile.TemporaryDirectory(prefix="roleito-glb-") as tmp:
+        src = os.path.join(tmp, _safe_stem(filename) + ext)
+        dst = os.path.join(tmp, _safe_stem(filename) + ".optimized.glb")
+        with open(src, "wb") as f:
+            f.write(content)
+        cmd = [
+            npx, "-y", "@gltf-transform/cli", "optimize", src, dst,
+            "--compress", "draco", "--texture-compress", "webp", "--texture-size", "1024",
+        ]
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=180,
+                check=False,
+                shell=os.name == "nt" and npx.lower().endswith(".cmd"),
+            )
+        except Exception:
+            logger.warning("glb optimize failed to run", exc_info=True)
+            return None
+        if proc.returncode != 0 or not os.path.isfile(dst):
+            logger.warning("glb optimize failed rc=%s err=%s", proc.returncode, (proc.stderr or proc.stdout)[-400:])
+            return None
+        with open(dst, "rb") as f:
+            out = f.read()
+        if not out or len(out) >= len(content):
+            return None
+        return out, ".glb"
+
+
+def optimize_asset_upload(filename: str, content: bytes) -> tuple[str, bytes]:
+    """Auto-convert heavy assets. Returns (filename, content). Never raises."""
+    ext = os.path.splitext(filename or "asset")[1].lower()
+    stem = _safe_stem(filename or "asset")
+    converted = _convert_image_to_webp(content, ext)
+    if converted is None:
+        converted = _convert_model_to_glb(content, ext, filename)
+    if converted is None:
+        return filename, content
+    out_content, out_ext = converted
+    logger.info("asset optimized %s %s->%s bytes %s->%s", filename, ext, out_ext, len(content), len(out_content))
+    return f"{stem}{out_ext}", out_content
+
+
 def save_campaign_file(
-    campaign_id: str, *parts: str, filename: str, content: bytes
+    campaign_id: str, *parts: str, filename: str, content: bytes, optimize: bool = True
 ) -> str:
     """Escribe un archivo bajo `data/assets/<campaña>/<parts...>` y devuelve el absoluto."""
+    if optimize:
+        filename, content = optimize_asset_upload(filename, content)
     target_dir = os.path.join(ASSETS_DIR, campaign_id, *parts)
     os.makedirs(target_dir, exist_ok=True)
     file_path = os.path.join(target_dir, filename)
