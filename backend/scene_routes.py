@@ -8,7 +8,6 @@ from schemas import (
     SceneCreate, SceneUpdate, SceneResponse,
     SceneCharacterPosition, SceneCharacterResponse,
 )
-from services.assets import ASSETS_DIR
 from services.item_validation import ItemValidationError, assert_valid_scene_items
 from triggers import fire_zone_triggers
 import logging

@@ -8,7 +8,7 @@ from database import get_session
 from models import Campaign, Handout
 from routes import broadcast_revision
 from schemas import HandoutIn, HandoutOut
-from services.assets import ASSETS_DIR, signed_asset_url
+from services.assets import signed_asset_url
 from auth import require_dm, AuthSession
 
 router = APIRouter(tags=["handouts"])

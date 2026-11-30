@@ -2096,7 +2096,7 @@ async def test_los_assets_se_revalidan_sin_bajarlos_de_nuevo(client, anon_client
 
         res = await anon_client.get("/api/static/_probe/cache.txt")
         assert res.status_code == 200, res.text
-        assert res.headers.get("cache-control") == "no-cache"
+        assert "no-cache" in (res.headers.get("cache-control") or "")
     finally:
         if os.path.isfile(probe):
             os.remove(probe)

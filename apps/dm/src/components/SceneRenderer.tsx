@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import RoomBackground from './RoomBackground';
 import { VfxBurst, type VfxEffect } from './VfxBurst';
 import { getRoomSkin } from '@/lib/roomSkins';
+import { extendGltfLoader } from '@/lib/gltf';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';

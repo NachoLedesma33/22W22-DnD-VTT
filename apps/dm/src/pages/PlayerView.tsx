@@ -209,24 +209,6 @@ export default function PlayerView() {
     notesDraft, fading, setNotesDraft, setChoice, setPickerOpen, setMyChar,
     syncNotesDraft, fetchMyChar, sendWs,
   } = usePlayerSync(code, { sceneIdRef, choiceRef, wasdTargetRef, onMarker: (m) => {
-
-  // Preload retrato LCP cuando se conoce (mejora discovery en SPA).
-  useEffect(() => {
-    const url = myChar?.portrait_path ? staticUrl(myChar.portrait_path) : null;
-    if (!url) return;
-    const id = 'pv-lcp-preload';
-    let link = document.getElementById(id) as HTMLLinkElement | null;
-    if (!link) {
-      link = document.createElement('link');
-      link.id = id;
-      link.rel = 'preload';
-      link.as = 'image';
-      document.head.appendChild(link);
-    }
-    link.href = url;
-    link.setAttribute('fetchpriority', 'high');
-    return () => { link?.remove(); };
-  }, [myChar?.portrait_path]);
     const id = Date.now();
     setMarkers((prev) => [...prev, { id, x: m.x, z: m.z, color: m.color ?? '#facc15' }]);
     window.setTimeout(() => setMarkers((prev) => prev.filter((p) => p.id !== id)), m.ttl_ms ?? 3000);
@@ -249,6 +231,24 @@ export default function PlayerView() {
   }, onAssetShared: () => {
     void loadAssets();
   } });
+
+  // Preload retrato LCP cuando se conoce (mejora discovery en SPA).
+  useEffect(() => {
+    const url = myChar?.portrait_path ? staticUrl(myChar.portrait_path) : null;
+    if (!url) return;
+    const id = 'pv-lcp-preload';
+    let link = document.getElementById(id) as HTMLLinkElement | null;
+    if (!link) {
+      link = document.createElement('link');
+      link.id = id;
+      link.rel = 'preload';
+      link.as = 'image';
+      document.head.appendChild(link);
+    }
+    link.href = url;
+    link.setAttribute('fetchpriority', 'high');
+    return () => { link?.remove(); };
+  }, [myChar?.portrait_path]);
 
   const vfxAllowed = choice?.kind === 'character'
     && !!data?.player_characters.find((p) => p.id === choice.id)?.can_use_vfx;
