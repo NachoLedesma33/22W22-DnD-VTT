@@ -753,6 +753,7 @@ function DragController({
     const canvas = gl.domElement as HTMLCanvasElement & {
       __startDrag?: DragStarter;
       __isTokenDragging?: (sceneCharId: string) => boolean;
+      __worldToScreen?: (x: number, y: number, z: number) => { x: number; y: number };
     };
     canvas.__startDrag = (sceneCharId, clientX?, clientY?, tokenX = 0, tokenZ = 0) => {
       let offsetX = 0;
@@ -781,11 +782,23 @@ function DragController({
       const st = dragState.current;
       return !!st && st.sceneCharId === sceneCharId && st.active;
     };
+    // Proyecta un punto del mundo a coordenadas CSS dentro del canvas. Lo usan
+    // los e2e para clickear sobre geometria 3D (p.ej. el cuerpo de un billboard
+    // de imagen) sin depender de offsets en pixeles adivinados.
+    canvas.__worldToScreen = (x, y, z) => {
+      const v = new THREE.Vector3(x, y, z).project(camera);
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (v.x * 0.5 + 0.5) * rect.width,
+        y: (-v.y * 0.5 + 0.5) * rect.height,
+      };
+    };
     return () => {
       canvas.__startDrag = undefined;
       canvas.__isTokenDragging = undefined;
+      canvas.__worldToScreen = undefined;
     };
-  }, [gl, getGroundPoint, controls, scene]);
+  }, [gl, getGroundPoint, controls, scene, camera]);
   /* eslint-enable react-hooks/immutability */
 
   return null;

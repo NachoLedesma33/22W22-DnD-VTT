@@ -399,17 +399,13 @@ export default function PlayerView() {
     let timer: number;
 
     const pollPending = async () => {
-      if (wsOpen) {
-        if (!cancelled) timer = window.setTimeout(pollPending, 30000);
-        return;
-      }
-      let nextDelay = 5000;
+      let nextDelay = wsOpen ? 30000 : 5000;
       try {
         if (document.visibilityState !== 'hidden') {
           const p = await api.combat.getPendingRoll(campaignId, sceneId, charChoiceId);
           if (cancelled) return;
           setPendingRoll(p);
-          nextDelay = p ? 1500 : 5000;
+          if (!wsOpen) nextDelay = p ? 1500 : 5000;
         }
       } catch {
         // best-effort
@@ -417,7 +413,7 @@ export default function PlayerView() {
       if (!cancelled) timer = window.setTimeout(pollPending, nextDelay);
     };
 
-    timer = window.setTimeout(pollPending, wsOpen ? 30000 : 800);
+    timer = window.setTimeout(pollPending, 800);
     return () => {
       cancelled = true;
       clearTimeout(timer);

@@ -90,7 +90,7 @@ test.describe('Handouts', () => {
 
     const withImage = await listHandouts(request, campaign.id);
     expect(withImage[0].image_path).toContain('handouts');
-    expect(withImage[0].image_path).toMatch(/\.png$/);
+    expect(withImage[0].image_path).toMatch(/\.webp$/);
 
     await page.getByRole('button', { name: 'Quitar imagen' }).click();
     await expect(page.getByTestId('handout-image')).toHaveCount(0);

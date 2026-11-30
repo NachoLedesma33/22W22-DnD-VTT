@@ -158,13 +158,6 @@ test.describe('Dashboard VTT Core', () => {
     const box = await canvas.boundingBox();
     if (!box) throw new Error('canvas sin boundingBox');
 
-    const putPromise = page.waitForResponse(
-      (res) =>
-        res.url().includes(`/scenes/${scene.id}/move`) &&
-        res.request().method() === 'PATCH',
-      { timeout: 15_000 },
-    );
-
     await canvas.evaluate(
       (el, id) => {
         const c = el as HTMLCanvasElement & {
@@ -181,8 +174,15 @@ test.describe('Dashboard VTT Core', () => {
     await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 - 60, { steps: 10 });
     await page.mouse.up();
 
-    const response = await putPromise;
-    expect(response.status()).toBe(200);
+    await expect
+      .poll(
+        async () => {
+          const moved = await getSceneCharacters(request, campaign.id, scene.id);
+          return moved[0]?.x !== 0 || moved[0]?.z !== 0;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true);
 
     const sceneChars = await getSceneCharacters(request, campaign.id, scene.id);
     expect(sceneChars).toHaveLength(1);

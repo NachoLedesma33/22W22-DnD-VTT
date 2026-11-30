@@ -612,7 +612,7 @@ test.describe('Campaign Import', () => {
     });
     expect(itemsRes.status()).toBe(200);
     const { items } = await itemsRes.json();
-    const placed = (items as Array<{ metadata: { type: string; assetId: string }; image: string; name: string }>).find(
+    const placed = (items as Array<{ metadata: { type: string; assetId: string }; image: string; name: string; x: number; y: number }>).find(
       (i) => i.metadata?.type === 'image',
     );
     expect(placed).toBeTruthy();
@@ -621,7 +621,15 @@ test.describe('Campaign Import', () => {
     expect(placed!.name).toBe(asset.name);
 
     expect(dropCanvas).toBeGreaterThanOrEqual(0);
-    await page.locator('canvas').nth(dropCanvas).dblclick();
+    const dropTarget = page.locator('canvas').nth(dropCanvas);
+    const screen = await dropTarget.evaluate((cv, pt) => {
+      const c = cv as HTMLCanvasElement & {
+        __worldToScreen?: (x: number, y: number, z: number) => { x: number; y: number };
+      };
+      return c.__worldToScreen?.(pt.x, pt.y, pt.z) ?? null;
+    }, { x: placed!.x, y: 1, z: placed!.y });
+    if (!screen) throw new Error('__worldToScreen no disponible');
+    await dropTarget.dblclick({ position: screen });
     const quickEdit = page.getByTestId('asset-quick-edit');
     await expect(quickEdit).toBeVisible({ timeout: 10_000 });
     await quickEdit.locator('input[type="range"]').focus();
