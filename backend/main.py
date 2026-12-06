@@ -205,15 +205,20 @@ app.include_router(calendar_router, prefix="/api")
 
 os.makedirs(ASSETS_DIR, exist_ok=True)
 class AssetsStatic(StaticFiles):
-    """Assets: revalidar siempre, pero permitir 304 por ETag/hash.
+    """Assets: revalidar por defecto, cache agresivo para `uploads/<uuid>`.
 
-    Mapas/imágenes pueden reemplazarse con mismo nombre; no-cache evita versión vieja.
+    `uploads/<uuid>` es inmutable (uuid nuevo por archivo), así que no hay riesgo
+    de servir viejo: cache fuerte evita la revalidación (una ida y vuelta por
+    asset sobre el túnel). Backgrounds/portraits usan nombre fijo y se
+    reemplazan, así que esos revalidan siempre (no-cache + 304).
     """
 
-    def file_response(self, *args, **kwargs):
-        response = super().file_response(*args, **kwargs)
-        # Revalida siempre; si no cambió, navegador usa 304 (mucho menos bytes por túnel).
-        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    def file_response(self, path, *args, **kwargs):
+        response = super().file_response(path, *args, **kwargs)
+        if f"{os.sep}uploads{os.sep}" in path:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
         response.headers.setdefault("Vary", "Accept-Encoding")
         return response
 

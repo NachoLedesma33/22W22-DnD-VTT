@@ -2178,12 +2178,29 @@ async def join_by_invite_code(
         # Pol??tica de mesa del DM: con esto el jugador recuerda lo explorado
         # (PLAN-VISION-PERCEPCION.md, paso 6).
         "remember_explored": bool(getattr(active_scene, 'remember_explored', 0)) if active_scene else False,
-        "characters": scene_chars,
+        "characters": _round_geometry(scene_chars),
         "player_characters": player_characters,
         # La geometria pendiente de revision no le llega al jugador: es una
         # propuesta del DM, todavia no aprobada.
-        "items": _approved_items(active_scene) if active_scene else [],
+        "items": _round_geometry(_approved_items(active_scene)) if active_scene else [],
     }
+
+
+def _round_geometry(value):
+    """Redondea floats a 3 decimales (0.001 unidad) en todo el arbol.
+
+    Invisible en 3D (1 mm a escala de mundo) y recorta el JSON del invite ~8%
+    gzipeado: los decimales largos de x/y/z/rotation/velocidades son casi todo
+    el peso variable del snapshot. Solo toca floats; strings/ints/bools pasan
+    intactos, asi que ids y flags no cambian.
+    """
+    if isinstance(value, float):
+        return round(value, 3)
+    if isinstance(value, dict):
+        return {k: _round_geometry(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_round_geometry(v) for v in value]
+    return value
 
 
 def _approved_items(scene) -> list:
