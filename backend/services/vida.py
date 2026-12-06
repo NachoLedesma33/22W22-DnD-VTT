@@ -10,6 +10,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Ability, Character, CharacterAbility, NPC, gen_id
+from services.assets import asset_rel
 
 DEFAULT_MAX_PV = 10
 DEFAULT_MAX_PM = 10
@@ -138,8 +139,8 @@ async def apply_vida_response(
         "current_location_id": char.current_location_id,
         "visual_config_json": char.visual_config_json or {},
         "knowledge_scope": char.knowledge_scope,
-        "portrait_path": char.portrait_path,
-        "model_path": char.model_path,
+        "portrait_path": asset_rel(char.portrait_path) if char.portrait_path else char.portrait_path,
+        "model_path": asset_rel(char.model_path) if char.model_path else char.model_path,
         "frame": char.frame,
         "can_use_vfx": bool(char.can_use_vfx),
         "vigor": char.vigor,
@@ -170,8 +171,8 @@ async def apply_npc_vida_response(
         "faction_id": npc.faction_id,
         "knowledge_scope": npc.knowledge_scope,
         "visual_config_json": npc.visual_config_json or {},
-        "portrait_path": npc.portrait_path,
-        "model_path": npc.model_path,
+        "portrait_path": asset_rel(npc.portrait_path) if npc.portrait_path else npc.portrait_path,
+        "model_path": asset_rel(npc.model_path) if npc.model_path else npc.model_path,
         "vigor": npc.vigor,
         "intelligence": npc.intelligence,
         "dexterity": npc.dexterity,

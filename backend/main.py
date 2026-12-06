@@ -138,6 +138,21 @@ async def rate_limit_public(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Cabeceras de defensa: evita sniffing de MIME y fuerza HTTPS (HSTS).
+
+    HSTS solo lo honran los navegadores sobre HTTPS (el túnel); en dev sobre
+    HTTP el header se ignora, así que es seguro mandarlo siempre.
+    """
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault(
+        "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+    )
+    return response
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     if isinstance(exc, HTTPException):

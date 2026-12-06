@@ -2084,8 +2084,8 @@ async def join_by_invite_code(
             "name": c.name,
             "race": c.race,
             "class_name": c.class_,
-            "portrait_path": c.portrait_path,
-            "model_path": c.model_path,
+            "portrait_path": asset_rel(c.portrait_path) if c.portrait_path else c.portrait_path,
+            "model_path": asset_rel(c.model_path) if c.model_path else c.model_path,
             "can_use_vfx": bool(getattr(c, "can_use_vfx", False)),
         }
         for c in all_chars
@@ -2098,7 +2098,7 @@ async def join_by_invite_code(
     lighting = "neutral"
     if active_scene:
         scene_name = active_scene.name
-        background_path = active_scene.background_path
+        background_path = asset_rel(active_scene.background_path) if active_scene.background_path else active_scene.background_path
         lighting = active_scene.lighting
         sc_r = await db.execute(
             select(SceneCharacter).where(
@@ -2140,8 +2140,8 @@ async def join_by_invite_code(
                     "y": sc.y,
                     "z": sc.z,
                     "rotation": getattr(sc, 'rotation', 0.0),
-                    "portrait_path": ent.portrait_path,
-                    "model_path": getattr(ent, 'model_path', None),
+                    "portrait_path": asset_rel(ent.portrait_path) if ent.portrait_path else ent.portrait_path,
+                    "model_path": asset_rel(getattr(ent, 'model_path', None)) if getattr(ent, 'model_path', None) else getattr(ent, 'model_path', None),
                     "frame_url": frame_url,
                     "frame_scale": frame_scale,
                     "move_speed": getattr(sc, 'move_speed', 1.0),
@@ -2163,7 +2163,7 @@ async def join_by_invite_code(
         "scene_id": active_scene.id if active_scene else None,
         "scene_name": scene_name,
         "background_path": background_path,
-        "audio_path": active_scene.audio_path if active_scene else None,
+        "audio_path": (asset_rel(active_scene.audio_path) if active_scene.audio_path else active_scene.audio_path) if active_scene else None,
         "weather": active_scene.weather if active_scene else None,
         "weather_intensity": getattr(active_scene, 'weather_intensity', 1.0) if active_scene else 1.0,
         "audio": (campaign.settings_json or {}).get("audio"),

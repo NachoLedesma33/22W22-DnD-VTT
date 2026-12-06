@@ -1,7 +1,9 @@
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 from datetime import datetime
 from typing import Literal, Optional
+
+from services.assets import asset_rel
 
 VidaAttr = Literal["+", "/", "-"]
 
@@ -182,6 +184,10 @@ class CharacterResponse(BaseModel):
     spells_json: list = []
     player_notes: str = ""
 
+    @field_serializer("portrait_path", "model_path")
+    def _public_asset_paths(self, value: Optional[str]) -> Optional[str]:
+        return asset_rel(value) if value else value
+
     class Config:
         from_attributes = True
 
@@ -252,6 +258,10 @@ class NPCResponse(BaseModel):
     current_pm: Optional[int] = None
     inventory_json: list = []
     spells_json: list = []
+
+    @field_serializer("portrait_path", "model_path")
+    def _public_asset_paths(self, value: Optional[str]) -> Optional[str]:
+        return asset_rel(value) if value else value
 
     class Config:
         from_attributes = True
@@ -409,6 +419,10 @@ class MapResponse(BaseModel):
     map_type: str
     created_at: datetime
 
+    @field_serializer("file_path", "thumbnail_path")
+    def _public_asset_paths(self, value: Optional[str]) -> Optional[str]:
+        return asset_rel(value) if value else value
+
     class Config:
         from_attributes = True
 
@@ -422,6 +436,10 @@ class AssetResponse(BaseModel):
     entity_type: Optional[str] = None
     entity_id: Optional[str] = None
     created_at: datetime
+
+    @field_serializer("file_path")
+    def _public_asset_paths(self, value: Optional[str]) -> Optional[str]:
+        return asset_rel(value) if value else value
 
     class Config:
         from_attributes = True
@@ -498,6 +516,10 @@ class SceneResponse(BaseModel):
     remember_explored: bool = False
     created_at: datetime
     updated_at: datetime
+
+    @field_serializer("background_path", "audio_path")
+    def _public_asset_paths(self, value: Optional[str]) -> Optional[str]:
+        return asset_rel(value) if value else value
 
     class Config:
         from_attributes = True

@@ -1632,18 +1632,18 @@ async def test_import_copia_asset_que_no_viajo_en_el_bundle(client):
         imported_id = res.json()["id"]
         got = (await client.get(f"/api/campaigns/{imported_id}/scenes")).json()
         new_path = got[0]["background_path"]
-        created.append(new_path)
+        created.append(asset_abs(new_path))
 
         # La columna apunta a la campaña destino, no a la de origen.
         assert asset_rel(new_path) == f"data/assets/{imported_id}/scenes/{scen['id']}/background.png"
         assert new_path != src_abs
-        assert os.path.isfile(new_path)
-        with open(new_path, "rb") as f:
+        assert os.path.isfile(asset_abs(new_path))
+        with open(asset_abs(new_path), "rb") as f:
             assert f.read() == b"PNG-pesado"
 
         # Borrar la campaña de origen no rompe la copia.
         os.remove(src_abs)
-        assert os.path.isfile(new_path)
+        assert os.path.isfile(asset_abs(new_path))
     finally:
         for path in created:
             if os.path.isfile(path):
