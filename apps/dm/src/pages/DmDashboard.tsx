@@ -2209,8 +2209,10 @@ const startFogMode = useCallback(() => {
     ...npcs.map((n) => ({ ...n, type: 'npc' as const, sub: n.status })),
   ];
 
-  // El poll de los reveals: cada 1,5 s (el DM no necesita mas precision: lo
-  // que cambia es si el jugador camina hacia la luz).
+  // El poll de los reveals: adaptativo y gateado por visibilidad. Sin WS cada
+  // 3 s, con WS 10 s (el push ya no trae los reveals), y 0 si la pestana esta
+  // oculta. El DM no necesita mas precision: lo que cambia es si el jugador
+  // camina hacia la luz.
   useEffect(() => {
     if (!campaignId || !activeScene) {
       setReveals([]);
