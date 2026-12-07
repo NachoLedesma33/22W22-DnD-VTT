@@ -242,21 +242,20 @@ function DieBody({
     const body = ref.current
     register(index, body)
     if (body) {
-      // Lanzamiento caótico: cada dado sale en una dirección aleatoria con
-      // fuerza y giro fuertes para que rueden y piquen. La caja (paredes altas +
-      // techo) garantiza que ninguno se salga, así que podemos ser salvajes.
+      // Lanzamiento con suficiente fuerza para rodar varias veces contra la mesa.
+      // speed y angvel aumentados + damping reducido para que no se detenga al primer roce.
       const ang = Math.random() * Math.PI * 2
-      const speed = 3 + Math.random() * 5
+      const speed = 6 + Math.random() * 6      // 6..12 (antes 3..8)
       body.setLinvel(
         {
           x: Math.cos(ang) * speed,
-          y: 1 + Math.random() * 1.6,
+          y: 3 + Math.random() * 2,   // lift inicial más alto (antes 1..2.6)
           z: Math.sin(ang) * speed,
         },
         true,
       )
       body.setAngvel(
-        { x: (Math.random() - 0.5) * 70, y: (Math.random() - 0.5) * 70, z: (Math.random() - 0.5) * 70 },
+        { x: (Math.random() - 0.5) * 120, y: (Math.random() - 0.5) * 120, z: (Math.random() - 0.5) * 120 },  // spin más fuerte (antes 70)
         true,
       )
     }
