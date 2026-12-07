@@ -5,6 +5,7 @@ from database import get_session
 from models import Campaign, DiceRoll
 from schemas import DiceRollCreate, DiceRollResponse
 from datetime import datetime
+from routes import ws_manager
 
 dice_router = APIRouter(tags=["dice"])
 
@@ -68,6 +69,11 @@ async def create_roll(
 
     await db.commit()
     await db.refresh(roll)
+    # Push en vivo: los otros POVs (y el DM) reciben la tirada sin pollear.
+    await ws_manager.broadcast(campaign_id, {
+        "type": "dice_roll",
+        "roll": DiceRollResponse.model_validate(roll).model_dump(mode="json"),
+    })
     return roll
 
 

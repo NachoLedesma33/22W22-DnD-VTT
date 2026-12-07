@@ -325,17 +325,27 @@ async def drain_ws(websocket: WebSocket, on_message=None) -> None:
         if frames > WS_MAX_FRAMES_PER_SEC:
             await websocket.close(code=1008)
             return
-        if on_message and text:
+        if text:
             try:
                 payload = json.loads(text)
             except Exception:
                 continue
             if isinstance(payload, dict):
-                try:
-                    await on_message(payload)
-                except Exception:
-                    # Never let client message crash WS loop
+                # Heartbeat: el cliente manda ping periodico para que el tunel
+                # no corte el socket por inactividad. Respondemos pong para que
+                # el cliente sepa que el canal sigue vivo (y pueda reaccionar).
+                if payload.get("type") == "ping":
+                    try:
+                        await websocket.send_json({"type": "pong"})
+                    except Exception:
+                        return
                     continue
+                if on_message:
+                    try:
+                        await on_message(payload)
+                    except Exception:
+                        # Never let client message crash WS loop
+                        continue
 
 
 async def broadcast_revision(db: AsyncSession, campaign_id: str) -> None:

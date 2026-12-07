@@ -11,6 +11,7 @@ import json as _json
 
 from services.assets import ASSETS_DIR
 from auth import require_dm, AuthSession
+from routes import ws_manager
 
 router = APIRouter(tags=["players", "maps", "assets", "light-requests"])
 
@@ -229,6 +230,11 @@ async def create_light_request(
     db.add(req)
     await db.commit()
     await db.refresh(req)
+    # Push en vivo al DM: la peticion de luz llega sin esperar el proximo poll.
+    await ws_manager.broadcast(campaign_id, {
+        "type": "light_request",
+        "request": LightRequestResponse.model_validate(req).model_dump(mode="json"),
+    })
     return req
 
 
