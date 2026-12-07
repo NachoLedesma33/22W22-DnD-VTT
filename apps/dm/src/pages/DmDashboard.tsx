@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, Suspense, lazy, useCallback, useMemo } fro
 import { useTranslation } from 'react-i18next';
 import i18n from '@/lib/i18n';
 import { useParams, Link } from 'react-router-dom';
-import { api, Campaign, Scene, SceneCharacter, Character, NPC, Map as GameMap, LightRequest, type SharedAudioTrack } from '@/lib/api';
+import { api, Campaign, Scene, SceneCharacter, Character, NPC, Map as GameMap, LightRequest, type SharedAudioTrack, type DiceRollResponse } from '@/lib/api';
 import { SceneItem, ZoneMetadata, SceneLayer, PortalRef } from '@core/domain/types';
 import { useSceneGraph } from '@/lib/useSceneGraph';
 import { useWallDetection } from '@/lib/useWallDetection';
@@ -456,6 +456,29 @@ export default function DmDashboard() {
     // cerrando un socket cada segundo contra el peaje de Cloudflare.
     let wsAttempt = 0;
     let openedAt = 0;
+    // Heartbeat: ping periodico para que el tunel no corte el socket inactivo;
+    // dos ciclos sin pong = socket medio-muerto -> lo cerramos y reconectamos.
+    let hbTimer: number | undefined;
+    let lastPongAt = 0;
+    const stopHeartbeat = () => {
+      if (hbTimer !== undefined) {
+        window.clearInterval(hbTimer);
+        hbTimer = undefined;
+      }
+    };
+    const startHeartbeat = () => {
+      stopHeartbeat();
+      lastPongAt = Date.now();
+      hbTimer = window.setInterval(() => {
+        const sock = ws;
+        if (!sock || sock.readyState !== WebSocket.OPEN) return;
+        if (Date.now() - lastPongAt > 60000) {
+          try { sock.close(); } catch {}
+          return;
+        }
+        try { sock.send(JSON.stringify({ type: 'ping' })); } catch {}
+      }, 25000);
+    };
     const wsUrl = '/api'.replace(/^http/, 'ws') + `/ws/campaigns/${campaignId}`;
 
     const connectWs = () => {
@@ -470,6 +493,7 @@ export default function DmDashboard() {
         setWsLive(true);
         wsAttempt = 0;
         openedAt = Date.now();
+        startHeartbeat();
       };
       sock.onmessage = async (ev) => {
         if (cancelled) return;
@@ -485,10 +509,24 @@ export default function DmDashboard() {
              vfx_type?: string;
              from?: [number, number, number];
              to?: [number, number, number];
+             roll?: DiceRollResponse;
+             request?: LightRequest;
           };
           // Camino barato: un token se movio. Antes esto caia al `revision` y
           // hacia `GET /scenes/{id}/characters` por cada tick de teclado.
-          if (
+          if (msg.type === 'pong') {
+            lastPongAt = Date.now();
+          } else if (msg.type === 'dice_roll' && msg.roll) {
+            // Tirada en vivo por WS: toast immediato, sin esperar el poll.
+            lastRollTsRef.current = Date.now();
+            push(rollToToast(msg.roll));
+          } else if (msg.type === 'light_request' && msg.request) {
+            const req = msg.request;
+            setLightRequests((prev) => (prev.some((r) => r.id === req.id) ? prev : [...prev, req]));
+            if ('Notification' in window && Notification.permission === 'granted') {
+              new Notification('Petición de luz', { body: `${req.character_name ?? 'Un jugador'} pide luz`, icon: '/favicon22w22.png' });
+            }
+          } else if (
             msg.type === 'scene_characters' &&
             msg.scene_id === activeScene.id &&
             Date.now() - lastLocalChangeRef.current > 500 &&
@@ -534,6 +572,7 @@ export default function DmDashboard() {
       };
       sock.onclose = () => {
         if (cancelled) return;
+        stopHeartbeat();
         if (ws === sock) ws = null;
         if (dmWsRef.current === sock) dmWsRef.current = null;
         wsOpenRef.current = false;
@@ -552,6 +591,7 @@ export default function DmDashboard() {
     return () => {
       cancelled = true;
       clearTimeout(reconnectTimer);
+      stopHeartbeat();
       wsOpenRef.current = false;
       if (ws) ws.close();
       if (dmWsRef.current === ws) dmWsRef.current = null;
@@ -1471,7 +1511,7 @@ const startFogMode = useCallback(() => {
 
     const pollRolls = async () => {
       if (document.visibilityState === 'hidden') {
-        if (!cancelled) timer = window.setTimeout(pollRolls, wsLive ? 5000 : 1500);
+        if (!cancelled) timer = window.setTimeout(pollRolls, wsLive ? 20000 : 1500);
         return;
       }
       try {
@@ -1500,7 +1540,7 @@ const startFogMode = useCallback(() => {
       if (!cancelled) timer = window.setTimeout(pollRolls, wsLive ? 5000 : 1500);
     };
 
-    timer = window.setTimeout(pollRolls, wsLive ? 3000 : 1000);
+    timer = window.setTimeout(pollRolls, wsLive ? 20000 : 1000);
     return () => {
       cancelled = true;
       clearTimeout(timer);

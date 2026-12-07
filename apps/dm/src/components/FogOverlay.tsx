@@ -229,6 +229,12 @@ export default function FogOverlay({
     canvas.width = FOG_MASK_SIZE
     canvas.height = Math.max(32, Math.round(FOG_MASK_SIZE / aspect))
     const tex = new THREE.CanvasTexture(canvas)
+    // La niebla se re-sube varias veces por segundo: sin mipmaps ni filtro
+    // trilineal, cada `needsUpdate` solo copia pixeles (texSubImage2D barato)
+    // en vez de regenerar toda la cadena de mipmaps en la GPU cada vez.
+    tex.generateMipmaps = false
+    tex.minFilter = THREE.LinearFilter
+    tex.magFilter = THREE.LinearFilter
     tex.needsUpdate = true
     return tex
   }, [aspect])

@@ -76,6 +76,8 @@ export interface UsePlayerSyncRefs {
   onVfx?: (v: { type: string; from: [number, number, number]; to: [number, number, number] }) => void;
   onCombatPending?: (p: { combat_id: string; campaign_id: string; scene_id: string; entity_type: string; entity_id: string } | null) => void;
   onAssetShared?: () => void;
+  /** Tirada en vivo (de cualquier POV) empujada por WS, sin esperar el poll. */
+  onDiceRoll?: (roll: import('@/lib/api').DiceRollResponse) => void;
 }
 
 export interface UsePlayerSyncResult {
@@ -115,15 +117,17 @@ export interface UsePlayerSyncResult {
  * barato el poll.
  */
 export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs): UsePlayerSyncResult {
-  const { sceneIdRef, choiceRef, wasdTargetRef, onMarker, onVfx, onCombatPending, onAssetShared } = refs;
+  const { sceneIdRef, choiceRef, wasdTargetRef, onMarker, onVfx, onCombatPending, onAssetShared, onDiceRoll } = refs;
   const onMarkerRef = useRef(onMarker);
   const onVfxRef = useRef(onVfx);
   const onCombatPendingRef = useRef(onCombatPending);
   const onAssetSharedRef = useRef(onAssetShared);
+  const onDiceRollRef = useRef(onDiceRoll);
   onMarkerRef.current = onMarker;
   onVfxRef.current = onVfx;
   onCombatPendingRef.current = onCombatPending;
   onAssetSharedRef.current = onAssetShared;
+  onDiceRollRef.current = onDiceRoll;
 
   const [data, setData] = useState<JoinData | null>(null);
   const [myChar, setMyChar] = useState<Character | null>(null);
@@ -334,6 +338,32 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
     let wsNextAttemptAt = 0;
     let openedAt = 0;
 
+    // Heartbeat: un ping cada 25 s mantiene vivo el socket a traves del tunel
+    // (que corta conexiones inactivas). Si pasa un ciclo sin pong, el socket
+    // esta medio-muerto: lo cerramos para que el onclose reconecte.
+    let hbTimer: number | undefined;
+    let lastPongAt = 0;
+    const stopHeartbeat = () => {
+      if (hbTimer !== undefined) {
+        window.clearInterval(hbTimer);
+        hbTimer = undefined;
+      }
+    };
+    const startHeartbeat = () => {
+      stopHeartbeat();
+      lastPongAt = Date.now();
+      hbTimer = window.setInterval(() => {
+        const sock = ws;
+        if (!sock || sock.readyState !== WebSocket.OPEN) return;
+        if (Date.now() - lastPongAt > 60000) {
+          // Dos ciclos sin respuesta: el tunel corto el socket en silencio.
+          try { sock.close(); } catch {}
+          return;
+        }
+        try { sock.send(JSON.stringify({ type: 'ping' })); } catch {}
+      }, 25000);
+    };
+
     const tick = async () => {
       const wsOpenNow = ws && ws.readyState === WebSocket.OPEN;
       if (wsOpenNow) {
@@ -363,6 +393,7 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
         wsNextAttemptAt = 0;
         openedAt = Date.now();
         void pollRevision();
+        startHeartbeat();
       };
       sock.onmessage = (ev) => {
         if (cancelled) return;
@@ -376,9 +407,16 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
              z?: number;
              color?: string;
              ttl_ms?: number;
+             roll?: import('@/lib/api').DiceRollResponse;
           };
           if (import.meta.env?.DEV) console.debug('[sync] WS message', { type: msg.type, scene_id: msg.scene_id, chars: msg.characters?.length });
-          if (msg.type === 'revision' && msg.revision) {
+          if (msg.type === 'pong') {
+            lastPongAt = Date.now();
+            setLive(true);
+          } else if (msg.type === 'dice_roll' && msg.roll) {
+            setLive(true);
+            onDiceRollRef.current?.(msg.roll);
+          } else if (msg.type === 'revision' && msg.revision) {
             setLive(true);
             void applyRevision(msg.revision);
           } else if (msg.type === 'scene_characters' && msg.scene_id) {
@@ -405,6 +443,7 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
       };
       sock.onclose = () => {
         if (cancelled) return;
+        stopHeartbeat();
         if (ws === sock) {
           ws = null;
           if (wsRef.current === sock) wsRef.current = null;
@@ -425,6 +464,7 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
       cancelled = true;
       ac.abort();
       window.clearTimeout(timer);
+      stopHeartbeat();
       if (ws) ws.close();
       if (wsRef.current === ws) wsRef.current = null;
       setWsOpen(false);

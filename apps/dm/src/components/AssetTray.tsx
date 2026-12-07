@@ -162,7 +162,7 @@ export default function AssetTray({ campaignId, playerId, inviteCode }: AssetTra
               title={a.name}
             >
               {a.type === 'image' ? (
-                <img src={a.url} alt={a.name} className="w-8 h-8 object-cover rounded" />
+                <img src={a.url} alt={a.name} className="w-8 h-8 object-cover rounded" loading="lazy" decoding="async" />
             ) : a.type === 'video' ? (
               <video src={a.url} className="w-8 h-8 object-cover rounded" muted preload="metadata" />
             ) : (

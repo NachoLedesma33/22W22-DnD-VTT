@@ -95,7 +95,7 @@ function abilityIconChip(icon: string | null, name: string) {
   const view = abilityIconView(icon);
   if (!view) return <span className="text-white">{abilityFallbackGlyph(name)}</span>;
   if (view.kind === 'glyph') return <span>{view.glyph}</span>;
-  return <img src={view.url} alt="" className="w-full h-full object-cover" />;
+  return <img src={view.url} alt="" className="w-full h-full object-cover" loading="lazy" decoding="async" />;
 }
 
 // MiniModelPreview 3D removed from picker for load perf; portrait/initials fallback below.
@@ -158,7 +158,7 @@ export default function PlayerView() {
   const [notesSaving, setNotesSaving] = useState(false);
   const [usingSpellId, setUsingSpellId] = useState<string | null>(null);
   const [showDiceRoller, setShowDiceRoller] = useState(false);
-  // Paneles de informaciÃ³n del jugador (misiones, calendario, documentos): un
+  // Paneles de información del jugador (misiones, calendario, documentos): un
   // estado en vez de uno por panel, y los botones salen de la misma fuente.
   const [openPanels, setOpenPanels] = useState<Partial<Record<PlayerPanelId, boolean>>>({});
   const togglePanel = useCallback((id: PlayerPanelId) => {
@@ -183,6 +183,23 @@ export default function PlayerView() {
   });
   const [askingLight, setAskingLight] = useState(false);
   const [imageAspect, setImageAspect] = useState(1);
+  // Velocidad de movimiento LOCAL de la ficha propia (slider del POV), persistida
+  // por campaña. Multiplica la base del cliente. No toca a otros POVs: ellos
+  // interpolan posiciones del servidor y por eso se ven fluidos a cualquier
+  // velocidad (la tasa de envío por WS sube aparte para acompañar).
+  const [moveSpeedMul, setMoveSpeedMul] = useState(() => {
+    try {
+      const raw = localStorage.getItem(`roleito:pv:${code}:speed`);
+      const v = raw ? Number.parseFloat(raw) : Number.NaN;
+      if (Number.isFinite(v) && v >= 0.5 && v <= 5) return v;
+    } catch {}
+    return 2;
+  });
+  const moveSpeedMulRef = useRef(moveSpeedMul);
+  useEffect(() => { moveSpeedMulRef.current = moveSpeedMul; }, [moveSpeedMul]);
+  useEffect(() => {
+    try { localStorage.setItem(`roleito:pv:${code}:speed`, String(moveSpeedMul)); } catch {}
+  }, [code, moveSpeedMul]);
 
   const [markers, setMarkers] = useState<Array<{ id: number; x: number; z: number; color: string }>>([]);
   const [vfx, setVfx] = useState<Array<{ id: number; type: VfxType; from: [number, number, number]; to: [number, number, number]; startedAt: number; duration: number }>>([]);
@@ -195,7 +212,7 @@ export default function PlayerView() {
     if (Number.isFinite(a) && a > 0) setImageAspect(a);
   }, []);
   const myCharRef = useRef<Character | null>(null);
-  // Teclas activas (teclado + D-pad tÃ¡ctil). Compartido por el loop de movimiento.
+  // Teclas activas (teclado + D-pad táctil). Compartido por el loop de movimiento.
   const keysPressedRef = useRef(new Set<string>());
 
   const choiceRef = useRef<Choice>(null);
@@ -203,7 +220,7 @@ export default function PlayerView() {
   const wasdTargetRef = useRef<{ x: number; z: number; rotation: number } | null>(null);
   const lastRollTsRef = useRef<number>(Date.now());
   // Sync con el DM: join inicial, WebSocket y poll de revisions. Los refs se
-  // crean acÃ¡ porque el loop de movimiento también los usa.
+  // crean acá porque el loop de movimiento también los usa.
   const {
     data, myChar, choice, pickerOpen, loading, error, live, wsOpen, panelRevision,
     notesDraft, fading, setNotesDraft, setChoice, setPickerOpen, setMyChar,
@@ -230,6 +247,11 @@ export default function PlayerView() {
     if (charId && p.entity_id === charId) setPendingRoll(p);
   }, onAssetShared: () => {
     void loadAssets();
+  }, onDiceRoll: (roll) => {
+    // Tirada de cualquier POV por WS: toast inmediato. El poll de respaldo
+    // (30s con WS vivo) o la dedupe por id evitan duplicados.
+    lastRollTsRef.current = Date.now();
+    push(rollToToast(roll));
   } });
 
   // Preload retrato LCP cuando se conoce (mejora discovery en SPA).
@@ -278,16 +300,6 @@ export default function PlayerView() {
   const dataRef = useRef<typeof data>(null);
   const lastMoveAtRef = useRef(0);
   const lastMoveDirRef = useRef(0);
-  const serverPosRef = useRef<Map<string, { x: number; z: number; rotation: number }>>(new Map());
-  const serverPosAtRef = useRef<Map<string, number>>(new Map());
-  const serverLmatRef = useRef<Map<string, number>>(new Map());
-  const clockOffsetRef = useRef(0);
-  const velocitiesRef = useRef<Map<string, { vx: number; vz: number; vrotation: number }>>(new Map());
-  const lastDataRef = useRef<typeof data>(null);
-  const prevAppliedAtRef = useRef(0);
-  const lastFrameAtRef = useRef(0);
-  const renderedPosRef = useRef<Map<string, { x: number; z: number; rotation: number }>>(new Map());
-  const rafRef = useRef<number>(0);
   const moveSenderRef = useRef<ReturnType<typeof createLatestWinsSender<{ x: number; z: number; rotation: number }>> | null>(null);
   const moveSenderKeyRef = useRef<string | null>(null);
 
@@ -350,7 +362,7 @@ export default function PlayerView() {
     }
   }, [data, choice, audioOn, audioStarted]);
 
-  // Volumen de audio publicado por el DM: si estÃ¡ sincronizado, todos los POV
+  // Volumen de audio publicado por el DM: si está sincronizado, todos los POV
   // siguen estos valores y los sliders del jugador quedan bloqueados.
   useEffect(() => {
     setSharedAudio(normalizeSharedAudio(data?.audio));
@@ -434,7 +446,7 @@ export default function PlayerView() {
       push(
         rollToToast({
           id: `init-${Date.now()}`,
-          roller_name: myChar?.name ?? i18n.t('pv.rollerYou', 'TÃº'),
+          roller_name: myChar?.name ?? i18n.t('pv.rollerYou', 'Tú'),
           dice_type: 6,
           count: 1,
           results: [value],
@@ -445,7 +457,7 @@ export default function PlayerView() {
       );
       setPendingRoll(null);
     } catch {
-      // Sin pending: el DM ya tirÃ³ por este personaje.
+      // Sin pending: el DM ya tiró por este personaje.
       setPendingRoll(null);
     } finally {
       setRollingInit(false);
@@ -485,12 +497,12 @@ export default function PlayerView() {
   }, [data, mySceneCharId, wasdTarget])
 
   // Por ref y no por dependencia del efecto: el intervalo de 250ms no se puede
-  // reiniciar en cada snapshot o la percepciÃ³n se queda sin recalcular.
+  // reiniciar en cada snapshot o la percepción se queda sin recalcular.
   const visionCharPosRef = useRef(visionCharPos)
   useEffect(() => { visionCharPosRef.current = visionCharPos }, [visionCharPos])
 
   // Memoria de lo explorado (paso 6): se lee al entrar a la escena y se pasa al
-  // worker. Solo se acumula si el DM encendiÃ³ `remember_explored` en esta escena.
+  // worker. Solo se acumula si el DM encendió `remember_explored` en esta escena.
   const mapScale = data?.map_scale ?? 1
   const mapperH = sceneWorldHeight(mapScale)
   const mapperW = mapperH * imageAspect
@@ -511,13 +523,13 @@ export default function PlayerView() {
     exploredRef.current = loadExplored(d.campaign_id, d.scene_id, cols, rows)
   }, [data?.campaign_id, data?.scene_id, data?.remember_explored, mySceneCharId, mapperW, mapperH])
 
-  // PercepciÃ³n (worker + throttle): una sola mÃ¡scara de alpha con LoS, luz y la
-  // niebla del DM ya resueltas (PLAN-VISION-PERCEPCION.md Â§4.1). Antes esto eran
-  // polÃ­gonos que competÃ­an por zIndex y la visiÃ³n ganaba contra la niebla siempre.
+  // Percepción (worker + throttle): una sola máscara de alpha con LoS, luz y la
+  // niebla del DM ya resueltas (PLAN-VISION-PERCEPCION.md §4.1). Antes esto eran
+  // polígonos que competían por zIndex y la visión ganaba contra la niebla siempre.
   // El mask (10K+ DDA rays) corre en un Web Worker para no bloquear el render thread.
   const [perception, setPerception] = useState<PerceptionMask | null>(null)
   // Criaturas que el personaje detecta pero no ve (blindsight/tremorsense/
-  // truesight, `lib/playerSense.ts`). Se recalcula con cada mÃ¡scara del worker.
+  // truesight, `lib/playerSense.ts`). Se recalcula con cada máscara del worker.
   const [sensed, setSensed] = useState<SensedChar[]>([])
   const mySceneCharIdRef = useRef<string | null>(null)
   useEffect(() => { mySceneCharIdRef.current = mySceneCharId }, [mySceneCharId])
@@ -527,6 +539,9 @@ export default function PlayerView() {
   const workerRef = useRef<Worker | null>(null)
   const lastItemsKeyRef = useRef<string | null>(null)
   const exploredRef = useRef<Uint8Array | null>(null)
+  // Firma de la ultima mascara aplicada: si el worker devuelve la misma, no hace
+  // falta re-renderizar la escena (fog + sensed) entera.
+  const lastPerceptionSigRef = useRef('__init__')
 
   useEffect(() => {
     const worker = new Worker(new URL('../lib/losWorker.ts', import.meta.url), { type: 'module' })
@@ -534,9 +549,15 @@ export default function PlayerView() {
       const msg = e.data as { kind: string; jobId: number; mask: PerceptionMask | null; explored: Uint8Array | null }
       if (msg?.kind !== 'los') return
       if (!lastLosRef.current || msg.jobId !== lastLosRef.current.jobId) return
+      // El worker corre ~12/s; de pie la mascara es identica. Si no cambio, no
+      // re-renderizar la escena entera (fog + sensed): ese rebuild era el stutter
+      // que se veia como "pocos fps" al mirar/interactuar quieto.
+      const sig = msg.mask ? revealSignature(msg.mask.data) : ''
+      if (sig === lastPerceptionSigRef.current) return
+      lastPerceptionSigRef.current = sig
       setPerception(msg.mask)
-      // DetecciÃ³n de criaturas (sentidos especiales): con la mÃ¡scara fresca y
-      // la posiciÃ³n actual, no la del render anterior.
+      // Detección de criaturas (sentidos especiales): con la máscara fresca y
+      // la posición actual, no la del render anterior.
       const sd = dataRef.current
       const myId = mySceneCharIdRef.current
       const mySc = sd?.characters.find((c) => c.id === myId)
@@ -556,7 +577,7 @@ export default function PlayerView() {
       } else {
         setSensed([])
       }
-      // Guardar lo acumulado para la prÃ³xima sesiÃ³n (solo si el DM la pidiÃ³).
+      // Guardar lo acumulado para la próxima sesión (solo si el DM la pidió).
       const d = dataRef.current
       if (msg.explored && d?.scene_id) {
         const cols = msg.mask?.cols ?? 0
@@ -587,7 +608,7 @@ export default function PlayerView() {
       const last = lastLosRef.current
       // El umbral es chico a proposito: con el WASD el jugador avanza 0.15
       // por tecla, asi que con 0.25 el trabajo de vision no se reenviaba
-      // hasta la segunda tecla y el circulo iluminado se quedaba atras âœ—.
+      // hasta la segunda tecla y el circulo iluminado se quedaba atras ✗.
       if (last && Math.hypot(pos.x - last.x, pos.z - last.z) < 0.03 && last.sig === sigLine) return
       const { w: mapW, h: mapH } = mapperRef.current
       if (mapW <= 0 || mapH <= 0) return
@@ -614,10 +635,10 @@ export default function PlayerView() {
         mapH,
         res,
         // El worker no ve a los tokens: las antorchas pegadas a uno/from otro
-        // salen de acÃ¡, y sin esto el cono propio no seguirÃ­a el facing.
+        // salen de acá, y sin esto el cono propio no seguiría el facing.
         charPos: Object.fromEntries(visionCharPosRef.current),
         shareCarriedLights: shareLight,
-        // Memoria de lo explorado (paso 6): solo con la polÃ­tica del DM.
+        // Memoria de lo explorado (paso 6): solo con la política del DM.
         explored: exploredRef.current,
         accumulate: Boolean(data?.remember_explored),
       }
@@ -627,10 +648,10 @@ export default function PlayerView() {
     return () => clearInterval(timer)
   }, [mySceneCharId, shareLight])
 
-  // SceneRenderer recibe los cÃ¡lculos, no los hace: la niebla que ve el jugador es
-  // su mÃ¡scara de percepciÃ³n. Ya no se le pasan los polÃ­gonos de niebla de la
+  // SceneRenderer recibe los cálculos, no los hace: la niebla que ve el jugador es
+  // su máscara de percepción. Ya no se le pasan los polígonos de niebla de la
   // escena ni los de las luces: la luz entra al mask como dato y la niebla del DM
-  // como rol por celda, asÃ­ que antes competÃ­an entre sÃ­ por zIndex y el jugador
+  // como rol por celda, así que antes competían entre sí por zIndex y el jugador
   // ganaba siempre.
   // N3: el DM ve a un jugador sin luz solo si esta en lo revelado. El jugador
   // publica su mascara de percepcion (la que ya usa para pintar la niebla) y
@@ -638,7 +659,7 @@ export default function PlayerView() {
   //
   // Se manda solo cuando cambia de verdad (una firma barata de la mascara) y
   // con throttle: son ~1,5 MB de mascara cruda por envio, no se manda en cada
-  // frame. Es best-effort: si falla, el DM ve todo (que es lo de antes) âœ“.
+  // frame. Es best-effort: si falla, el DM ve todo (que es lo de antes) ✓.
   const revealSigRef = useRef<string>('')
   const revealAtRef = useRef(0)
   const revealInFlightRef = useRef(false)
@@ -712,7 +733,7 @@ export default function PlayerView() {
       })
       push({
         id: `asklight-${Date.now()}`,
-        rollerName: i18n.t('pv.lightRequestRoller', 'ðŸ•¯ï¸ PeticiÃ³n de luz'),
+        rollerName: i18n.t('pv.lightRequestRoller', '🕯️ Petición de luz'),
         diceType: 1,
         count: 1,
         results: [1],
@@ -771,7 +792,10 @@ export default function PlayerView() {
           } catch {
             // best-effort; next move resends latest state
           }
-        }, wsOpen ? 200 : 100)
+           // WS a ~16/s para que los DEMÁS POVs reciban muestras finas y el
+           // interpolador de servidor se vea fluido a cualquier velocidad. Los
+           // mensajes de posición por WS son mínimos (~150 B), no es el snapshot.
+         }, wsOpen ? 60 : 100)
       : null;
   }, [choice?.kind, choice?.kind === 'character' ? (choice as { kind: 'character'; id: string }).id : null, data?.campaign_id, data?.scene_id, wsOpen, sendWs]);
 
@@ -815,146 +839,48 @@ export default function PlayerView() {
     if (final) void sender.flush();
   };
 
-  // Smooth interpolation targets for other characters' positions
+  // Corrección autoritativa: si el jugador está quieto y su ficha local
+  // (`wasdTarget`) quedó desfasada del servidor, la re-alineamos. La
+  // interpolación visual de las demás fichas vive en SceneRenderer
+  // (`useVisualInterpolation`), no acá.
   useEffect(() => {
     if (!data) return;
-    const now = performance.now();
     const myId = choice?.kind === 'character'
       ? data.characters.find(
           (ch) => ch.type === 'character' && data.player_characters.some((p) => p.id === ch.entity_id && p.id === choice.id)
         )?.id
       : null;
-    const prevData = lastDataRef.current;
-    lastDataRef.current = data;
-    const prevAt = prevAppliedAtRef.current;
-    prevAppliedAtRef.current = now;
-
-    let maxLmat = 0;
-    for (const c of data.characters) {
-      const lmat = c.last_move_at ?? 0;
-      if (lmat > maxLmat) maxLmat = lmat;
-    }
-    if (maxLmat > 0) clockOffsetRef.current = Date.now() / 1000 - maxLmat;
-
-    let dtSec = prevAt ? (now - prevAt) / 1000 : 0;
-    if (dtSec < 0.001 || dtSec > 2) dtSec = 0;
-    if (prevData && prevData !== data && dtSec > 0) {
-      for (const c of data.characters) {
-        if (c.id === myId) continue;
-        const p = prevData.characters.find((pp) => pp.id === c.id);
-        if (!p) continue;
-        const delX = c.x - p.x;
-        const delZ = c.z - p.z;
-        const delR = (c.rotation ?? 0) - (p.rotation ?? 0);
-        const movingPos = Math.hypot(delX, delZ) >= 0.0005;
-        const movingRot = Math.abs(Math.atan2(Math.sin(delR), Math.cos(delR))) >= 0.001;
-        const vx = c.vx ?? 0;
-        const vz = c.vz ?? 0;
-        const vrot = c.vrot ?? 0;
-        velocitiesRef.current.set(c.id, {
-          vx: movingPos ? (Math.abs(vx) > 0.001 ? vx : delX / dtSec) : 0,
-          vz: movingPos ? (Math.abs(vz) > 0.001 ? vz : delZ / dtSec) : 0,
-          vrotation: movingRot ? (Math.abs(vrot) > 0.001 ? vrot : Math.atan2(Math.sin(delR), Math.cos(delR)) / dtSec) : 0,
-        });
-      }
-    }
-    for (const c of data.characters) {
-      if (c.id === myId) continue;
-      serverPosRef.current.set(c.id, { x: c.x, z: c.z, rotation: c.rotation ?? 0 });
-      serverPosAtRef.current.set(c.id, now);
-      serverLmatRef.current.set(c.id, c.last_move_at ?? 0);
-    }
-    for (const id of serverPosRef.current.keys()) {
-      if (!data.characters.find((c) => c.id === id)) {
-        serverPosRef.current.delete(id);
-        serverPosAtRef.current.delete(id);
-        serverLmatRef.current.delete(id);
-        velocitiesRef.current.delete(id);
-        renderedPosRef.current.delete(id);
-      }
-    }
-    if (myId) {
-      const mySc = data.characters.find((c) => c.id === myId);
-      const cur = wasdTargetRef.current;
-      if (mySc && cur) {
-        const dist = Math.hypot(mySc.x - cur.x, mySc.z - cur.z);
-        const idleMs = Date.now() - lastMoveAtRef.current;
-        if (idleMs > 500) {
-          if (dist > 0.01) {
-            const target = { x: mySc.x, z: mySc.z, rotation: mySc.rotation ?? cur.rotation };
-            wasdTargetRef.current = target;
-            setWasdTarget(target);
-          }
-        }
+    if (!myId) return;
+    const mySc = data.characters.find((c) => c.id === myId);
+    const cur = wasdTargetRef.current;
+    if (mySc && cur) {
+      const dist = Math.hypot(mySc.x - cur.x, mySc.z - cur.z);
+      const idleMs = Date.now() - lastMoveAtRef.current;
+      if (idleMs > 500 && dist > 0.01) {
+        const target = { x: mySc.x, z: mySc.z, rotation: mySc.rotation ?? cur.rotation };
+        wasdTargetRef.current = target;
+        setWasdTarget(target);
       }
     }
   }, [data, choice]);
 
-  useEffect(() => {
-    let running = true;
-    const myId = choice?.kind === 'character'
-      ? data?.characters.find(
-          (ch) => ch.type === 'character' && data?.player_characters.some((p) => p.id === ch.entity_id && p.id === choice.id)
-        )?.id
-      : null;
-    const tick = () => {
-      if (!running) return;
-      const now = performance.now();
-      const dtFrame = lastFrameAtRef.current
-        ? Math.min(Math.max((now - lastFrameAtRef.current) / 1000, 0.001), 0.12)
-        : 0.016;
-      lastFrameAtRef.current = now;
-      const k = 1 - Math.exp(-36 * dtFrame);
-      for (const [id, target] of serverPosRef.current.entries()) {
-        if (id === myId) continue;
-        const vel = velocitiesRef.current.get(id);
-        const t0 = serverPosAtRef.current.get(id) ?? now;
-        const sLmat = serverLmatRef.current.get(id) ?? 0;
-        let el: number;
-        if (clockOffsetRef.current > 0 && sLmat > 0) {
-          el = Date.now() / 1000 - clockOffsetRef.current - sLmat;
-          if (!(el > 0)) el = 0;
-          el = Math.min(el, 0.05);
-        } else {
-          el = Math.min((now - t0) / 1000, 0.05);
-        }
-        let px = target.x;
-        let pz = target.z;
-        let prot = target.rotation;
-        if (vel && el > 0) {
-          px += vel.vx * el;
-          pz += vel.vz * el;
-          prot += vel.vrotation * el;
-        }
-        const prev = renderedPosRef.current.get(id);
-        if (!prev) {
-          renderedPosRef.current.set(id, { x: px, z: pz, rotation: prot });
-        } else {
-          prev.x += (px - prev.x) * k;
-          prev.z += (pz - prev.z) * k;
-          const dr = prot - prev.rotation;
-          prev.rotation += Math.atan2(Math.sin(dr), Math.cos(dr)) * k;
-        }
-      }
-      rafRef.current = requestAnimationFrame(tick);
-    };
-    rafRef.current = requestAnimationFrame(tick);
-    return () => { running = false; cancelAnimationFrame(rafRef.current); };
-  }, [choice, data]);
-
-  // â”€â”€â”€ Movimiento por teclado â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── Movimiento por teclado ──────────────────────────────────────────
   // `MOVE_TICK_MS` es el piso de la fluidity: cada tick avanza `MOVE_SPEED`
   // unidades y PATCHea la posicion. 90 ms con interpolacion en el cliente se ve
   // continuo; 40 ms era tan rapido que solo servia para saturar el backend, y con
   // el PATCH a 130 ms terminaba generando trabajo que no salia (ver `sendMove`).
-  const MOVE_TICK_MS = 90;
-  const MOVE_SPEED = 1.0;
+  const MOVE_TICK_MS = 33;
+  // Unidades/segundo base (× `sc.move_speed` × slider del jugador). Antes era 1.0
+  // unidad por tick de 90 ms (≈11 u/s); ahora es por segundo, tick fino y con
+  // default 2× el jugador siente el cambio y lo puede bajar con el slider.
+  const MOVE_UPS = 12;
 
   useEffect(() => {
     const c = choiceRef.current;
     if (!c || c.kind !== 'character') return;
 
-    const ROTATE_SPEED = Math.PI / 8;
+    // Mantener el ritmo de giro original (PI/8 por tick de 90 ms) con el tick fino.
+    const ROTATE_SPEED = (Math.PI / 8) * (MOVE_TICK_MS / 90);
     const keysPressed = keysPressedRef.current;
     let moveTimer: number;
     let lastUiSyncAt = 0;
@@ -992,7 +918,7 @@ export default function PlayerView() {
       let moved = false;
       let hasWasd = false;
 
-      const moveSpeed = MOVE_SPEED * (sc.move_speed ?? 1);
+      const moveSpeed = MOVE_UPS * (sc.move_speed ?? 1) * moveSpeedMulRef.current * (MOVE_TICK_MS / 1000);
 
       if (keysPressed.has('w') || keysPressed.has('arrowup')) {
         x += Math.sin(rotation) * moveSpeed;
@@ -1179,15 +1105,15 @@ export default function PlayerView() {
   }, [myChar, data, notesDraft, syncNotesDraft]);
 
   // "Usar" descuenta el coste en PM y deja el evento ability_used (C4): el
-  // endpoint hace los dos en la misma transacciÃ³n y la respuesta trae la
-  // ficha ya actualizada, asÃ­ que el PM bar se refresca con setMyChar.
+  // endpoint hace los dos en la misma transacción y la respuesta trae la
+  // ficha ya actualizada, así que el PM bar se refresca con setMyChar.
   const handleUseSpell = useCallback(
     async (spell: Spell) => {
       if (!myChar || !data) return;
       const current = myChar.current_pm ?? myChar.max_pm ?? 0;
       const cost = spell.cost_pm;
       if (!Number.isFinite(cost) || cost > current) return;
-      // El click es el gesto que desbloquea audio: sonar acÃ¡ cuenta como
+      // El click es el gesto que desbloquea audio: sonar acá cuenta como
       // autoplay permitido, aunque la llamada al back falle después.
       if (spell.audio_path) {
         const url = staticUrl(spell.audio_path);
@@ -1237,7 +1163,7 @@ export default function PlayerView() {
     lines.push(i18n.t('pv.mdClass', '- **Clase**: {{v}}', { v: myChar.class_ }));
     lines.push(i18n.t('pv.mdStatus', '- **Estado**: {{v}}', { v: myChar.status }));
     lines.push(i18n.t('pv.mdKnowledge', '- **Conocimiento**: {{v}}', { v: myChar.knowledge_scope }));
-    if (myChar.current_location_id) lines.push(i18n.t('pv.mdLocation', '- **UbicaciÃ³n**: {{v}}', { v: myChar.current_location_id }));
+    if (myChar.current_location_id) lines.push(i18n.t('pv.mdLocation', '- **Ubicación**: {{v}}', { v: myChar.current_location_id }));
     lines.push('');
     lines.push(i18n.t('pv.mdAttributes', '## Atributos (VIDA)'));
     lines.push(i18n.t('pv.mdVigor', '- Vigor: {{v}}', { v: myChar.vigor }));
@@ -1245,16 +1171,16 @@ export default function PlayerView() {
     lines.push(i18n.t('pv.mdDexterity', '- Destreza: {{v}}', { v: myChar.dexterity }));
     lines.push(i18n.t('pv.mdCunning', '- Astucia: {{v}}', { v: myChar.cunning }));
     lines.push('');
-    lines.push(i18n.t('pv.mdDerived', '## EstadÃ­sticas Derivadas'));
-    lines.push(i18n.t('pv.mdPvMax', '- PV MÃ¡x: {{v}}', { v: myChar.max_pv }));
-    lines.push(i18n.t('pv.mdPmMax', '- PM MÃ¡x: {{v}}', { v: myChar.max_pm }));
+    lines.push(i18n.t('pv.mdDerived', '## Estadísticas Derivadas'));
+    lines.push(i18n.t('pv.mdPvMax', '- PV Máx: {{v}}', { v: myChar.max_pv }));
+    lines.push(i18n.t('pv.mdPmMax', '- PM Máx: {{v}}', { v: myChar.max_pm }));
     lines.push(i18n.t('pv.mdDefense', '- Defensa: {{v}}', { v: myChar.defense }));
     lines.push(i18n.t('pv.mdPvCurrent', '- PV Actual: {{v}}', { v: myChar.current_pv ?? myChar.max_pv }));
     lines.push(i18n.t('pv.mdPmCurrent', '- PM Actual: {{v}}', { v: myChar.current_pm ?? myChar.max_pm }));
     lines.push('');
     lines.push(i18n.t('pv.mdInventory', '## Inventario'));
     if (myChar.inventory_json.length === 0) {
-      lines.push(i18n.t('pv.mdEmpty', '- VacÃ­o'));
+      lines.push(i18n.t('pv.mdEmpty', '- Vacío'));
     } else {
       myChar.inventory_json.forEach((item) => {
         const equipped = item.equipped ? i18n.t('pv.mdEquipped', ' (Equipado)') : '';
@@ -1285,8 +1211,8 @@ export default function PlayerView() {
     URL.revokeObjectURL(url);
   }, [myChar]);
 
-  // Botones de los paneles de informaciÃ³n. Solo el personaje tiene paneles: el
-  // espectador no, asÃ­ que la lista sale vacÃ­a y no se dibuja nada.
+  // Botones de los paneles de información. Solo el personaje tiene paneles: el
+  // espectador no, así que la lista sale vacía y no se dibuja nada.
   const panelToggles = useMemo<PlayerPanelToggle[]>(
     () =>
       choice?.kind === 'character'
@@ -1323,7 +1249,7 @@ export default function PlayerView() {
   if (loading && !missingCode) {
     return (
       <div className="h-screen flex items-center justify-center bg-black text-white">
-        {t('pv.joining', 'Uniéndose a la campaÃ±a...')}
+        {t('pv.joining', 'Uniéndose a la campaña...')}
       </div>
     );
   }
@@ -1331,7 +1257,7 @@ export default function PlayerView() {
   if (error || missingCode || !data) {
     return (
       <div className="h-screen flex items-center justify-center bg-black text-red-400">
-        {error || (missingCode ? t('pv.noCode', 'Sin cÃ³digo de invitaciÃ³n') : t('pv.joinFailedShort', 'No se pudo unir'))}
+        {error || (missingCode ? t('pv.noCode', 'Sin código de invitación') : t('pv.joinFailedShort', 'No se pudo unir'))}
       </div>
     );
   }
@@ -1341,7 +1267,7 @@ export default function PlayerView() {
   const invItems = myChar?.inventory_json ?? [];
   const myStatuses = data.characters.find((c) => c.id === mySceneCharId)?.statuses ?? [];
 
-  // D-pad tÃ¡ctil: alimenta el mismo Set que el teclado en el loop de movimiento.
+  // D-pad táctil: alimenta el mismo Set que el teclado en el loop de movimiento.
   const pad = (key: string) => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
@@ -1462,13 +1388,34 @@ export default function PlayerView() {
       </TopBar>
 
       <div className="flex-1 relative min-h-0 min-w-0" data-hud-stage>
+        {choice?.kind === 'character' && (
+          <div
+            className="absolute bottom-3 left-3 z-20 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)]/95 border border-[var(--border)] shadow-lg select-none"
+            data-testid="pv-speed-control"
+            title={t('pv.moveSpeed', 'Velocidad de movimiento de tu ficha')}
+          >
+            <span className="text-[11px] text-[var(--text-secondary)]">{t('pv.speed', 'Velocidad')}</span>
+            <input
+              type="range"
+              min={0.5}
+              max={5}
+              step={0.1}
+              value={moveSpeedMul}
+              onChange={(e) => setMoveSpeedMul(Number.parseFloat(e.target.value))}
+              className="w-24 cursor-pointer accent-[var(--accent)]"
+              aria-label={t('pv.moveSpeed', 'Velocidad de movimiento')}
+              data-testid="pv-speed-slider"
+            />
+            <span className="text-[11px] tabular-nums w-9 text-right text-[var(--text-primary)]">{moveSpeedMul.toFixed(1)}×</span>
+          </div>
+        )}
         {pendingRoll && (
           <div
             className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--surface)]/95 border border-[var(--warning)]/40 shadow-lg"
             data-testid="initiative-prompt"
           >
-            <span className="text-[var(--warning)] text-sm">âš”ï¸</span>
-            <span className="text-xs text-[var(--text-primary)]">{t('pv.rollInitiative', 'Â¡TirÃ¡ iniciativa!')}</span>
+            <span className="text-[var(--warning)] text-sm">⚔️</span>
+            <span className="text-xs text-[var(--text-primary)]">{t('pv.rollInitiative', '¡Tirá iniciativa!')}</span>
             <button
               type="button"
               onClick={handleInitiativeRoll}
@@ -1476,7 +1423,7 @@ export default function PlayerView() {
               className="text-sm px-2.5 py-1 rounded bg-[var(--warning)] text-black font-semibold hover:bg-[var(--warning)]/80 disabled:opacity-40 transition-colors"
               data-testid="initiative-roll-btn"
             >
-              ðŸŽ² d6
+              🎲 d6
             </button>
           </div>
         )}
@@ -1500,7 +1447,7 @@ export default function PlayerView() {
                 const isMyChar = c.id === mySceneCharId;
                 // Posiciones autoritativas para otros; para el propio personaje usamos
                 // wasdTarget (optimista, inmediato) para que su token y sus luces
-                // respondan sin lag. La interpolaciÃ³n visual 60fps estÃ¡ en SceneRenderer.
+                // respondan sin lag. La interpolación visual 60fps está en SceneRenderer.
                 if (isMyChar && wasdTarget) {
                   return {
                     id: c.id, sceneCharId: c.id, name: c.name, type: c.type,
@@ -1530,6 +1477,14 @@ export default function PlayerView() {
                 };
               })}
               draggingId={draggingCharId}
+              localTokenId={
+                choice?.kind === 'character'
+                  ? data.characters.find(
+                      (ch) => ch.type === 'character' && data.player_characters.some((p) => p.id === ch.entity_id && p.id === choice.id)
+                    )?.id ?? null
+                  : null
+              }
+              localTargetRef={wasdTargetRef}
               lighting={data.lighting}
               weather={data.weather ?? null}
               weatherIntensity={data.weather_intensity ?? 1}
@@ -1628,15 +1583,15 @@ export default function PlayerView() {
           </Suspense>
         ) : (
           <div className="w-full h-full flex items-center justify-center text-white">
-            {t('pv.noSceneYet', 'El DM aÃºn no abriÃ³ una escena')}
+            {t('pv.noSceneYet', 'El DM aún no abrió una escena')}
           </div>
         )}
 
         {/*
-          La niebla del jugador se pinta en una textura de WebGL, asÃ­ que no hay
-          nada legible en el DOM. Esto es el seam para el e2e de percepciÃ³n (y un
-          dato Ãºtil si hay que debuggear por qué alguien ve de mÃ¡s): cuÃ¡ntas
-          celdas ve el personaje, y cuÃ¡ntas de la rejilla.
+          La niebla del jugador se pinta en una textura de WebGL, así que no hay
+          nada legible en el DOM. Esto es el seam para el e2e de percepción (y un
+          dato útil si hay que debuggear por qué alguien ve de más): cuántas
+          celdas ve el personaje, y cuántas de la rejilla.
         */}
         <div
           className="hidden"
@@ -1744,7 +1699,7 @@ export default function PlayerView() {
               { k: 'w', label: <ArrowUp className="h-4 w-4" />, name: t('pv.moveUp', 'Mover adelante') },
               { k: 'e', label: <RotateCw className="h-4 w-4" />, name: t('pv.rotateRight', 'Girar a la derecha') },
               { k: 'a', label: <ArrowLeft className="h-4 w-4" />, name: t('pv.moveLeft', 'Mover a la izquierda') },
-              { k: 's', label: <ArrowDown className="h-4 w-4" />, name: t('pv.moveDown', 'Mover atrÃ¡s') },
+              { k: 's', label: <ArrowDown className="h-4 w-4" />, name: t('pv.moveDown', 'Mover atrás') },
               { k: 'd', label: <ArrowRight className="h-4 w-4" />, name: t('pv.moveRight', 'Mover a la derecha') },
             ].map((b) => (
               <button
@@ -1773,7 +1728,7 @@ export default function PlayerView() {
             <div className="p-3 space-y-2">
               {/* El retrato va VERTICAL y centrado: en un recuadro ancho la
                   imagen se cortaba (la cara quedaba fuera). Los datos de abajo
-                  se corren con el âœ“. */}
+                  se corren con el ✓. */}
               {myChar.portrait_path ? (
                 <img
                   src={staticUrl(myChar.portrait_path)!}
@@ -1881,18 +1836,18 @@ export default function PlayerView() {
                       ].map((a) => (
                         <div key={a.label} className="text-center bg-[var(--bg-tertiary)]/50 rounded py-0.5 px-0.5">
                           <p className="text-[8px] leading-none text-white">{a.label}</p>
-                          <p className="text-xs leading-tight font-bold text-[var(--text-primary)]">{a.value === '-' ? 'âˆ’' : a.value}</p>
+                          <p className="text-xs leading-tight font-bold text-[var(--text-primary)]">{a.value === '-' ? '−' : a.value}</p>
                         </div>
                       ))}
                     </div>
                     <div className="grid grid-cols-3 gap-1 text-center">
                       <div className="bg-[var(--bg-tertiary)]/50 rounded py-1">
                         <p className="font-bold text-red-400">{myChar.max_pv}</p>
-                        <p className="text-[10px] text-white">{t('pv.pvMax', 'PV mÃ¡x.')}</p>
+                        <p className="text-[10px] text-white">{t('pv.pvMax', 'PV máx.')}</p>
                       </div>
                       <div className="bg-[var(--bg-tertiary)]/50 rounded py-1">
                         <p className="font-bold text-blue-400">{myChar.max_pm}</p>
-                        <p className="text-[10px] text-white">{t('pv.pmMax', 'PM mÃ¡x.')}</p>
+                        <p className="text-[10px] text-white">{t('pv.pmMax', 'PM máx.')}</p>
                       </div>
                       <div className="bg-[var(--bg-tertiary)]/50 rounded py-1">
                         <p className="font-bold text-green-400">{myChar.defense}</p>
@@ -1908,7 +1863,7 @@ export default function PlayerView() {
                 {sheetTab === 'inventory' && (
                   <div className="space-y-1">
                     {invItems.length === 0 ? (
-                      <p className="text-[10px] text-white">{t('pv.empty', 'VacÃ­o')}</p>
+                      <p className="text-[10px] text-white">{t('pv.empty', 'Vacío')}</p>
                     ) : (
                       invItems.map((item, i) => (
                         <div key={i} className="flex items-center gap-1.5">
@@ -1959,7 +1914,7 @@ export default function PlayerView() {
                               title={t('pv.hasSound', 'Tiene sonido: suena al usar')}
                               data-testid={`spell-audio-${spell.id}`}
                             >
-                              ðŸ”Š
+                              🔊
                             </span>
                           )}
                           <button
@@ -2014,7 +1969,7 @@ export default function PlayerView() {
               <div>
                 <h2 className="text-lg font-bold text-[var(--text-primary)]">{t('pv.whoAreYou', '¿Quién sos?')}</h2>
                 <p className="text-xs text-white mt-0.5">
-                  {t('pv.pickCharHint', 'ElegÃ­ tu personaje para ver tu ficha durante la sesiÃ³n.')}
+                  {t('pv.pickCharHint', 'Elegí tu personaje para ver tu ficha durante la sesión.')}
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -2133,7 +2088,7 @@ export default function PlayerView() {
                     Lv{grimorioDetail.level} · {grimorioDetail.cost_pm} PM
                     {grimorioDetail.audio_path && (
                       <span className="ml-1.5" title={t('pv.hasSound', 'Tiene sonido: suena al usar')}>
-                        ðŸ”Š
+                        🔊
                       </span>
                     )}
                   </p>
@@ -2144,12 +2099,12 @@ export default function PlayerView() {
                   className="shrink-0 text-white hover:text-white transition-colors"
                   aria-label={t('pv.closeGrimorio', 'Cerrar Grimorio')}
                 >
-                  âœ•
+                  ✕
                 </button>
               </div>
               <div className="h-px bg-[var(--bg-tertiary)]" />
               <p className="text-xs text-white leading-relaxed">
-                {grimorioDetail.description || t('pv.noDescription', 'Sin descripciÃ³n.')}
+                {grimorioDetail.description || t('pv.noDescription', 'Sin descripción.')}
               </p>
               <button
                 type="button"

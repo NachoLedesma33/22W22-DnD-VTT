@@ -3,7 +3,7 @@ import { Text, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { extendGltfLoader } from '@/lib/gltf';
 
-useGLTF.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+useGLTF.setDecoderPath('/draco/');
 
 interface TokenModelProps {
   id: string;

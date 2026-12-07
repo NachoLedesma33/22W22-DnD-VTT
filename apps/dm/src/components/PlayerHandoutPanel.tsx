@@ -95,6 +95,8 @@ export default function PlayerHandoutPanel({
                       alt={h.title}
                       data-testid="player-handout-image"
                       className="max-h-56 w-full rounded border border-[var(--bg-tertiary)] object-contain"
+                      loading="lazy"
+                      decoding="async"
                     />
                   )}
                   {!h.content && !img && (

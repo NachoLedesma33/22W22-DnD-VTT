@@ -5,7 +5,7 @@ import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { memo, useMemo } from 'react';
 import { extendGltfLoader } from '@/lib/gltf';
 
-useGLTF.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+useGLTF.setDecoderPath('/draco/');
 
 interface RoomBgProps {
   modelUrl: string;

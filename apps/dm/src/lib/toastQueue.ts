@@ -44,11 +44,18 @@ export function useToastQueue() {
   const [toasts, setToasts] = useState<ToastRoll[]>([]);
 
   const push = useCallback((toast: ToastRoll) => {
-    setToasts((prev) => [...prev, toast].slice(-MAX_TOASTS));
+    setToasts((prev) => {
+      const deduped = prev.filter((t) => t.id !== toast.id);
+      return [...deduped, toast].slice(-MAX_TOASTS);
+    });
   }, []);
 
   const pushMany = useCallback((next: ToastRoll[]) => {
-    setToasts((prev) => [...prev, ...next].slice(-MAX_TOASTS));
+    setToasts((prev) => {
+      const seen = new Set(next.map((t) => t.id));
+      const base = prev.filter((t) => !seen.has(t.id));
+      return [...base, ...next].slice(-MAX_TOASTS);
+    });
   }, []);
 
   const dismiss = useCallback((id: string) => {
