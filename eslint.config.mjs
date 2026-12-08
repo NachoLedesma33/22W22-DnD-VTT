@@ -14,6 +14,7 @@ export default tseslint.config(
       'data/**',
       'venv/**',
       '.opencode/**',
+      'apps/dm/public/draco/**',
     ],
   },
   js.configs.recommended,
