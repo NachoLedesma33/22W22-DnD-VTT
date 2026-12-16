@@ -1268,7 +1268,7 @@ Local LLM (optional)
 ## 20.2 Future Options
 
 ```text
-Docker compose
+Docker compose (base lista: `Dockerfile` + `docker-compose.yml`; VM Oracle Always Free)
 Remote database
 Remote LLM
 Remote TTS
