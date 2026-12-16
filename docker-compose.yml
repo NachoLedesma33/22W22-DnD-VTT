@@ -1,0 +1,46 @@
+# 22W22 (Roleito) — base para hostear en una VM (Oracle/GCP/otra).
+#
+#   docker compose up -d --build   → http://localhost:8080
+#
+# El backend NO publica puerto: solo nginx (web) escucha, y proxea /api
+# (incluye los WebSockets). Mismo modelo de seguridad que el túnel actual.
+#
+# Persistencia: ./data en el host = /app/data en el contenedor. Ahí viven
+# roleito.db, assets/ y asset_signing.key. Ese directorio es lo único que hay
+# que respaldar. Para un volumen gestionado, cambiá el bind por `volumes:`.
+
+services:
+  backend:
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    environment:
+      PYTHONUNBUFFERED: "1"
+      # Ruta explícita dentro del volumen (coincide con el default de database.py).
+      ROLEITO_DB_PATH: /app/data/roleito.db
+      # Same-origin a través de nginx: CORS no hace falta. Si servís el
+      # frontend desde otro dominio, agregá el origen acá (coma-separado).
+      # CORS_ORIGINS: https://tu-dominio.example
+    volumes:
+      - ./data:/app/data
+    expose:
+      - "8000"
+    healthcheck:
+      # python y no curl/wget: la imagen slim no los trae.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:80"

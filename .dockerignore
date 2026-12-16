@@ -1,0 +1,22 @@
+# Contexto de build mínimo: nada de node_modules, venv, .git, dist ni datos.
+# `data/` se monta como volumen en runtime (SQLite + assets), no va en la imagen.
+.git
+.gitignore
+node_modules
+**/node_modules
+venv
+**/venv
+backend/venv
+**/__pycache__
+**/*.pyc
+**/*.pyo
+data
+graphify-out
+tests
+playwright-report
+test-results
+apps/dm/dist
+**/*.log
+.env
+.env.*
+backend/.env.local
