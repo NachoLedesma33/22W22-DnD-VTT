@@ -1651,6 +1651,13 @@ export default function PlayerView() {
               <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span className="text-xs font-semibold text-white">Habilidades VFX</span>
               <span className="ml-auto text-[10px] text-[var(--text-secondary)]">{VFX_LABELS.length}</span>
+              <button
+                onClick={() => setVfxMenuOpen(false)}
+                className="ml-2 text-[10px] text-[var(--text-secondary)] hover:opacity-80"
+                title="Cerrar menú"
+              >
+                ✕
+              </button>
             </div>
             <div className="max-h-[58vh] overflow-y-auto px-2 py-1">
               {VFX_GROUPS.map((group) => (
@@ -1666,7 +1673,7 @@ export default function PlayerView() {
                         key={type}
                         onClick={() => {
                           setPendingVfx((prev) => (prev === type ? null : type));
-                          setVfxMenuOpen(false);
+                          // Menu stays open; close with the ✕ button above
                         }}
                         className={`truncate rounded px-2 py-1 text-left text-[10px] transition-colors ${
                           pendingVfx === type

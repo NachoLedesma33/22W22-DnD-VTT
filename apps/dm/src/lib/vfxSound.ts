@@ -368,6 +368,10 @@ const RECIPES: Record<VfxType, (b: Bus) => void> = {
     hiss(b, { filter: 'highpass', f0: 3400, f1: 1600, dur: 0.7, gain: 0.09, attack: 0.08, pink: true });
     tone(b, { wave: 'sine', f0: 130, f1: 52, dur: 0.8, gain: 0.18 });
   },
+  torch(b) {
+    hiss(b, { filter: 'lowpass', f0: 300, f1: 900, dur: 0.55, gain: 0.05, attack: 0.05, pink: true });
+    tone(b, { wave: 'sine', f0: 220, f1: 140, dur: 0.3, gain: 0.02, attack: 0.03 });
+  },
 };
 
 export function playVfxSound(type: VfxType): void {

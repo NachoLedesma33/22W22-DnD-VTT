@@ -35,6 +35,7 @@ export type VfxType =
   | 'barrier'
   | 'lifedrain'
   | 'hex'
+| 'torch'
 
 export const MELEE_VFX: ReadonlySet<VfxType> = new Set<VfxType>([
   'slash', 'cleave', 'punch', 'slam',
@@ -89,15 +90,15 @@ interface Recipe {
 
 const RECIPES: Record<VfxType, Recipe> = {
   fire: {
-    core: [1, 0.96, 0.82],
-    mid: [1, 0.55, 0.12],
-    hot: [0.92, 0.16, 0.05],
+    core: [1, 1, 1],
+    mid: [1, 0.9, 0.5],
+    hot: [1, 0.8, 0.3],
     shape: 'plume',
-    rise: 0.6,
-    lateral: 0.3,
+    rise: 1.2,
+    lateral: 0.05,
     radial: 1,
-    size: 1,
-    impactAt: [0.55, 0.78],
+    size: 0.6,
+    impactAt: [0.6, 0.85],
   },
   ice: {
     core: [0.88, 1, 1],
@@ -145,13 +146,13 @@ const RECIPES: Record<VfxType, Recipe> = {
   },
   flamethrower: {
     core: [1, 1, 0.82],
-    mid: [1, 0.66, 0.12],
-    hot: [0.85, 0.12, 0.03],
+    mid: [1, 0.9, 0.5],
+    hot: [1, 0.8, 0.3],
     shape: 'plume',
-    rise: 0.25,
-    lateral: 0.12,
+    rise: 1.1,
+    lateral: 0.05,
     radial: 0.7,
-    size: 1.1,
+    size: 0.7,
     impactAt: [0.55, 0.78],
   },
   thunder: {
@@ -167,13 +168,13 @@ const RECIPES: Record<VfxType, Recipe> = {
   },
   meteor: {
     core: [1, 1, 0.82],
-    mid: [1, 0.58, 0.1],
-    hot: [0.82, 0.14, 0.04],
+    mid: [1, 0.9, 0.5],
+    hot: [1, 0.8, 0.3],
     shape: 'plume',
-    rise: 0.35,
-    lateral: 0.2,
+    rise: 1.2,
+    lateral: 0.05,
     radial: 0.9,
-    size: 1.4,
+    size: 0.6,
     impactAt: [0.6, 0.85],
   },
   frostnova: {
@@ -483,6 +484,17 @@ const RECIPES: Record<VfxType, Recipe> = {
     radial: 1.6,
     size: 0.85,
     impactAt: [0.1, 0.92],
+  },
+  torch: {
+    core: [1, 1, 0.92],
+    mid: [1, 0.82, 0.45],
+    hot: [1, 0.55, 0.18],
+    shape: 'plume',
+    rise: 1.4,
+    lateral: 0.04,
+    radial: 0.55,
+    size: 0.42,
+    impactAt: [0.2, 0.8],
   },
 }
 

@@ -62,6 +62,7 @@ const MOTION: Record<VfxType, 'projectile' | 'impact' | 'stream' | 'strike'> = {
   chainlightning: 'stream', icespear: 'projectile', hail: 'impact', earthquake: 'impact',
   vines: 'impact', bleed: 'impact', toxiccloud: 'impact', sonicwave: 'impact',
   forcepush: 'stream', gravityfield: 'impact', barrier: 'impact', lifedrain: 'impact', hex: 'impact',
+  torch: 'impact',
 };
 
 const ARC: Record<VfxType, number> = {
@@ -71,6 +72,7 @@ const ARC: Record<VfxType, number> = {
   slash: 0.1, cleave: 0.15, punch: 0.05, slam: 0.2, gunshot: 0, burstfire: 0,
   chainlightning: 0, icespear: 0.7, hail: 0, earthquake: 0, vines: 0, bleed: 0,
   toxiccloud: 0, sonicwave: 0, forcepush: 0, gravityfield: 0, barrier: 0, lifedrain: 0, hex: 0,
+  torch: 0,
 };
 
 const FLIGHT: Partial<Record<VfxType, number>> = { arrow: 0.62, javelin: 0.7, icespear: 0.68 };
@@ -78,50 +80,67 @@ const FLIGHT: Partial<Record<VfxType, number>> = { arrow: 0.62, javelin: 0.7, ic
 type SpriteKind = 'soft' | 'flame' | 'smoke' | 'spark' | 'shard' | 'rune' | 'arrow' | 'blade' | 'bullet';
 
 function makeSprite(kind: SpriteKind): THREE.Texture {
+  const atlas = (kind === 'soft' || kind === 'smoke') ? 2 : 1; // 2x2 variants
+  const size = atlas === 2 ? 128 : 64;
   const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  ctx.translate(32, 32);
   const rnd = seededRandom(kind.length * 7919);
 
   if (kind === 'soft' || kind === 'smoke') {
-    const puffs = kind === 'soft' ? 1 : 9;
-    for (let i = 0; i < puffs; i++) {
-      const x = puffs === 1 ? 0 : (rnd() - 0.5) * 22;
-      const y = puffs === 1 ? 0 : (rnd() - 0.5) * 22;
-      const r = puffs === 1 ? 30 : 12 + rnd() * 14;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, kind === 'soft' ? '#ffffff' : '#ffffffcc');
-      g.addColorStop(0.45, kind === 'soft' ? '#ffffffcc' : '#ffffff66');
-      g.addColorStop(1, '#ffffff00');
+    const tile = size / 2;
+    for (let ty = 0; ty < 2; ty++) {
+      for (let tx = 0; tx < 2; tx++) {
+        ctx.save();
+        ctx.translate(tx * tile + tile / 2, ty * tile + tile / 2);
+        const puffs = kind === 'soft' ? 6 : 9;
+        for (let i = 0; i < puffs; i++) {
+          const x = (rnd() - 0.5) * (kind === 'soft' ? 14 : 18);
+          const y = (rnd() - 0.5) * (kind === 'soft' ? 14 : 18);
+          const r = kind === 'soft' ? (8 + rnd() * 14) : (8 + rnd() * 12);
+          const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+          g.addColorStop(0, 'rgba(255,255,255,1)');
+          g.addColorStop(0.25, 'rgba(255,255,255,0.92)');
+          g.addColorStop(0.6, 'rgba(255,255,255,0.32)');
+          g.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+    const img = ctx.getImageData(0, 0, size, size);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const n = 0.68 + rnd() * 0.32;
+      d[i + 3] = Math.floor(d[i + 3] * n);
+    }
+    ctx.putImageData(img, 0, 0);
+  } else if (kind === 'flame') {
+    for (let i = 0; i < 10; i++) {
+      const x = (rnd() - 0.5) * 10;
+      const y = -10 + rnd() * 26;
+      const r = 10 + rnd() * 14;
+      const g = ctx.createRadialGradient(x, y - r * 0.25, 0, x, y, r);
+      g.addColorStop(0, 'rgba(255,255,255,0.95)');
+      g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
     }
-  } else if (kind === 'flame') {
-    const g = ctx.createLinearGradient(0, -30, 0, 28);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.4, '#ffffffdd');
-    g.addColorStop(0.8, '#ffffff66');
-    g.addColorStop(1, '#ffffff00');
-    ctx.fillStyle = g;
+    const hot = ctx.createRadialGradient(0, -8, 0, 0, -2, 18);
+    hot.addColorStop(0, 'rgba(255,255,255,0.95)');
+    hot.addColorStop(0.45, 'rgba(255,255,255,0.35)');
+    hot.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = hot;
     ctx.beginPath();
-    ctx.moveTo(0, -30);
-    ctx.bezierCurveTo(16, -12, 20, 6, 8, 20);
-    ctx.bezierCurveTo(2, 28, -4, 28, -9, 19);
-    ctx.bezierCurveTo(-20, 4, -14, -12, 0, -30);
+    ctx.arc(0, -2, 18, 0, Math.PI * 2);
     ctx.fill();
-    for (let i = 0; i < 6; i++) {
-      const a = ctx.createRadialGradient(0, 12, 0, 0, 12, 14 + rnd() * 10);
-      a.addColorStop(0, '#ffffff66');
-      a.addColorStop(1, '#ffffff00');
-      ctx.fillStyle = a;
-      ctx.beginPath();
-      ctx.arc((rnd() - 0.5) * 16, 8 + (rnd() - 0.5) * 16, 14, 0, Math.PI * 2);
-      ctx.fill();
-    }
   } else if (kind === 'spark') {
     const g = ctx.createLinearGradient(0, -31, 0, 31);
     g.addColorStop(0, '#ffffff00');
@@ -261,6 +280,11 @@ type LayerCfg = {
   oriented: boolean;
   spawnHeight: number;
   arrival: boolean;
+  fadeIn: number;
+  fadeOut: number;
+  turbulence?: number;
+  cone?: number;      // stream: apertura inicial (0..1 aprox rad factor)
+  nozzle?: number;    // stream: radio origen en boquilla
 };
 
 type LayerInput = Partial<LayerCfg> & Pick<LayerCfg, 'kind' | 'mode' | 'count' | 'colors'>;
@@ -269,12 +293,51 @@ function def(input: LayerInput): LayerCfg {
   return {
     birth: [0, 0.45], life: [0.3, 0.65], size: [0.18, 0.45], speed: [0.8, 2],
     spread: 0.5, rise: 0, gravity: 0, drag: 0, radius: 0.6, spin: 0,
-    glow: 2.2, opacity: 0.85, endScale: 1.6, additive: true, oriented: false, spawnHeight: 0, arrival: false, ...input,
+    glow: 2.2, opacity: 0.85, endScale: 1.6, additive: true, oriented: false, spawnHeight: 0, arrival: false,
+    fadeIn: 0.08, fadeOut: 0.55, turbulence: 0, cone: 0.35, nozzle: 0.08, ...input,
   };
 }
 
-const FIRE = [0xfffbe0, 0xffa010, 0x601000] as [number, number, number];
-const FIRE_SMOKE = [0x554640, 0x2a201c, 0x0b0808] as [number, number, number];
+const FIRE_SMOKE = [0x7a7068, 0x4a4540, 0x2a2826] as [number, number, number];
+
+/** Config fuego (VFX habilidades). Ajustar ací para tuning rápido. */
+export const FIRE_VFX_CONFIG = {
+  cantidad: 1,          // multiplicador de partículas
+  altura: 2.4,          // rise base
+  radio: 0.2,           // spread base (radio nacimiento/deriva)
+  turbulencia: 0.24,    // wobble lateral
+  colores: {
+    hot: 0xffffee,      // blanco-amarillo (nace)
+    mid: 0xff8a20,      // naranja
+    cool: 0x6a1000,     // rojo oscuro
+  },
+  intensidadLuz: 3.0,
+};
+
+export const FLAMETHROWER_VFX_CONFIG = {
+  particulasPorSegundo: 1800, // densidad objetivo (alta)
+  anguloConoDeg: 20,          // apertura cono (15-25)
+  velocidad: [11, 22] as [number, number],
+  tamanoBase: [0.18, 0.78] as [number, number],  // 1.5-2x
+  tamanoFinalScale: [2.2, 3.2] as [number, number],
+  turbulencia: 0.30,
+  opacidad: 0.42,             // 0.35-0.6 (compensada con tone-map)
+  estiramiento: [1.0, 1.6] as [number, number],
+  erosionInicio: 0.40,        // % vida donde empieza a deshilacharse
+  vidaMul: 1.3,               // +30% alcance/cuerpo
+  nozzleRadius: 0.13,         // emisión desde círculo (no punto)
+  anchoPuntaMul: 3.0,         // ensanche boquilla->punta
+  pulso: { amp: 0.15, hz: 1.8 }, // respiración intensidad ±15%
+  colores: {
+    hot: 0xfffff2,
+    mid: 0xffa830,
+    cool: 0x4a0800,
+  },
+  luz: { intensidad: 3.6, viajaConChorro: true },
+};
+const FT = FLAMETHROWER_VFX_CONFIG;
+const FT_CONE = (FT.anguloConoDeg * Math.PI) / 180;
+const FT_DENSITY = FT.particulasPorSegundo / 1800;
 const ICE = [0xffffff, 0x8fe8ff, 0x103c9c] as [number, number, number];
 const ICE_MIST = [0xcdeeff, 0x7ab6d8, 0x24405c] as [number, number, number];
 const VOLT = [0xffffff, 0x9fd0ff, 0x4030b0] as [number, number, number];
@@ -312,16 +375,17 @@ type Look = {
 const LOOKS: Record<VfxType, Look> = {
   fire: {
     layers: [
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.7], life: [9, 9], size: [0.38, 0.38], speed: [0, 0], spread: 0, colors: [0xffffff, 0xffd070, 0xff6a10], glow: 3.8, opacity: 1, endScale: 1 }),
-      def({ kind: 'flame', mode: 'head', count: 1, birth: [0, 0.7], life: [9, 9], size: [0.62, 0.62], speed: [0, 0], spread: 0, colors: FIRE, glow: 2.6, opacity: 0.75, endScale: 1, spin: 0 }),
-      def({ kind: 'flame', mode: 'trail', count: 38, birth: [0, 0.68], life: [0.24, 0.48], size: [0.28, 0.78], speed: [2, 4.5], spread: 0.9, rise: 0.9, colors: FIRE, glow: 2.7, opacity: 0.88, spin: 3 }),
-      def({ kind: 'spark', mode: 'trail', count: 34, birth: [0, 0.7], life: [0.18, 0.42], size: [0.04, 0.12], speed: [3, 6], spread: 1.2, gravity: -4, colors: [0xffffff, 0xffc040, 0xff3000], glow: 4, opacity: 0.95, spin: 11 }),
-      def({ kind: 'smoke', mode: 'trail', count: 22, birth: [0.04, 0.64], life: [0.55, 1.1], size: [0.6, 1.4], speed: [0.25, 0.8], spread: 1, rise: 1.4, colors: FIRE_SMOKE, glow: 1, opacity: 0.26, additive: false, endScale: 3, spin: 0.6 }),
-      def({ kind: 'flame', mode: 'burst', count: 52, birth: [0.71, 0.76], life: [0.3, 0.66], size: [0.4, 1.15], speed: [4, 9], spread: 1, rise: 1.5, colors: FIRE, glow: 3.1, opacity: 0.92, endScale: 2.2, spin: 3 }),
-      def({ kind: 'smoke', mode: 'burst', count: 32, birth: [0.73, 0.8], life: [0.8, 1.2], size: [0.8, 2], speed: [0.8, 2.2], spread: 1, rise: 1.8, colors: FIRE_SMOKE, glow: 1, opacity: 0.38, additive: false, endScale: 3.2 }),
+      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.7], life: [9, 9], size: [0.3, 0.3], speed: [0, 0], spread: 0, colors: [0xfffff0, 0xffd070, 0xff7a20], glow: 5.2, opacity: 0.95, endScale: 1, fadeIn: 0.02, fadeOut: 0.9 }),
+      def({ kind: 'soft', mode: 'trail', count: 90, birth: [0, 0.7], life: [0.18, 0.42], size: [0.1, 0.28], speed: [0.8, 2.2], spread: 0.18, rise: 2.4, turbulence: 0.18, colors: [0xffffee, 0xff9a28, 0x7a1200], glow: 3.8, opacity: 0.9, endScale: 1.9, fadeIn: 0.03, fadeOut: 0.35 }),
+      def({ kind: 'soft', mode: 'trail', count: 70, birth: [0, 0.7], life: [0.22, 0.5], size: [0.14, 0.38], speed: [0.6, 1.8], spread: 0.26, rise: 1.9, turbulence: 0.24, colors: [0xfff2b0, 0xff6a18, 0x4a0800], glow: 2.8, opacity: 0.72, endScale: 2.2, fadeIn: 0.05, fadeOut: 0.3 }),
+      def({ kind: 'spark', mode: 'trail', count: 28, birth: [0, 0.72], life: [0.14, 0.32], size: [0.02, 0.06], speed: [1.8, 4.2], spread: 0.35, rise: 3.2, turbulence: 0.35, gravity: -1.2, colors: [0xffffff, 0xffd060, 0xff5a10], glow: 5.2, opacity: 0.95, spin: 10, fadeIn: 0.01, fadeOut: 0.5 }),
+      def({ kind: 'smoke', mode: 'trail', count: 18, birth: [0.1, 0.68], life: [0.7, 1.3], size: [0.28, 0.75], speed: [0.12, 0.35], spread: 0.28, rise: 1.6, turbulence: 0.12, colors: [0x7a7068, 0x4a4540, 0x2a2826], glow: 1, opacity: 0.16, additive: false, endScale: 3.2, spin: 0.4, fadeIn: 0.12, fadeOut: 0.25 }),
+      def({ kind: 'soft', mode: 'burst', count: 90, birth: [0.7, 0.78], life: [0.24, 0.58], size: [0.16, 0.5], speed: [2.2, 6.2], spread: 0.55, rise: 2.8, turbulence: 0.32, colors: [0xffffee, 0xff8a20, 0x6a1000], glow: 3.8, opacity: 0.92, endScale: 2.4, fadeIn: 0.03, fadeOut: 0.32 }),
+      def({ kind: 'spark', mode: 'burst', count: 26, birth: [0.72, 0.8], life: [0.16, 0.4], size: [0.02, 0.06], speed: [2.5, 6], spread: 0.65, rise: 3.4, turbulence: 0.45, gravity: -0.8, colors: [0xffffff, 0xffd070, 0xff6010], glow: 5.4, opacity: 0.95, spin: 12, fadeIn: 0.01, fadeOut: 0.45 }),
+      def({ kind: 'smoke', mode: 'burst', count: 20, birth: [0.76, 0.84], life: [0.9, 1.5], size: [0.4, 1.0], speed: [0.35, 1.0], spread: 0.55, rise: 1.8, turbulence: 0.16, colors: [0x7a7068, 0x4a4540, 0x2a2826], glow: 1, opacity: 0.18, additive: false, endScale: 3.6, fadeIn: 0.15, fadeOut: 0.2 }),
     ],
-    ring: { color: 0xff9020, radius: 2.6, at: 0.74 },
-    light: { color: 0xff9020, intensity: 2.8 },
+    ring: { color: 0xff8a20, radius: 2.2, at: 0.74 },
+    light: { color: 0xff8a20, intensity: 3.0 },
   },
   ice: {
     layers: [
@@ -378,29 +442,39 @@ const LOOKS: Record<VfxType, Look> = {
   },
   flamethrower: {
     layers: [
-      def({ kind: 'flame', mode: 'stream', count: 130, birth: [0, 0.62], life: [0.26, 0.5], size: [0.28, 0.8], speed: [13, 20], spread: 0.75, rise: 0.6, colors: [0xffffff, 0xffb020, 0x802000], glow: 2.8, opacity: 0.9, endScale: 2.1, spin: 3 }),
-      def({ kind: 'flame', mode: 'stream', count: 60, birth: [0, 0.52], life: [0.18, 0.36], size: [0.18, 0.5], speed: [16, 24], spread: 0.45, rise: 0.4, colors: [0xffffff, 0xffd060, 0xff6000], glow: 3.6, opacity: 0.9, endScale: 1.7, spin: 2 }),
-      def({ kind: 'soft', mode: 'stream', count: 40, birth: [0, 0.5], life: [0.14, 0.3], size: [0.16, 0.38], speed: [14, 22], spread: 0.4, colors: [0xffffff, 0xffd060, 0xff6000], glow: 3.6, opacity: 0.75, endScale: 1.5 }),
-      def({ kind: 'spark', mode: 'stream', count: 70, birth: [0, 0.66], life: [0.3, 0.65], size: [0.04, 0.12], speed: [10, 18], spread: 1.4, gravity: -3, colors: [0xffffff, 0xffc040, 0xff4000], glow: 4, opacity: 0.9, spin: 13 }),
-      def({ kind: 'smoke', mode: 'stream', count: 60, birth: [0, 0.6], life: [0.55, 1.1], size: [0.5, 1.4], speed: [4, 9], spread: 1.2, rise: 1.4, colors: FIRE_SMOKE, glow: 1, opacity: 0.34, additive: false, endScale: 3, spin: 0.8 }),
-      def({ kind: 'flame', mode: 'burst', count: 34, birth: [0.3, 0.75], life: [0.28, 0.56], size: [0.35, 0.95], speed: [1.5, 4], spread: 0.9, rise: 1.2, colors: FIRE, glow: 2.6, opacity: 0.85, endScale: 2 }),
-      def({ kind: 'smoke', mode: 'burst', count: 24, birth: [0.66, 0.8], life: [0.7, 1.1], size: [0.8, 2], speed: [0.8, 2], spread: 1, rise: 1.6, colors: FIRE_SMOKE, glow: 1, opacity: 0.4, additive: false, endScale: 3 }),
+      // boquilla: flare + núcleo caliente denso (primer 15%, sin hueco)
+      def({ kind: 'spark', mode: 'burst', count: Math.round(36 * FT_DENSITY), birth: [0, 0.08], life: [0.05, 0.14], size: [0.10, 0.26], speed: [0.6, 2.2], spread: 0.28, rise: 0.8, turbulence: 0.1, colors: [0xffffff, 0xfff0a0, 0xffa030], glow: 2.8, opacity: 0.50, endScale: 1.5, fadeIn: 0.01, fadeOut: 0.35 }),
+      def({ kind: 'soft', mode: 'stream', count: Math.round(180 * FT_DENSITY), birth: [0, 0.18], life: [0.12, 0.26], size: [0.20, 0.52], speed: [12, 20], spread: 0.06, rise: 0.6, turbulence: 0.10, cone: FT_CONE * 0.6, nozzle: FT.nozzleRadius, drag: 0.25, colors: [0xffffff, 0xffe080, 0xffa020], glow: 2.2, opacity: 0.52, endScale: 1.9, fadeIn: 0.01, fadeOut: 0.26, spin: 1.2 }),
+      // núcleo caliente (masa principal)
+      def({ kind: 'soft', mode: 'stream', count: Math.round(620 * FT_DENSITY), birth: [0, 0.76], life: [0.24, 0.52], size: [FT.tamanoBase[0], FT.tamanoBase[1] * 0.78], speed: FT.velocidad, spread: 0.10, rise: 1.0, turbulence: FT.turbulencia * 0.6, cone: FT_CONE, nozzle: FT.nozzleRadius, drag: 0.30, colors: [FT.colores.hot, 0xffc040, 0x7a1a00], glow: 2.0, opacity: FT.opacidad, endScale: FT.tamanoFinalScale[0], fadeIn: 0.02, fadeOut: 0.24, spin: 1.2 }),
+      // cuerpo amarillo/naranja
+      def({ kind: 'soft', mode: 'stream', count: Math.round(520 * FT_DENSITY), birth: [0, 0.76], life: [0.30, 0.66], size: [FT.tamanoBase[0] * 1.1, FT.tamanoBase[1]], speed: [10, 19], spread: 0.16, rise: 1.2, turbulence: FT.turbulencia, cone: FT_CONE * 1.15, nozzle: FT.nozzleRadius, drag: 0.40, colors: [0xfff0a8, FT.colores.mid, 0x551000], glow: 1.7, opacity: FT.opacidad * 0.9, endScale: FT.tamanoFinalScale[1], fadeIn: 0.04, fadeOut: 0.20, spin: 0.8 }),
+      // capa exterior roja (grande, blanda, da cuerpo)
+      def({ kind: 'soft', mode: 'stream', count: Math.round(320 * FT_DENSITY), birth: [0.02, 0.78], life: [0.40, 0.86], size: [FT.tamanoBase[1] * 0.55, FT.tamanoBase[1] * 1.35], speed: [8, 15], spread: 0.26, rise: 1.7, turbulence: FT.turbulencia * 1.6, cone: FT_CONE * 1.35, nozzle: FT.nozzleRadius * 1.2, drag: 0.55, colors: [0xffd070, 0xff4a10, 0x2a0600], glow: 1.2, opacity: FT.opacidad * 0.65, endScale: 3.6, fadeIn: 0.06, fadeOut: 0.16, spin: 0.55 }),
+      // chispas
+      def({ kind: 'spark', mode: 'stream', count: Math.round(70 * FT_DENSITY), birth: [0, 0.74], life: [0.12, 0.32], size: [0.02, 0.06], speed: [10, 20], spread: 0.20, rise: 2.8, turbulence: 0.55, cone: FT_CONE * 1.1, nozzle: 0.07, gravity: -1.0, colors: [0xffffff, 0xffd060, 0xff5010], glow: 2.2, opacity: 0.45, spin: 10, fadeIn: 0.01, fadeOut: 0.45 }),
+      // humo punta
+      def({ kind: 'smoke', mode: 'stream', count: Math.round(50 * FT_DENSITY), birth: [0.22, 0.82], life: [1.0, 1.9], size: [0.45, 1.2], speed: [2.6, 6.0], spread: 0.44, rise: 2.8, turbulence: 0.26, cone: FT_CONE * 1.5, nozzle: FT.nozzleRadius * 1.2, drag: 0.65, colors: [0x6a6662, 0x3e3c3a, 0x1a1918], glow: 1, opacity: 0.14, additive: false, endScale: 4.4, spin: 0.35, fadeIn: 0.16, fadeOut: 0.18 }),
+      // impacto
+      def({ kind: 'soft', mode: 'burst', count: Math.round(70 * FT_DENSITY), birth: [0.46, 0.86], life: [0.20, 0.48], size: [0.20, 0.60], speed: [1.0, 3.4], spread: 0.60, rise: 2.6, turbulence: 0.32, colors: [0xffffe8, 0xff8a20, 0x6a1000], glow: 2.0, opacity: 0.32, endScale: 2.8, fadeIn: 0.03, fadeOut: 0.26 }),
+      def({ kind: 'smoke', mode: 'burst', count: Math.round(20 * FT_DENSITY), birth: [0.62, 0.90], life: [1.1, 2.0], size: [0.55, 1.3], speed: [0.4, 1.2], spread: 0.70, rise: 2.6, turbulence: 0.20, colors: [0x6a6662, 0x3e3c3a, 0x1a1918], glow: 1, opacity: 0.13, additive: false, endScale: 4.2, spin: 0.35, fadeIn: 0.18, fadeOut: 0.16 }),
     ],
-    light: { color: 0xff9020, intensity: 3 },
+    light: { color: 0xff8a20, intensity: FT.luz.intensidad },
   },
   meteor: {
     layers: [
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.72], life: [9, 9], size: [0.4, 0.4], speed: [0, 0], spread: 0, colors: [0xffffff, 0xffe080, 0xff7a10], glow: 3.4, opacity: 0.9, endScale: 1 }),
-      def({ kind: 'flame', mode: 'trail', count: 52, birth: [0, 0.7], life: [0.28, 0.58], size: [0.45, 1.1], speed: [2, 4.5], spread: 1, rise: 1.2, colors: FIRE, glow: 2.9, opacity: 0.92, endScale: 2.2, spin: 3 }),
-      def({ kind: 'spark', mode: 'trail', count: 46, birth: [0, 0.72], life: [0.28, 0.64], size: [0.06, 0.2], speed: [4, 7.5], spread: 1.2, gravity: -5, colors: [0xffffff, 0xffb040, 0xff3000], glow: 4, opacity: 0.95, spin: 13 }),
-      def({ kind: 'smoke', mode: 'trail', count: 34, birth: [0.03, 0.68], life: [0.7, 1.2], size: [0.7, 1.7], speed: [0.5, 1.6], spread: 1.1, rise: 1.7, colors: FIRE_SMOKE, glow: 1, opacity: 0.38, additive: false, endScale: 3 }),
-      def({ kind: 'flame', mode: 'burst', count: 68, birth: [0.73, 0.78], life: [0.38, 0.8], size: [0.55, 1.5], speed: [5, 11], spread: 1, rise: 1.8, colors: FIRE, glow: 3.2, opacity: 0.95, endScale: 2.6, spin: 4 }),
-      def({ kind: 'shard', mode: 'burst', count: 44, birth: [0.74, 0.79], life: [0.55, 1.1], size: [0.14, 0.42], speed: [5, 10], spread: 1, rise: 1.2, gravity: -12, colors: [0x8a7060, 0x40302a, 0x120c0a], glow: 1.1, opacity: 0.92, spin: 11 }),
-      def({ kind: 'smoke', mode: 'burst', count: 36, birth: [0.75, 0.82], life: [0.9, 1.3], size: [1, 2.2], speed: [1, 3.4], spread: 1, rise: 2, colors: FIRE_SMOKE, glow: 1, opacity: 0.45, additive: false, endScale: 3.2 }),
+      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.72], life: [9, 9], size: [0.36, 0.36], speed: [0, 0], spread: 0, colors: [0xfffff0, 0xffd070, 0xff7a10], glow: 4.8, opacity: 0.98, endScale: 1, fadeIn: 0.02, fadeOut: 0.9 }),
+      def({ kind: 'soft', mode: 'trail', count: 70, birth: [0, 0.72], life: [0.2, 0.45], size: [0.14, 0.4], speed: [1.2, 2.8], spread: 0.28, rise: 2.2, turbulence: 0.26, colors: [0xffffee, 0xff9a28, 0x7a1200], glow: 3.6, opacity: 0.9, endScale: 2.0, fadeIn: 0.03, fadeOut: 0.35 }),
+      def({ kind: 'soft', mode: 'trail', count: 50, birth: [0, 0.72], life: [0.24, 0.55], size: [0.2, 0.55], speed: [0.8, 2.2], spread: 0.4, rise: 1.8, turbulence: 0.32, colors: [0xfff2b0, 0xff6a18, 0x4a0800], glow: 2.8, opacity: 0.72, endScale: 2.4, fadeIn: 0.05, fadeOut: 0.3 }),
+      def({ kind: 'spark', mode: 'trail', count: 30, birth: [0, 0.72], life: [0.16, 0.38], size: [0.03, 0.08], speed: [2.2, 5.2], spread: 0.45, rise: 3.0, turbulence: 0.4, gravity: -1.6, colors: [0xffffff, 0xffc050, 0xff4000], glow: 5.2, opacity: 0.95, spin: 10, fadeIn: 0.01, fadeOut: 0.45 }),
+      def({ kind: 'smoke', mode: 'trail', count: 18, birth: [0.05, 0.7], life: [0.8, 1.4], size: [0.45, 1.1], speed: [0.35, 0.9], spread: 0.45, rise: 1.8, turbulence: 0.16, colors: [0x7a7068, 0x4a4540, 0x2a2826], glow: 1, opacity: 0.18, additive: false, endScale: 3.2, fadeIn: 0.12, fadeOut: 0.25 }),
+      def({ kind: 'soft', mode: 'burst', count: 90, birth: [0.73, 0.8], life: [0.28, 0.65], size: [0.2, 0.65], speed: [4.0, 9.0], spread: 0.85, rise: 2.8, turbulence: 0.38, colors: [0xffffee, 0xff8a20, 0x6a1000], glow: 3.8, opacity: 0.94, endScale: 2.6, fadeIn: 0.03, fadeOut: 0.32 }),
+      def({ kind: 'shard', mode: 'burst', count: 28, birth: [0.74, 0.79], life: [0.45, 0.9], size: [0.1, 0.3], speed: [4, 8], spread: 0.9, rise: 0.8, gravity: -11, colors: [0x8a7060, 0x40302a, 0x120c0a], glow: 1.1, opacity: 0.92, spin: 10, fadeIn: 0.02, fadeOut: 0.4 }),
+      def({ kind: 'smoke', mode: 'burst', count: 22, birth: [0.75, 0.84], life: [0.9, 1.5], size: [0.6, 1.5], speed: [0.7, 2.2], spread: 0.8, rise: 2.0, turbulence: 0.16, colors: [0x7a7068, 0x4a4540, 0x2a2826], glow: 1, opacity: 0.22, additive: false, endScale: 3.4, fadeIn: 0.15, fadeOut: 0.2 }),
     ],
     rock: true,
-    ring: { color: 0xffb040, radius: 3.8, at: 0.76 },
-    light: { color: 0xffa030, intensity: 3.4 },
+    ring: { color: 0xff9a2a, radius: 3.6, at: 0.76 },
+    light: { color: 0xff9020, intensity: 3.8 },
   },
   frostnova: {
     layers: [
@@ -741,6 +815,16 @@ const LOOKS: Record<VfxType, Look> = {
     ring: { color: 0x8a20d0, radius: 2.6, at: 0.02 },
     light: { color: 0x8a20d0, intensity: 1.2 },
   },
+  torch: {
+    layers: [
+      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 1], life: [9, 9], size: [0.2, 0.2], speed: [0, 0], spread: 0, colors: [0xfffff0, 0xffd070, 0xff8a20], glow: 5.0, opacity: 0.95, endScale: 1, fadeIn: 0.02, fadeOut: 0.9 }),
+      def({ kind: 'soft', mode: 'burst', count: 40, birth: [0, 0.9], life: [0.16, 0.34], size: [0.08, 0.22], speed: [0.3, 1.0], spread: 0.1, rise: 2.6, turbulence: 0.14, colors: [0xffffee, 0xff9a28, 0x7a1200], glow: 3.8, opacity: 0.9, endScale: 1.8, fadeIn: 0.03, fadeOut: 0.35 }),
+      def({ kind: 'soft', mode: 'burst', count: 28, birth: [0, 0.9], life: [0.2, 0.42], size: [0.1, 0.28], speed: [0.2, 0.8], spread: 0.14, rise: 2.0, turbulence: 0.18, colors: [0xfff2b0, 0xff6a18, 0x4a0800], glow: 2.8, opacity: 0.7, endScale: 2.1, fadeIn: 0.05, fadeOut: 0.3 }),
+      def({ kind: 'spark', mode: 'burst', count: 10, birth: [0, 0.9], life: [0.14, 0.32], size: [0.015, 0.04], speed: [0.5, 1.4], spread: 0.16, rise: 3.2, turbulence: 0.25, gravity: -0.6, colors: [0xffffff, 0xffd070, 0xff6010], glow: 5.0, opacity: 0.9, spin: 8, fadeIn: 0.01, fadeOut: 0.45 }),
+      def({ kind: 'smoke', mode: 'burst', count: 6, birth: [0.15, 0.9], life: [0.6, 1.1], size: [0.2, 0.55], speed: [0.08, 0.25], spread: 0.14, rise: 1.8, turbulence: 0.1, colors: [0x7a7068, 0x4a4540, 0x2a2826], glow: 1, opacity: 0.14, additive: false, endScale: 2.8, spin: 0.3, fadeIn: 0.12, fadeOut: 0.25 }),
+    ],
+    light: { color: 0xff9a30, intensity: 1.6 },
+  },
 };
 
 const VERTEX = `
@@ -748,18 +832,24 @@ attribute float aAge;
 attribute float aSize;
 attribute float aSeed;
 attribute float aRot;
+attribute float aStretch;
 uniform float uPixelScale;
 uniform float uEndScale;
 varying float vAge;
 varying float vSeed;
 varying float vRot;
+varying float vStretch;
 void main() {
   vAge = aAge;
   vSeed = aSeed;
   vRot = aRot;
+  vStretch = aStretch;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  float s = aSize * mix(1.0, uEndScale, clamp(aAge, 0.0, 1.0));
-  gl_PointSize = clamp(s * uPixelScale / max(0.25, -mv.z), 1.0, 120.0);
+  float t = clamp(aAge, 0.0, 1.0);
+  float grow = mix(0.35, 1.0, smoothstep(0.0, 0.25, t));
+  float shrink = 1.0 - 0.35 * smoothstep(0.72, 1.0, t);
+  float s = aSize * mix(1.0, uEndScale, t) * grow * shrink;
+  gl_PointSize = clamp(s * uPixelScale / max(0.25, -mv.z), 1.0, 160.0);
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -771,23 +861,75 @@ uniform vec3 uColorC;
 uniform float uOpacity;
 uniform float uGlow;
 uniform float uSpin;
+uniform float uFadeIn;
+uniform float uFadeOut;
+uniform float uAtlas; // 1.0 = 2x2 atlas, 0.0 = single
+uniform float uErodeStart;
+uniform float uPulse;
 varying float vAge;
 varying float vSeed;
 varying float vRot;
+varying float vStretch;
+
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453123); }
+float noise(vec2 p){
+  vec2 i=floor(p); vec2 f=fract(p);
+  float a=hash(i), b=hash(i+vec2(1.0,0.0)), c=hash(i+vec2(0.0,1.0)), d=hash(i+vec2(1.0,1.0));
+  vec2 u=f*f*(3.0-2.0*f);
+  return mix(a,b,u.x)+(c-a)*u.y*(1.0-u.x)+(d-b)*u.x*u.y;
+}
+float fbm(vec2 p){
+  float v=0.0; float a=0.55;
+  for(int i=0;i<4;i++){ v+=a*noise(p); p*=2.1; a*=0.55; }
+  return v;
+}
+
 void main() {
   if (vAge < 0.0 || vAge > 1.0) discard;
-  vec2 p = gl_PointCoord - 0.5;
-  float a = vRot + vAge * uSpin;
-  float ca = cos(a), sa = sin(a);
+  // estiramiento en eje de movimiento (billboard): encoger perpendicular
+  vec2 p = (gl_PointCoord - 0.5) * vec2(1.0 / max(1.0, vStretch * 0.55), vStretch);
+  float ang = vRot + vAge * uSpin;
+  float ca = cos(ang), sa = sin(ang);
   vec2 uv = vec2(ca * p.x - sa * p.y, sa * p.x + ca * p.y) + 0.5;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
-  float alpha = texture2D(uMap, uv).a * uOpacity;
-  alpha *= smoothstep(0.0, 0.08, vAge) * (1.0 - smoothstep(0.55, 1.0, vAge));
-  if (alpha < 0.01) discard;
-  vec3 col = vAge < 0.5
-    ? mix(uColorA, uColorB, vAge * 2.0)
-    : mix(uColorB, uColorC, (vAge - 0.5) * 2.0);
-  gl_FragColor = vec4(col * uGlow, alpha);
+
+  float t = clamp(vAge, 0.0, 1.0);
+  // atlas 2x2: variante por partícula
+  vec2 uvA = uv;
+  if (uAtlas > 0.5) {
+    float vi = floor(mod(vSeed * 100.0, 4.0));
+    vec2 off = vec2(mod(vi, 2.0), floor(vi / 2.0)) * 0.5;
+    uvA = off + uv * 0.5;
+  }
+
+  // distorsión UV animada + semilla por partícula (bordes irregulares / deshilachado)
+  vec2 nUv = uv * 3.4 + vec2(vSeed * 11.3, t * 2.8 - vSeed * 3.0);
+  float n = fbm(nUv);
+  vec2 warp = (vec2(n, fbm(nUv + 7.3)) - 0.5) * (0.10 + 0.22 * t);
+  vec2 uv2 = uvA + warp * (uAtlas > 0.5 ? 0.5 : 1.0);
+  float tex = texture2D(uMap, uv2).a;
+
+  float radial = 1.0 - smoothstep(0.18, 0.52, length(p * vec2(1.0, 0.85)));
+  // erosión tardía: cuerpo sólido hasta ~erodeStart, luego se deshilacha
+  float erodeStart = uErodeStart;
+  float erodeT = clamp((t - erodeStart) / max(0.001, 1.0 - erodeStart), 0.0, 1.0);
+  float erode = mix(1.0, smoothstep(erodeT * 0.72, erodeT * 0.72 + 0.30, n * 0.75 + radial * 0.35), smoothstep(erodeStart - 0.05, erodeStart + 0.15, t));
+  float alpha = tex * radial * erode * uOpacity * uPulse;
+  alpha *= smoothstep(0.0, uFadeIn, t) * (1.0 - smoothstep(uFadeOut, 1.0, t));
+  if (alpha < 0.006) discard;
+
+  // temperatura: caliente al nacer, enfría con edad (ruido modula)
+  float heat = clamp((1.0 - t) * (0.62 + 0.38 * n), 0.0, 1.0);
+  vec3 dark = vec3(0.06, 0.025, 0.02);
+  vec3 col = heat < 0.22
+    ? mix(dark, uColorC, heat / 0.22)
+    : (heat < 0.52 ? mix(uColorC, uColorB, (heat - 0.22) / 0.30)
+                   : mix(uColorB, uColorA, (heat - 0.52) / 0.48));
+
+  // limitar saturación aditiva (ACES-ish) para no blanquear
+  vec3 outCol = col * (uGlow * (0.28 + 0.72 * heat));
+  outCol = (outCol * (2.51 * outCol + 0.03)) / (outCol * (2.43 * outCol + 0.59) + 0.14);
+  gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), clamp(alpha, 0.0, 1.0));
 }`;
 
 type Particle = {
@@ -800,6 +942,7 @@ type Particle = {
   dx: number; dy: number; dz: number;
   rx: number; ry: number; rz: number;
   ux: number; uy: number; uz: number;
+  stretch: number;
 };
 
 type Layer = {
@@ -813,6 +956,7 @@ type Layer = {
   sizes: Float32Array;
   seeds: Float32Array;
   rots: Float32Array;
+  stretches: Float32Array;
 };
 
 function basis(dx: number, dy: number, dz: number): [number, number, number, number, number, number, number, number, number] {
@@ -840,7 +984,6 @@ function buildLayer(
 ): Layer {
   const particles: Particle[] = [];
   const flow = basis(to[0] - from[0], 0, to[2] - from[2]);
-  const targetDir = basis(flow[0], 0, flow[2]);
   for (let i = 0; i < cfg.count; i++) {
     const rnd = seededRandom((seed ^ Math.imul(i + 1, 2654435761)) >>> 0);
     const birth = cfg.arrival
@@ -848,7 +991,6 @@ function buildLayer(
       : cfg.birth[0] + (cfg.birth[1] - cfg.birth[0]) * rnd();
     const pose = vfxEmitterPose(type, birth, from, to, offsetY);
     const jitterA = (rnd() - 0.5) * cfg.spread;
-    const jitterB = (rnd() - 0.5) * cfg.spread;
     let ox: number, oy: number, oz: number;
     let dirX: number, dirY: number, dirZ: number;
 
@@ -857,10 +999,23 @@ function buildLayer(
       ox = anchor[0]; oy = anchor[1]; oz = anchor[2];
       dirX = -pose.direction[0]; dirY = -pose.direction[1]; dirZ = -pose.direction[2];
     } else if (cfg.mode === 'stream') {
-      ox = from[0] + flow[3] * jitterA;
-      oy = from[1] + offsetY + jitterB * 0.35;
-      oz = from[2] + flow[5] * jitterA;
-      dirX = targetDir[0]; dirY = 0; dirZ = targetDir[2];
+      const dxs = to[0] - from[0];
+      const dzs = to[2] - from[2];
+      const ls = Math.hypot(dxs, dzs) || 1;
+      const bx = dxs / ls, bz = dzs / ls;
+      const pxs = -bz, pzs = bx;
+      const nr = (cfg.nozzle ?? 0.08) * Math.sqrt(rnd());
+      const na = rnd() * Math.PI * 2;
+      ox = from[0] + pxs * Math.cos(na) * nr;
+      oy = from[1] + offsetY + (rnd() - 0.5) * (cfg.nozzle ?? 0.08) * 0.6;
+      oz = from[2] + pzs * Math.sin(na) * nr;
+      const cone = cfg.cone ?? 0.35;
+      const tongue = rnd() > 0.86 ? (1.8 + rnd() * 1.6) : 1;
+      const ang = (rnd() - 0.5) * cone * tongue;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      dirX = bx * ca - bz * sa;
+      dirY = 0;
+      dirZ = bx * sa + bz * ca;
     } else if (cfg.mode === 'rise' || cfg.mode === 'riseFrom') {
       const anchor = cfg.mode === 'riseFrom' ? from : to;
       ox = anchor[0] + flow[3] * jitterA;
@@ -911,16 +1066,27 @@ function buildLayer(
       dirZ = Math.sin(phi) * Math.sin(theta);
     }
     const b = basis(dirX, dirY, dirZ);
+    const biased = Math.pow(rnd(), 2.4); // muchas chicas, pocas grandes
+    // 15% grandes/blandas para cuerpo interior
+    const big = rnd() < 0.15 ? (1.35 + rnd() * 0.55) : 1.0;
+    const size = (cfg.size[0] + (cfg.size[1] - cfg.size[0]) * (0.4 + biased * 1.6)) * big;
+    const speed = (cfg.speed[0] + (cfg.speed[1] - cfg.speed[0]) * rnd()) * (0.75 + rnd() * 0.5);
+    const ft = type === 'flamethrower';
+    const stretchMax = cfg.mode === 'stream' ? (ft ? FLAMETHROWER_VFX_CONFIG.estiramiento[1] : 1.6) : 1.0;
+    const stretchMin = ft ? FLAMETHROWER_VFX_CONFIG.estiramiento[0] : 1.0;
+    const stretch = cfg.mode === 'stream' ? (stretchMin + Math.min(stretchMax - stretchMin, (speed / Math.max(1, cfg.speed[1])) * 0.55) + rnd() * 0.1) : 1;
+    const lifeMul = (cfg.mode === 'stream' && ft) ? FLAMETHROWER_VFX_CONFIG.vidaMul : (cfg.mode === 'stream' ? 1.15 : 1.0);
     particles.push({
       birth: birth * durationSec,
-      life: cfg.life[0] + (cfg.life[1] - cfg.life[0]) * rnd(),
-      size: cfg.size[0] + (cfg.size[1] - cfg.size[0]) * rnd(),
-      speed: cfg.speed[0] + (cfg.speed[1] - cfg.speed[0]) * rnd(),
+      life: (cfg.life[0] + (cfg.life[1] - cfg.life[0]) * rnd()) * lifeMul,
+      size,
+      speed,
       seed: rnd(),
       ox, oy, oz,
       dx: b[0], dy: b[1], dz: b[2],
       rx: b[3], ry: b[4], rz: b[5],
       ux: b[6], uy: b[7], uz: b[8],
+      stretch,
     });
   }
 
@@ -930,9 +1096,11 @@ function buildLayer(
   const sizes = new Float32Array(count);
   const seeds = new Float32Array(count);
   const rots = new Float32Array(count);
+  const stretches = new Float32Array(count);
   for (let i = 0; i < count; i++) {
     seeds[i] = particles[i].seed;
     rots[i] = particles[i].seed * Math.PI * 2;
+    stretches[i] = particles[i].stretch;
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -940,6 +1108,7 @@ function buildLayer(
   geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
   geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
   geometry.setAttribute('aRot', new THREE.BufferAttribute(rots, 1));
+  geometry.setAttribute('aStretch', new THREE.BufferAttribute(stretches, 1));
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uMap: { value: getSprite(cfg.kind) },
@@ -951,6 +1120,11 @@ function buildLayer(
       uSpin: { value: cfg.spin },
       uPixelScale: { value: 600 },
       uEndScale: { value: cfg.endScale },
+      uFadeIn: { value: cfg.fadeIn },
+      uFadeOut: { value: cfg.fadeOut },
+      uAtlas: { value: (cfg.kind === 'soft' || cfg.kind === 'smoke') ? 1 : 0 },
+      uErodeStart: { value: 0.4 },
+      uPulse: { value: 1.0 },
     },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -962,7 +1136,7 @@ function buildLayer(
   });
   const points = new THREE.Points(geometry, material);
   points.frustumCulled = false;
-  return { cfg, particles, geometry, material, points, positions, ages, sizes, seeds, rots };
+  return { cfg, particles, geometry, material, points, positions, ages, sizes, seeds, rots, stretches };
 }
 
 type Ribbon = {
@@ -1068,7 +1242,9 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
           }),
         )
       : null;
-    return { layers, ribbons, ring, impactFrom, rock, arrivalT };
+    const light = look.light ? new THREE.PointLight(look.light.color, look.light.intensity, 7, 2) : null;
+    if (light) light.position.set(effect.to[0], effect.to[1] + offsetY + 0.45, effect.to[2]);
+    return { layers, ribbons, ring, impactFrom, rock, light, arrivalT };
   }, [effect.id, effect.type, effect.from, effect.to, durationSec, look, offsetY]);
 
   useEffect(
@@ -1125,8 +1301,11 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
         const travel = cfg.drag
           ? (p.speed * (1 - Math.exp(-cfg.drag * ageSec))) / cfg.drag
           : p.speed * ageSec;
-        const wob = Math.sin(ageSec * (7 + p.seed * 11) + p.seed * 37) * cfg.spread * (0.18 + a * 0.8);
-        const wob2 = Math.cos(ageSec * (6 + p.seed * 9) + p.seed * 19) * cfg.spread * (0.18 + a * 0.8);
+        const turb = cfg.turbulence ?? 0;
+        const wob = Math.sin(ageSec * (7 + p.seed * 11) + p.seed * 37) * cfg.spread * (0.18 + a * 0.8)
+          + Math.sin(ageSec * (13 + p.seed * 7) + p.seed * 53) * turb * (0.2 + a * 0.8);
+        const wob2 = Math.cos(ageSec * (6 + p.seed * 9) + p.seed * 19) * cfg.spread * (0.18 + a * 0.8)
+          + Math.cos(ageSec * (11 + p.seed * 5) + p.seed * 41) * turb * (0.2 + a * 0.8);
         let x: number, y: number, z: number;
         if (cfg.mode === 'head') {
           x = pose.position[0]; y = pose.position[1]; z = pose.position[2];
@@ -1138,13 +1317,22 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
           const reach = cfg.drag
             ? (p.speed * (1 - Math.exp(-cfg.drag * ageSec))) / cfg.drag
             : p.speed * ageSec;
-          if (reach > streamDist * 1.05) {
+          if (reach > streamDist * 1.10) {
             ages[i] = -1;
             continue;
           }
-          x = p.ox + p.dx * reach + p.rx * wob + p.ux * wob2;
-          y = p.oy + p.dy * reach + p.ry * wob + p.uy * wob2;
-          z = p.oz + p.dz * reach + p.rz * wob + p.uz * wob2;
+          const n1 = Math.sin(ageSec * 4.8 + p.seed * 17.0);
+          const n2 = Math.cos(ageSec * 3.2 + p.seed * 29.0);
+          const turb = cfg.turbulence ?? 0;
+          const dist01 = Math.min(1, reach / Math.max(0.001, streamDist));
+          const wobbleScale = 0.45 + dist01 * (FT.anchoPuntaMul - 0.45); // crece hacia punta (~3x)
+          const serp = Math.sin(ageSec * 2.0 + p.seed * 6.283) * turb * 0.26 * wobbleScale;
+          const noiseSide = (n1 * 0.7 + n2 * 0.3) * turb * 0.40 * wobbleScale;
+          const side = (wob * 0.40 + noiseSide + serp);
+          const side2 = (wob2 * 0.40 + serp * 0.5);
+          x = p.ox + p.dx * reach + p.rx * side + p.ux * side2;
+          y = p.oy + p.dy * reach + p.ry * side + p.uy * side2;
+          z = p.oz + p.dz * reach + p.rz * side + p.uz * side2;
         } else if (cfg.mode === 'burst' || cfg.mode === 'recoil') {
           x = p.ox + p.dx * travel + p.rx * wob + p.ux * wob2;
           y = p.oy + p.dy * travel + p.ry * wob + p.uy * wob2;
@@ -1218,6 +1406,11 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       layer.geometry.attributes.aSize.needsUpdate = true;
       layer.geometry.attributes.aRot.needsUpdate = true;
       layer.material.uniforms.uPixelScale.value = pixelScale * sizeScale;
+      if (effect.type === 'flamethrower') {
+        const pulse = 1 + Math.sin(tSec * (FLAMETHROWER_VFX_CONFIG.pulso.hz * Math.PI * 2)) * FLAMETHROWER_VFX_CONFIG.pulso.amp;
+        if (layer.material.uniforms.uPulse) layer.material.uniforms.uPulse.value = pulse;
+        if (layer.material.uniforms.uErodeStart) layer.material.uniforms.uErodeStart.value = FLAMETHROWER_VFX_CONFIG.erosionInicio;
+      }
     }
 
     if (engine.ribbons.length) {
@@ -1300,6 +1493,24 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       engine.rock.rotation.set(t * 7, t * 11, t * 5);
     }
 
+    if (engine.light && look.light) {
+      const fireLike = effect.type === 'fire' || effect.type === 'flamethrower' || effect.type === 'meteor' || effect.type === 'torch';
+      const flick = fireLike
+        ? (0.7 + 0.18 * Math.sin(tSec * 28 + 0.3) + 0.12 * Math.sin(tSec * 67 + 1.7) + 0.08 * Math.sin(tSec * 113))
+        : (0.75 + 0.25 * Math.sin(tSec * 22) + 0.12 * Math.sin(tSec * 53));
+      const fade = 1 - Math.max(0, (t - 0.72) / 0.28);
+      engine.light.intensity = look.light.intensity * flick * fade;
+      const j = fireLike ? Math.sin(tSec * 41) * 0.035 : 0;
+      if (effect.type === 'flamethrower') {
+        const k = Math.min(1, t / 0.35);
+        const lx = effect.from[0] + (effect.to[0] - effect.from[0]) * k;
+        const lz = effect.from[2] + (effect.to[2] - effect.from[2]) * k;
+        engine.light.position.set(lx + j, effect.from[1] + offsetY + 0.45, lz + j * 0.6);
+      } else {
+        engine.light.position.set(pose.position[0] + j, pose.position[1] + 0.45, pose.position[2] + j * 0.6);
+      }
+    }
+
   });
 
   return (
@@ -1314,6 +1525,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       {engine.ring && <primitive object={engine.ring} />}
       {engine.impactFrom && <primitive object={engine.impactFrom} />}
       {engine.rock && <primitive object={engine.rock} />}
+      {engine.light && <primitive object={engine.light} />}
     </>
   );
 }
