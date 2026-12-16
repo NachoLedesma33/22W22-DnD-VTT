@@ -36,6 +36,7 @@ RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 # `sys.path.insert(0, repo_root)` de main.py lo importe.
 COPY backend /app/backend
 COPY core /app/core
+COPY infrastructure /app/infrastructure
 
 WORKDIR /app/backend
 EXPOSE 8000
