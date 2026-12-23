@@ -6,7 +6,7 @@ useGLTF.setDecoderPath('/draco/');
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import * as THREE from 'three';
 import RoomBackground from './RoomBackground';
-import { VfxBurst, type VfxEffect } from './VfxBurst';
+import { VfxBurst, VFX_AREA_RADIUS, type VfxEffect } from './VfxBurst';
 import { getRoomSkin } from '@/lib/roomSkins';
 import { extendGltfLoader } from '@/lib/gltf';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -2484,7 +2484,7 @@ function vfxEffectScale(effect: VfxEffect, chars: SceneEntity[]): number {
   return s > 0 ? s : 1;
 }
 
-function ScaledVfx({ effect, offsetY, scale }: { effect: VfxEffect; offsetY: number; scale: number }) {
+function ScaledVfx({ effect, offsetY, scale, chars }: { effect: VfxEffect; offsetY: number; scale: number; chars: SceneEntity[] }) {
   const cx = (effect.from[0] + effect.to[0]) / 2;
   const cz = (effect.from[2] + effect.to[2]) / 2;
   const local = useMemo(
@@ -2494,9 +2494,21 @@ function ScaledVfx({ effect, offsetY, scale }: { effect: VfxEffect; offsetY: num
     }),
     [effect.from, effect.to, cx, cz, scale],
   );
+  const areaPoints = useMemo(() => {
+    if (effect.type !== 'arrowrain') return undefined;
+    const pts: [number, number][] = [];
+    for (const c of chars) {
+      const dx = c.x - effect.to[0];
+      const dz = c.z - effect.to[2];
+      if (dx * dx + dz * dz <= VFX_AREA_RADIUS * VFX_AREA_RADIUS) {
+        pts.push([(c.x - cx) / scale, (c.z - cz) / scale]);
+      }
+    }
+    return pts.length ? pts : undefined;
+  }, [effect.type, effect.to, chars, cx, cz, scale]);
   return (
     <group position={[cx, offsetY, cz]} scale={scale}>
-      <VfxBurst effect={{ ...effect, from: local.from, to: local.to }} offsetY={0} sizeScale={scale} />
+      <VfxBurst effect={{ ...effect, from: local.from, to: local.to, areaPoints }} offsetY={0} sizeScale={scale} />
     </group>
   );
 }
@@ -2902,7 +2914,7 @@ const SceneRendererImpl = function SceneRenderer({
         </mesh>
       ))}
       {(vfx ?? []).map((e) => (
-        <ScaledVfx key={e.id} effect={e} offsetY={tokenOffY} scale={vfxEffectScale(e, characters)} />
+        <ScaledVfx key={e.id} effect={e} offsetY={tokenOffY} scale={vfxEffectScale(e, characters)} chars={characters} />
       ))}
       {visibleCharsVisual.map((ch) => {
         const isMovable = movableEntityIds

@@ -11,7 +11,12 @@ export interface VfxEffect {
   to: [number, number, number];
   duration: number;
   startedAt?: number;
+  /** Puntos [x,z] de tokens dentro del área (lluvia de flechas): destellos por impacto. */
+  areaPoints?: [number, number][];
 }
+
+/** Radio del área de efecto used para areaPoints (lluvia de flechas). */
+export const VFX_AREA_RADIUS = 3;
 
 export type VfxPose = {
   position: [number, number, number];
@@ -58,7 +63,7 @@ const MOTION: Record<VfxType, 'projectile' | 'impact' | 'stream' | 'strike'> = {
   poison: 'projectile', holy: 'impact', shadow: 'impact', arcane: 'impact',
   arrow: 'projectile', arrowrain: 'impact', throwingknife: 'projectile', javelin: 'projectile',
   slash: 'projectile', cleave: 'projectile', punch: 'projectile', slam: 'projectile',
-  gunshot: 'stream', burstfire: 'stream',
+  gunshot: 'projectile', burstfire: 'stream',
   chainlightning: 'stream', icespear: 'projectile', hail: 'impact', earthquake: 'impact',
   vines: 'impact', bleed: 'impact', toxiccloud: 'impact', sonicwave: 'impact',
   forcepush: 'stream', gravityfield: 'impact', barrier: 'impact', lifedrain: 'impact', hex: 'impact',
@@ -75,9 +80,9 @@ const ARC: Record<VfxType, number> = {
   torch: 0,
 };
 
-const FLIGHT: Partial<Record<VfxType, number>> = { arrow: 0.62, javelin: 0.7, icespear: 0.68 };
+const FLIGHT: Partial<Record<VfxType, number>> = { arrow: 0.62, javelin: 0.7, icespear: 0.68, gunshot: 0.14 };
 
-type SpriteKind = 'soft' | 'flame' | 'smoke' | 'spark' | 'shard' | 'rune' | 'arrow' | 'blade' | 'bullet';
+type SpriteKind = 'soft' | 'flame' | 'smoke' | 'spark' | 'shard' | 'rune' | 'arrow' | 'blade' | 'bullet' | 'dart';
 
 function makeSprite(kind: SpriteKind): THREE.Texture {
   const atlas = (kind === 'soft' || kind === 'smoke') ? 2 : 1; // 2x2 variants
@@ -211,22 +216,58 @@ function makeSprite(kind: SpriteKind): THREE.Texture {
     ctx.lineWidth = 1.5;
     ctx.stroke();
   } else if (kind === 'bullet') {
-    const g = ctx.createLinearGradient(0, 30, 0, -16);
+    // trazador horizontal centrado: brillante a lo largo de casi toda la longitud, cabeza más intensa a la derecha (u=1 = frente de vuelo)
+    ctx.save();
+    ctx.translate(size / 2, size / 2);
+    const g = ctx.createLinearGradient(-26, 0, 26, 0);
     g.addColorStop(0, '#ffffff00');
-    g.addColorStop(0.6, '#ffffff66');
-    g.addColorStop(0.85, '#ffffff');
-    g.addColorStop(1, '#ffffffcc');
+    g.addColorStop(0.15, '#ffffff60');
+    g.addColorStop(0.5, '#ffffffcc');
+    g.addColorStop(0.82, '#ffffff');
+    g.addColorStop(1, '#ffffff');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 4, 30, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 27, 17, 0, 0, Math.PI * 2);
     ctx.fill();
-    const h = ctx.createRadialGradient(0, -10, 0, 0, -10, 13);
+    const h = ctx.createRadialGradient(15, 0, 0, 15, 0, 15);
     h.addColorStop(0, '#ffffff');
     h.addColorStop(1, '#ffffff00');
     ctx.fillStyle = h;
     ctx.beginPath();
-    ctx.arc(0, -10, 13, 0, Math.PI * 2);
+    ctx.arc(15, 0, 15, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+  } else if (kind === 'dart') {
+    // flecha horizontal centrada: punta a la derecha (u=1), asta y plumas a la izquierda
+    ctx.save();
+    ctx.translate(size / 2, size / 2);
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-27, -11, 52, 22);
+    ctx.globalAlpha = 1;
+    const shaft = ctx.createLinearGradient(-27, 0, 20, 0);
+    shaft.addColorStop(0, '#ffffff66');
+    shaft.addColorStop(0.6, '#ffffffdd');
+    shaft.addColorStop(1, '#ffffff');
+    ctx.fillStyle = shaft;
+    ctx.fillRect(-27, -5.5, 46, 11);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(24, 0);
+    ctx.lineTo(8, -8);
+    ctx.lineTo(8, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ffffffbb';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-27, 0);
+    ctx.lineTo(-36, -8);
+    ctx.moveTo(-27, 0);
+    ctx.lineTo(-36, 8);
+    ctx.stroke();
+    ctx.restore();
   } else {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 4;
@@ -256,7 +297,7 @@ function getSprite(kind: SpriteKind): THREE.Texture {
   return memoByKey(`vfx-sprite-${kind}`, () => makeSprite(kind));
 }
 
-type Mode = 'head' | 'trail' | 'burst' | 'recoil' | 'stream' | 'rise' | 'riseFrom' | 'implode' | 'orbit' | 'rain' | 'siphon' | 'chain';
+type Mode = 'head' | 'trail' | 'burst' | 'recoil' | 'stream' | 'rise' | 'riseFrom' | 'implode' | 'orbit' | 'rain' | 'siphon' | 'chain' | 'shot' | 'fall' | 'burstArea' | 'burstPoints';
 
 type LayerCfg = {
   kind: SpriteKind;
@@ -283,8 +324,15 @@ type LayerCfg = {
   fadeIn: number;
   fadeOut: number;
   turbulence?: number;
-  cone?: number;      // stream: apertura inicial (0..1 aprox rad factor)
+  cone?: number;      // stream: apertura inicial (0..1 aprox rad factor); shot: fracción de distancia de dispersión
   nozzle?: number;    // stream: radio origen en boquilla
+  stretch?: number;   // elongación fija del sprite (trazadores/flechas)
+  minPx?: number;     // tamaño mínimo en pantalla (px), zoom-out legible
+  flight?: [number, number]; // shot/fall: segundos de vuelo
+  stagger?: boolean;  // births uniformemente espaciados en birth[] (cadencia)
+  echoes?: number;    // fantasmas detrás del proyectil (estela), nacen ~13ms después
+  stick?: [number, number]; // fall: segundos extra clavada en el suelo
+  disc?: number;      // burstArea: radio de dispersión de impactos
 };
 
 type LayerInput = Partial<LayerCfg> & Pick<LayerCfg, 'kind' | 'mode' | 'count' | 'colors'>;
@@ -350,6 +398,8 @@ const ARCANE = [0xd0f0ff, 0x6050ff, 0xa020d0] as [number, number, number];
 const STEEL = [0xffffff, 0xb8c6d4, 0x3a4452] as [number, number, number];
 const BRASS = [0xffffff, 0xd8b060, 0x4a3010] as [number, number, number];
 const IMPACT = [0xffffff, 0xffd0a0, 0x8a3018] as [number, number, number];
+// paleta saturada para legibilidad sobre fondos claros (blending normal)
+const SPARK_HOT = [0xffd080, 0xff7a18, 0x6a2008] as [number, number, number];
 const MUZZLE = [0xffffff, 0xffc860, 0x603010] as [number, number, number];
 const CHAIN = [0xffffff, 0x5fffd8, 0x08306e] as [number, number, number];
 const EARTH = [0xe0c4a0, 0x8a6848, 0x2a1c12] as [number, number, number];
@@ -368,6 +418,8 @@ type Look = {
   arrivalRing?: boolean;
   ring?: { color: number; radius: number; at: number };
   impactFrom?: { color: number; radius: number; at: number };
+  decal?: { color: number; radius: number; fill?: number; rim?: number };
+  shadows?: boolean;
   light?: { color: number; intensity: number };
   rock?: boolean;
 };
@@ -545,16 +597,20 @@ const LOOKS: Record<VfxType, Look> = {
     light: { color: 0xffd0a0, intensity: 0.7 },
   },
   arrowrain: {
+    decal: { color: 0xd86a4a, radius: 2.6, fill: 0.1, rim: 0.55 },
+    shadows: true,
     layers: [
-      def({ kind: 'arrow', mode: 'rain', count: 22, birth: [0, 0.55], life: [0.85, 0.85], size: [0.34, 0.5], speed: [3, 5], spread: 2.2, spawnHeight: 5.2, gravity: -12, colors: STEEL, glow: 2, opacity: 0.95, spin: 0, oriented: true }),
-      def({ kind: 'arrow', mode: 'rain', count: 12, birth: [0.12, 0.72], life: [0.75, 0.75], size: [0.28, 0.42], speed: [3, 5], spread: 2.6, spawnHeight: 5.2, gravity: -12, colors: BRASS, glow: 1.9, opacity: 0.9, spin: 0, oriented: true }),
-      def({ kind: 'spark', mode: 'burst', count: 54, birth: [0.44, 0.95], life: [0.2, 0.45], size: [0.035, 0.1], speed: [3, 7], spread: 1.5, gravity: -9, colors: IMPACT, glow: 3.2, opacity: 0.9, spin: 10 }),
-      def({ kind: 'shard', mode: 'burst', count: 30, birth: [0.45, 0.96], life: [0.28, 0.58], size: [0.09, 0.26], speed: [2, 5], spread: 1.3, gravity: -10, colors: STEEL, glow: 1.9, opacity: 0.85, spin: 9 }),
-      def({ kind: 'smoke', mode: 'burst', count: 26, birth: [0.46, 0.97], life: [0.7, 1.2], size: [0.6, 1.4], speed: [0.7, 1.8], spread: 1.4, rise: 1, colors: FIRE_SMOKE, glow: 1, opacity: 0.34, additive: false, endScale: 2.6 }),
-      def({ kind: 'smoke', mode: 'burst', count: 30, birth: [0.45, 0.97], life: [0.6, 1], size: [0.7, 1.5], speed: [1, 2.4], spread: 2, rise: 0.15, colors: FIRE_SMOKE, glow: 1, opacity: 0.36, additive: false, endScale: 2.8 }),
+      // telegraph: decal circular persistente (ver Look.decal) + flechas en caída a 65-75°
+      def({ kind: 'dart', mode: 'fall', count: 30, birth: [0, 0.55], flight: [0.25, 0.4], stick: [0.45, 0.7], size: [0.4, 0.6], stretch: 14, minPx: 42, spread: 2.6, spawnHeight: 5.8, colors: [0xe8c898, 0x8a6848, 0x3a2812], glow: 2.2, opacity: 0.95, spin: 0, oriented: true, additive: false, fadeOut: 0.3 }),
+      def({ kind: 'dart', mode: 'fall', count: 14, birth: [0.08, 0.62], flight: [0.25, 0.4], stick: [0.45, 0.7], size: [0.34, 0.5], stretch: 14, minPx: 38, spread: 2.6, spawnHeight: 6.2, colors: [0xc8a878, 0x6a4c30, 0x2a1c10], glow: 2, opacity: 0.9, spin: 0, oriented: true, additive: false, fadeOut: 0.3 }),
+      // impactos: chispas + tierra + polvo claro, repartidos en la ventana de caídas
+      def({ kind: 'spark', mode: 'burstArea', count: 60, birth: [0.2, 0.9], life: [0.15, 0.4], size: [0.03, 0.1], speed: [2, 6], spread: 1, disc: 2.6, gravity: -8, colors: SPARK_HOT, glow: 3.4, opacity: 0.9, spin: 10, additive: false }),
+      def({ kind: 'shard', mode: 'burstArea', count: 40, birth: [0.22, 0.92], life: [0.25, 0.55], size: [0.07, 0.2], speed: [1.5, 4], spread: 0.8, disc: 2.6, gravity: -10, colors: EARTH, glow: 1.8, opacity: 0.85, spin: 9, additive: false }),
+      def({ kind: 'smoke', mode: 'burstArea', count: 30, birth: [0.25, 0.95], life: [0.5, 0.9], size: [0.4, 0.9], speed: [0.5, 1.4], spread: 0.9, disc: 2.4, rise: 0.7, colors: DUST, glow: 1, opacity: 0.24, additive: false, endScale: 2.4 }),
+      // destello breve en cada objetivo dentro del área
+      def({ kind: 'spark', mode: 'burstPoints', count: 24, birth: [0.25, 0.9], life: [0.12, 0.3], size: [0.04, 0.12], speed: [2, 5], spread: 0.3, gravity: -4, colors: SPARK_HOT, glow: 3.6, opacity: 0.9, spin: 12, additive: false }),
     ],
-    ring: { color: 0xd8b070, radius: 2.8, at: 0.12 },
-    light: { color: 0xffc890, intensity: 1.1 },
+    light: { color: 0xffc890, intensity: 0.9 },
   },
   throwingknife: {
     layers: [
@@ -606,37 +662,42 @@ const LOOKS: Record<VfxType, Look> = {
   },
   gunshot: {
     layers: [
-      def({ kind: 'bullet', mode: 'stream', count: 18, birth: [0, 0.12], life: [0.12, 0.24], size: [0.34, 0.55], speed: [28, 36], spread: 0.12, colors: MUZZLE, glow: 3.8, opacity: 0.95, endScale: 1.3, oriented: true }),
-      def({ kind: 'soft', mode: 'recoil', count: 14, birth: [0, 0.06], life: [0.07, 0.16], size: [0.3, 0.7], speed: [1.5, 3.5], spread: 0.45, colors: [0xffffff, 0xffd070, 0x603010], glow: 4.4, opacity: 0.95, endScale: 1.9 }),
-      def({ kind: 'spark', mode: 'recoil', count: 22, birth: [0, 0.09], life: [0.12, 0.28], size: [0.035, 0.1], speed: [4, 8], spread: 0.6, gravity: -5, colors: MUZZLE, glow: 4, opacity: 0.95, spin: 13 }),
-      def({ kind: 'shard', mode: 'recoil', count: 10, birth: [0.03, 0.12], life: [0.35, 0.6], size: [0.06, 0.14], speed: [2.5, 4.5], spread: 0.9, gravity: -12, colors: BRASS, glow: 1.6, opacity: 0.9, spin: 16 }),
-      def({ kind: 'smoke', mode: 'recoil', count: 10, birth: [0.04, 0.16], life: [0.4, 0.8], size: [0.3, 0.75], speed: [0.7, 1.6], spread: 0.6, rise: 1.1, colors: FIRE_SMOKE, glow: 1, opacity: 0.3, additive: false, endScale: 2.4 }),
-      def({ kind: 'spark', mode: 'burst', count: 40, birth: [0.52, 0.62], life: [0.14, 0.34], size: [0.035, 0.11], speed: [4, 9], spread: 0.75, gravity: -6, colors: IMPACT, glow: 3.8, opacity: 0.95, spin: 13, arrival: true }),
-      def({ kind: 'shard', mode: 'burst', count: 18, birth: [0.53, 0.64], life: [0.2, 0.42], size: [0.07, 0.2], speed: [3, 6], spread: 0.75, gravity: -7, colors: [0xffffff, 0xffc890, 0x603010], glow: 2.3, opacity: 0.88, spin: 10, arrival: true }),
-      def({ kind: 'smoke', mode: 'burst', count: 12, birth: [0.55, 0.66], life: [0.5, 0.9], size: [0.4, 0.9], speed: [0.6, 1.4], spread: 0.8, rise: 0.8, colors: FIRE_SMOKE, glow: 1, opacity: 0.3, additive: false, endScale: 2.2, arrival: true }),
-      def({ kind: 'smoke', mode: 'burst', count: 12, birth: [0.55, 0.66], life: [0.5, 0.9], size: [0.45, 1], speed: [1, 2], spread: 1, rise: 0.15, colors: FIRE_SMOKE, glow: 1, opacity: 0.32, additive: false, endScale: 2.4, arrival: true }),
+      // trazador: núcleo blanco-amarillo en blending normal (legible sobre fondo claro)
+      def({ kind: 'bullet', mode: 'shot', count: 1, birth: [0, 0.01], flight: [0.15, 0.25], cone: 0.01, size: [0.5, 0.68], stretch: 10, minPx: 42, colors: [0xffd98a, 0xffa030, 0x8a3c10], glow: 2.4, opacity: 0.95, endScale: 1, additive: false, oriented: true, fadeOut: 0.88 }),
+      // brillo naranja aditivo + estela de ecos detrás del proyectil
+      def({ kind: 'bullet', mode: 'shot', count: 1, birth: [0, 0.01], flight: [0.15, 0.25], cone: 0.01, size: [0.6, 0.8], stretch: 11, minPx: 48, echoes: 8, colors: [0xffc060, 0xff8830, 0x501800], glow: 3.2, opacity: 0.55, endScale: 1.1, oriented: true, fadeOut: 0.88 }),
+      // boca de cañón: flash 60-80ms + chispas + humo gris que sube y se disipa
+      def({ kind: 'soft', mode: 'recoil', count: 10, birth: [0, 0.03], life: [0.06, 0.09], size: [0.3, 0.65], speed: [1.5, 3.5], spread: 0.4, colors: [0xffffff, 0xffd070, 0x603010], glow: 4.4, opacity: 0.95, endScale: 1.9 }),
+      def({ kind: 'spark', mode: 'recoil', count: 14, birth: [0, 0.04], life: [0.1, 0.22], size: [0.03, 0.09], speed: [4, 8], spread: 0.55, gravity: -5, colors: MUZZLE, glow: 4, opacity: 0.95, spin: 13 }),
+      def({ kind: 'smoke', mode: 'recoil', count: 8, birth: [0.02, 0.1], life: [0.5, 0.9], size: [0.3, 0.7], speed: [0.5, 1.2], spread: 0.5, rise: 1.3, colors: FIRE_SMOKE, glow: 1, opacity: 0.22, additive: false, endScale: 2.6 }),
+      // impacto al llegar la bala (arrivalT = vuelo del proyectil)
+      def({ kind: 'spark', mode: 'burst', count: 14, birth: [0, 0.05], life: [0.14, 0.32], size: [0.035, 0.11], speed: [4, 9], spread: 0.4, gravity: -6, colors: SPARK_HOT, glow: 4, opacity: 0.95, spin: 13, arrival: true, additive: false }),
+      def({ kind: 'shard', mode: 'burst', count: 8, birth: [0, 0.05], life: [0.18, 0.4], size: [0.05, 0.14], speed: [3, 6], spread: 0.45, gravity: -7, colors: [0xffd0a0, 0xff8830, 0x501800], glow: 2.4, opacity: 0.9, spin: 10, arrival: true, additive: false }),
+      def({ kind: 'smoke', mode: 'burst', count: 8, birth: [0, 0.05], life: [0.4, 0.8], size: [0.3, 0.7], speed: [0.5, 1.2], spread: 0.5, rise: 0.9, colors: FIRE_SMOKE, glow: 1, opacity: 0.24, additive: false, endScale: 2.4, arrival: true }),
     ],
     arrivalRing: true,
-    ring: { color: 0xffb070, radius: 1, at: 0.55 },
-    impactFrom: { color: 0xffd070, radius: 0.7, at: 0.02 },
+    ring: { color: 0xffb070, radius: 0.9, at: 0.14 },
+    impactFrom: { color: 0xffd070, radius: 0.6, at: 0.02 },
     light: { color: 0xffc060, intensity: 1.6 },
   },
   burstfire: {
     layers: [
-      def({ kind: 'bullet', mode: 'stream', count: 50, birth: [0, 0.68], life: [0.11, 0.23], size: [0.32, 0.52], speed: [27, 36], spread: 0.28, colors: MUZZLE, glow: 3.8, opacity: 0.95, endScale: 1.3, oriented: true }),
-      def({ kind: 'soft', mode: 'recoil', count: 10, birth: [0.02, 0.06], life: [0.06, 0.13], size: [0.28, 0.6], speed: [1.5, 3.5], spread: 0.4, colors: [0xffffff, 0xffd070, 0x603010], glow: 4.4, opacity: 0.95, endScale: 1.9 }),
-      def({ kind: 'soft', mode: 'recoil', count: 10, birth: [0.24, 0.28], life: [0.06, 0.13], size: [0.28, 0.6], speed: [1.5, 3.5], spread: 0.4, colors: [0xffffff, 0xffd070, 0x603010], glow: 4.4, opacity: 0.95, endScale: 1.9 }),
-      def({ kind: 'soft', mode: 'recoil', count: 10, birth: [0.46, 0.5], life: [0.06, 0.13], size: [0.28, 0.6], speed: [1.5, 3.5], spread: 0.4, colors: [0xffffff, 0xffd070, 0x603010], glow: 4.4, opacity: 0.95, endScale: 1.9 }),
-      def({ kind: 'spark', mode: 'recoil', count: 52, birth: [0, 0.7], life: [0.12, 0.3], size: [0.035, 0.11], speed: [4, 9], spread: 0.85, gravity: -5, colors: MUZZLE, glow: 4, opacity: 0.95, spin: 14 }),
-      def({ kind: 'shard', mode: 'recoil', count: 30, birth: [0.03, 0.72], life: [0.35, 0.65], size: [0.06, 0.15], speed: [2.5, 5], spread: 1.1, gravity: -12, colors: BRASS, glow: 1.6, opacity: 0.9, spin: 16 }),
-      def({ kind: 'smoke', mode: 'recoil', count: 22, birth: [0.04, 0.74], life: [0.45, 0.9], size: [0.3, 0.9], speed: [0.8, 2.2], spread: 0.9, rise: 1.3, colors: FIRE_SMOKE, glow: 1, opacity: 0.34, additive: false, endScale: 2.6 }),
-      def({ kind: 'spark', mode: 'burst', count: 72, birth: [0.5, 0.84], life: [0.16, 0.42], size: [0.04, 0.13], speed: [5, 11], spread: 1.1, gravity: -6, colors: IMPACT, glow: 4, opacity: 0.95, spin: 14, arrival: true }),
-      def({ kind: 'shard', mode: 'burst', count: 34, birth: [0.52, 0.86], life: [0.22, 0.48], size: [0.08, 0.26], speed: [4, 8], spread: 1, gravity: -7, colors: [0xffffff, 0xffc890, 0x603010], glow: 2.4, opacity: 0.88, spin: 12, arrival: true }),
-      def({ kind: 'smoke', mode: 'burst', count: 20, birth: [0.54, 0.88], life: [0.5, 1], size: [0.5, 1.1], speed: [0.8, 1.8], spread: 1.1, rise: 1, colors: FIRE_SMOKE, glow: 1, opacity: 0.32, additive: false, endScale: 2.4, arrival: true }),
-      def({ kind: 'smoke', mode: 'burst', count: 18, birth: [0.54, 0.88], life: [0.5, 1], size: [0.5, 1], speed: [1, 2.2], spread: 1.2, rise: 0.15, colors: FIRE_SMOKE, glow: 1, opacity: 0.32, additive: false, endScale: 2.4, arrival: true }),
+      // ráfaga: ~11 disparos individuales escalonados (cadencia ~68ms), núcleo normal + brillo aditivo
+      def({ kind: 'bullet', mode: 'shot', count: 11, birth: [0, 0.5], stagger: true, flight: [0.1, 0.16], cone: 0.09, size: [0.45, 0.6], stretch: 9, minPx: 36, colors: [0xffd98a, 0xffa030, 0x8a3c10], glow: 2.4, opacity: 0.95, endScale: 1, additive: false, oriented: true, fadeOut: 0.88 }),
+      def({ kind: 'bullet', mode: 'shot', count: 11, birth: [0, 0.5], stagger: true, flight: [0.1, 0.16], cone: 0.09, size: [0.55, 0.75], stretch: 10, minPx: 42, echoes: 3, colors: [0xffc060, 0xff8830, 0x501800], glow: 3.2, opacity: 0.5, endScale: 1.1, oriented: true, fadeOut: 0.88 }),
+      // boca de cañón por bala (flash ~40-70ms escalonado)
+      def({ kind: 'soft', mode: 'recoil', count: 11, birth: [0, 0.5], stagger: true, life: [0.04, 0.07], size: [0.25, 0.55], speed: [1.5, 3.5], spread: 0.4, colors: [0xffffff, 0xffd070, 0x603010], glow: 4.4, opacity: 0.95, endScale: 1.9 }),
+      def({ kind: 'spark', mode: 'recoil', count: 30, birth: [0, 0.55], life: [0.1, 0.26], size: [0.03, 0.09], speed: [4, 8], spread: 0.7, gravity: -5, colors: MUZZLE, glow: 4, opacity: 0.95, spin: 14 }),
+      // casquillos dorados despedidos
+      def({ kind: 'shard', mode: 'recoil', count: 14, birth: [0.02, 0.6], life: [0.35, 0.65], size: [0.05, 0.13], speed: [2.5, 4.5], spread: 1, gravity: -12, colors: BRASS, glow: 1.6, opacity: 0.9, spin: 16 }),
+      // humo gris claro que se acumula durante la ráfaga
+      def({ kind: 'smoke', mode: 'recoil', count: 16, birth: [0.03, 0.65], life: [0.5, 1], size: [0.3, 0.8], speed: [0.6, 1.8], spread: 0.8, rise: 1.4, colors: [0x8a8478, 0x5a564e, 0x2e2c28], glow: 1, opacity: 0.26, additive: false, endScale: 2.8 }),
+      // impactos dispersos en el cono de la ráfaga
+      def({ kind: 'spark', mode: 'burstArea', count: 60, birth: [0.12, 0.8], life: [0.14, 0.36], size: [0.035, 0.12], speed: [4, 10], spread: 0.9, disc: 1.4, gravity: -6, colors: SPARK_HOT, glow: 4, opacity: 0.95, spin: 14, additive: false }),
+      def({ kind: 'shard', mode: 'burstArea', count: 26, birth: [0.14, 0.82], life: [0.2, 0.45], size: [0.06, 0.2], speed: [3, 7], spread: 0.8, disc: 1.3, gravity: -7, colors: [0xffd0a0, 0xff8830, 0x501800], glow: 2.4, opacity: 0.88, spin: 12, additive: false }),
+      def({ kind: 'smoke', mode: 'burstArea', count: 18, birth: [0.16, 0.85], life: [0.5, 0.95], size: [0.4, 0.9], speed: [0.6, 1.5], spread: 0.9, disc: 1.4, rise: 0.9, colors: [0x8a8478, 0x5a564e, 0x2e2c28], glow: 1, opacity: 0.26, additive: false, endScale: 2.4 }),
     ],
-    arrivalRing: true,
-    ring: { color: 0xffb070, radius: 1.5, at: 0.55 },
+    ring: { color: 0xffb070, radius: 1.6, at: 0.62 },
     impactFrom: { color: 0xffd070, radius: 0.9, at: 0.02 },
     light: { color: 0xffc060, intensity: 2 },
   },
@@ -835,6 +896,7 @@ attribute float aRot;
 attribute float aStretch;
 uniform float uPixelScale;
 uniform float uEndScale;
+uniform float uMinPx;
 varying float vAge;
 varying float vSeed;
 varying float vRot;
@@ -849,7 +911,7 @@ void main() {
   float grow = mix(0.35, 1.0, smoothstep(0.0, 0.25, t));
   float shrink = 1.0 - 0.35 * smoothstep(0.72, 1.0, t);
   float s = aSize * mix(1.0, uEndScale, t) * grow * shrink;
-  gl_PointSize = clamp(s * uPixelScale / max(0.25, -mv.z), 1.0, 160.0);
+  gl_PointSize = clamp(max(s * uPixelScale / max(0.25, -mv.z), uMinPx), 1.0, 160.0);
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -866,6 +928,7 @@ uniform float uFadeOut;
 uniform float uAtlas; // 1.0 = 2x2 atlas, 0.0 = single
 uniform float uErodeStart;
 uniform float uPulse;
+uniform float uStreak;
 varying float vAge;
 varying float vSeed;
 varying float vRot;
@@ -886,12 +949,28 @@ float fbm(vec2 p){
 
 void main() {
   if (vAge < 0.0 || vAge > 1.0) discard;
-  // estiramiento en eje de movimiento (billboard): encoger perpendicular
-  vec2 p = (gl_PointCoord - 0.5) * vec2(1.0 / max(1.0, vStretch * 0.55), vStretch);
-  float ang = vRot + vAge * uSpin;
-  float ca = cos(ang), sa = sin(ang);
-  vec2 uv = vec2(ca * p.x - sa * p.y, sa * p.x + ca * p.y) + 0.5;
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+  vec2 uv;
+  float radial;
+  if (uStreak > 0.5) {
+    // estela alineada al movimiento en pantalla: rotar el offset del punto al marco de vuelo.
+    // q.x = perpendicular (grosor), q.y = a lo largo del vuelo (largo). vRot = ángulo de pantalla.
+    vec2 d = gl_PointCoord - 0.5;
+    float c = cos(vRot), s = sin(vRot);
+    float along = -s * d.x + c * d.y;
+    float across = c * d.x + s * d.y;
+    float halfW = 0.5 / max(1.0, vStretch);
+    if (abs(across) > halfW * 1.6) discard;
+    uv = vec2(clamp(along + 0.5, 0.0, 1.0), clamp(across / (halfW * 3.0) + 0.5, 0.0, 1.0));
+    radial = 1.0 - smoothstep(halfW * 0.25, halfW * 1.1, abs(across));
+  } else {
+    // estiramiento en eje de movimiento (billboard): encoger perpendicular
+    vec2 p = (gl_PointCoord - 0.5) * vec2(1.0 / max(1.0, vStretch * 0.55), vStretch);
+    float ang = vRot + vAge * uSpin;
+    float ca = cos(ang), sa = sin(ang);
+    uv = vec2(ca * p.x - sa * p.y, sa * p.x + ca * p.y) + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+    radial = 1.0 - smoothstep(0.18, 0.52, length(p * vec2(1.0, 0.85)));
+  }
 
   float t = clamp(vAge, 0.0, 1.0);
   // atlas 2x2: variante por partícula
@@ -909,7 +988,6 @@ void main() {
   vec2 uv2 = uvA + warp * (uAtlas > 0.5 ? 0.5 : 1.0);
   float tex = texture2D(uMap, uv2).a;
 
-  float radial = 1.0 - smoothstep(0.18, 0.52, length(p * vec2(1.0, 0.85)));
   // erosión tardía: cuerpo sólido hasta ~erodeStart, luego se deshilacha
   float erodeStart = uErodeStart;
   float erodeT = clamp((t - erodeStart) / max(0.001, 1.0 - erodeStart), 0.0, 1.0);
@@ -943,6 +1021,8 @@ type Particle = {
   rx: number; ry: number; rz: number;
   ux: number; uy: number; uz: number;
   stretch: number;
+  ex: number; ey: number; ez: number; // punto de llegada (shot/fall)
+  flight: number;                      // segundos de vuelo (shot/fall)
 };
 
 type Layer = {
@@ -981,20 +1061,64 @@ function buildLayer(
   to: [number, number, number],
   offsetY: number,
   arrivalT: number,
+  areaPoints?: [number, number][],
 ): Layer {
   const particles: Particle[] = [];
   const flow = basis(to[0] - from[0], 0, to[2] - from[2]);
+  const fallPoints = areaPoints && areaPoints.length ? areaPoints : [[to[0], to[2]] as [number, number]];
   for (let i = 0; i < cfg.count; i++) {
     const rnd = seededRandom((seed ^ Math.imul(i + 1, 2654435761)) >>> 0);
     const birth = cfg.arrival
       ? Math.min(0.94, Math.max(0.04, arrivalT + (rnd() - 0.5) * 0.05))
-      : cfg.birth[0] + (cfg.birth[1] - cfg.birth[0]) * rnd();
+      : cfg.stagger
+        ? cfg.birth[0] + (cfg.birth[1] - cfg.birth[0]) * (cfg.count > 1 ? i / (cfg.count - 1) : 0.5) + (rnd() - 0.5) * 0.015
+        : cfg.birth[0] + (cfg.birth[1] - cfg.birth[0]) * rnd();
     const pose = vfxEmitterPose(type, birth, from, to, offsetY);
     const jitterA = (rnd() - 0.5) * cfg.spread;
     let ox: number, oy: number, oz: number;
     let dirX: number, dirY: number, dirZ: number;
+    let ex = 0, ey = 0, ez = 0;
+    let flight = 0;
 
-    if (cfg.mode === 'trail' || cfg.mode === 'head') {
+    if (cfg.mode === 'shot') {
+      // proyectil individual: spawn en el tirador, llega a to + dispersión cónica
+      const dxs = to[0] - from[0];
+      const dzs = to[2] - from[2];
+      const dist = Math.hypot(dxs, dzs) || 1;
+      const cone = cfg.cone ?? 0.06;
+      const miss = cone > 0.03 && rnd() < 0.2;
+      const spreadR = dist * cone * (miss ? 3.2 : 0.4 + rnd() * 0.8);
+      const sa = rnd() * Math.PI * 2;
+      ex = to[0] + Math.cos(sa) * spreadR;
+      ey = to[1];
+      ez = to[2] + Math.sin(sa) * spreadR;
+      ox = from[0] + (rnd() - 0.5) * 0.06;
+      oy = from[1] + offsetY + (rnd() - 0.5) * 0.06;
+      oz = from[2] + (rnd() - 0.5) * 0.06;
+      dirX = ex - ox; dirY = ey - oy; dirZ = ez - oz;
+      const dl = Math.hypot(dirX, dirY, dirZ) || 1;
+      dirX /= dl; dirY /= dl; dirZ /= dl;
+      flight = cfg.flight ? cfg.flight[0] + (cfg.flight[1] - cfg.flight[0]) * rnd() : 0.15;
+    } else if (cfg.mode === 'fall') {
+      // flecha en caída: spawn alto, recta a 65-75° sobre el suelo, hasta un punto del disco
+      const theta = rnd() * Math.PI * 2;
+      const rr = Math.sqrt(rnd()) * cfg.spread;
+      ex = to[0] + Math.cos(theta) * rr;
+      ey = to[1] + offsetY;
+      ez = to[2] + Math.sin(theta) * rr;
+      const ang = ((65 + rnd() * 10) * Math.PI) / 180;
+      const h = (cfg.spawnHeight ?? 5.5) * (0.85 + rnd() * 0.3);
+      const compass = rnd() * Math.PI * 2;
+      const dx = Math.cos(ang) * Math.cos(compass);
+      const dy = -Math.sin(ang);
+      const dz = Math.cos(ang) * Math.sin(compass);
+      const pathLen = h / Math.sin(ang);
+      ox = ex - dx * pathLen;
+      oy = ey - dy * pathLen;
+      oz = ez - dz * pathLen;
+      dirX = dx; dirY = dy; dirZ = dz;
+      flight = cfg.flight ? cfg.flight[0] + (cfg.flight[1] - cfg.flight[0]) * rnd() : 0.3;
+    } else if (cfg.mode === 'trail' || cfg.mode === 'head') {
       const anchor = MELEE_VFX.has(type) ? to : pose.position;
       ox = anchor[0]; oy = anchor[1]; oz = anchor[2];
       dirX = -pose.direction[0]; dirY = -pose.direction[1]; dirZ = -pose.direction[2];
@@ -1058,9 +1182,20 @@ function buildLayer(
     } else {
       const theta = rnd() * Math.PI * 2;
       const phi = Math.acos(2 * rnd() - 1);
-      ox = cfg.mode === 'recoil' ? from[0] : to[0];
-      oy = (cfg.mode === 'recoil' ? from[1] : to[1]) + offsetY;
-      oz = cfg.mode === 'recoil' ? from[2] : to[2];
+      let cx = cfg.mode === 'recoil' ? from[0] : to[0];
+      let cz = cfg.mode === 'recoil' ? from[2] : to[2];
+      if (cfg.mode === 'burstArea') {
+        const rr = Math.sqrt(rnd()) * (cfg.disc ?? cfg.spread);
+        cx += Math.cos(theta) * rr;
+        cz += Math.sin(theta) * rr;
+      } else if (cfg.mode === 'burstPoints') {
+        const pt = fallPoints[Math.floor(rnd() * fallPoints.length)];
+        cx = pt[0] + (rnd() - 0.5) * 0.4;
+        cz = pt[1] + (rnd() - 0.5) * 0.4;
+      }
+      ox = cx;
+      oy = (cfg.mode === 'recoil' ? from[1] : to[1]) + offsetY + (cfg.mode === 'burstArea' || cfg.mode === 'burstPoints' ? (rnd() - 0.5) * 0.25 : 0);
+      oz = cz;
       dirX = Math.sin(phi) * Math.cos(theta);
       dirY = Math.cos(phi) * 0.75 + 0.25;
       dirZ = Math.sin(phi) * Math.sin(theta);
@@ -1074,20 +1209,33 @@ function buildLayer(
     const ft = type === 'flamethrower';
     const stretchMax = cfg.mode === 'stream' ? (ft ? FLAMETHROWER_VFX_CONFIG.estiramiento[1] : 1.6) : 1.0;
     const stretchMin = ft ? FLAMETHROWER_VFX_CONFIG.estiramiento[0] : 1.0;
-    const stretch = cfg.mode === 'stream' ? (stretchMin + Math.min(stretchMax - stretchMin, (speed / Math.max(1, cfg.speed[1])) * 0.55) + rnd() * 0.1) : 1;
+    const stretch = cfg.stretch ?? (cfg.mode === 'stream' ? (stretchMin + Math.min(stretchMax - stretchMin, (speed / Math.max(1, cfg.speed[1])) * 0.55) + rnd() * 0.1) : 1);
     const lifeMul = (cfg.mode === 'stream' && ft) ? FLAMETHROWER_VFX_CONFIG.vidaMul : (cfg.mode === 'stream' ? 1.15 : 1.0);
-    particles.push({
-      birth: birth * durationSec,
-      life: (cfg.life[0] + (cfg.life[1] - cfg.life[0]) * rnd()) * lifeMul,
-      size,
-      speed,
-      seed: rnd(),
-      ox, oy, oz,
-      dx: b[0], dy: b[1], dz: b[2],
-      rx: b[3], ry: b[4], rz: b[5],
-      ux: b[6], uy: b[7], uz: b[8],
-      stretch,
-    });
+    const lifeSec = cfg.mode === 'shot'
+      ? flight + 0.04
+      : cfg.mode === 'fall'
+        ? flight + (cfg.stick ? cfg.stick[0] + (cfg.stick[1] - cfg.stick[0]) * rnd() : 0.5)
+        : (cfg.life[0] + (cfg.life[1] - cfg.life[0]) * rnd()) * lifeMul;
+    const birthSec = birth * durationSec;
+    const emit = (bSec: number, sizeMul: number, lifeOverride?: number) => {
+      particles.push({
+        birth: bSec,
+        life: lifeOverride ?? lifeSec,
+        size: size * sizeMul,
+        speed,
+        seed: rnd(),
+        ox, oy, oz,
+        dx: b[0], dy: b[1], dz: b[2],
+        rx: b[3], ry: b[4], rz: b[5],
+        ux: b[6], uy: b[7], uz: b[8],
+        stretch,
+        ex, ey, ez,
+        flight,
+      });
+    };
+    emit(birthSec, 1);
+    // ecos: fantasmas ~13ms detrás (misma trayectoria, más chicos) = estela del proyectil
+    for (let e = 1; e <= (cfg.echoes ?? 0); e++) emit(birthSec + e * 0.013, Math.max(0.3, 0.62 - e * 0.05), Math.max(0.05, lifeSec - e * 0.013));
   }
 
   const count = particles.length;
@@ -1123,8 +1271,10 @@ function buildLayer(
       uFadeIn: { value: cfg.fadeIn },
       uFadeOut: { value: cfg.fadeOut },
       uAtlas: { value: (cfg.kind === 'soft' || cfg.kind === 'smoke') ? 1 : 0 },
-      uErodeStart: { value: 0.4 },
+      uErodeStart: { value: (cfg.mode === 'shot' || cfg.mode === 'fall') ? 1.2 : 0.4 },
       uPulse: { value: 1.0 },
+      uMinPx: { value: cfg.minPx ?? 0 },
+      uStreak: { value: (cfg.mode === 'shot' || cfg.mode === 'fall') ? 1 : 0 },
     },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -1152,6 +1302,11 @@ type Ribbon = {
 };
 
 const RIBBON_NODES = 26;
+
+const _shadowQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+const _shadowM = new THREE.Matrix4();
+const _shadowV = new THREE.Vector3();
+const _shadowS = new THREE.Vector3();
 
 function buildRibbon(strand: number): Ribbon {
   const size = (RIBBON_NODES + 1) * 2 * 3;
@@ -1195,12 +1350,20 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
 
   const engine = useMemo(() => {
     const seed = effect.id >>> 0;
-    const bullet = look.layers.find((cfg) => cfg.kind === 'bullet');
-    const bulletSpeed = bullet ? (bullet.speed[0] + bullet.speed[1]) / 2 : 0;
+    const shotLayer = look.layers.find((cfg) => cfg.mode === 'shot' || cfg.mode === 'fall');
+    const bullet = shotLayer ?? look.layers.find((cfg) => cfg.kind === 'bullet');
     const streamDist = Math.hypot(effect.to[0] - effect.from[0], effect.to[2] - effect.from[2]);
-    const arrivalT = bulletSpeed ? Math.min(0.92, streamDist / (bulletSpeed * durationSec)) : 1;
+    let arrivalT = 1;
+    if (shotLayer?.flight) {
+      const fMid = (shotLayer.flight[0] + shotLayer.flight[1]) / 2;
+      const bMid = shotLayer.birth[0] + (shotLayer.birth[1] - shotLayer.birth[0]) / 2;
+      arrivalT = Math.min(0.94, (bMid * durationSec + fMid) / durationSec);
+    } else if (bullet) {
+      const bulletSpeed = (bullet.speed[0] + bullet.speed[1]) / 2;
+      arrivalT = bulletSpeed ? Math.min(0.92, streamDist / (bulletSpeed * durationSec)) : 1;
+    }
     const layers = look.layers.map((cfg, i) =>
-      buildLayer(cfg, (seed ^ Math.imul(i + 1, 40503)) >>> 0, durationSec, effect.type, effect.from, effect.to, offsetY, arrivalT),
+      buildLayer(cfg, (seed ^ Math.imul(i + 1, 40503)) >>> 0, durationSec, effect.type, effect.from, effect.to, offsetY, arrivalT, effect.areaPoints),
     );
     const ribbons = look.ribbon
       ? [buildRibbon(0), buildRibbon(1), buildRibbon(2), buildRibbon(3), buildRibbon(4)]
@@ -1233,6 +1396,48 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       impactFrom.position.set(effect.from[0], offsetY + 0.05, effect.from[2]);
       impactFrom.frustumCulled = false;
     }
+    const decalFill = look.decal
+      ? new THREE.Mesh(
+          new THREE.CircleGeometry(look.decal.radius, 48),
+          new THREE.MeshBasicMaterial({
+            color: look.decal.color, transparent: true, opacity: 0,
+            depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+          }),
+        )
+      : null;
+    const decalRim = look.decal
+      ? new THREE.Mesh(
+          new THREE.RingGeometry(look.decal.radius * 0.94, look.decal.radius, 64),
+          new THREE.MeshBasicMaterial({
+            color: look.decal.color, transparent: true, opacity: 0,
+            blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+          }),
+        )
+      : null;
+    for (const d of [decalFill, decalRim]) {
+      if (!d) continue;
+      d.rotation.x = -Math.PI / 2;
+      d.position.set(effect.to[0], offsetY + 0.035, effect.to[2]);
+      d.frustumCulled = false;
+    }
+    // sombras elípticas bajo cada punto de impacto de las flechas (fall)
+    const shadowLayers = look.shadows ? layers.filter((l) => l.cfg.mode === 'fall') : [];
+    const shadowCount = shadowLayers.reduce((n, l) => n + l.particles.length, 0);
+    const shadowMesh = shadowCount
+      ? new THREE.InstancedMesh(
+          new THREE.CircleGeometry(0.5, 20),
+          new THREE.MeshBasicMaterial({
+            color: 0x000000, transparent: true, opacity: 0,
+            depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+          }),
+          shadowCount,
+        )
+      : null;
+    if (shadowMesh) {
+      shadowMesh.rotation.x = -Math.PI / 2;
+      shadowMesh.frustumCulled = false;
+      shadowMesh.count = 0;
+    }
     const rock = look.rock
       ? new THREE.Mesh(
           new THREE.IcosahedronGeometry(0.26, 1),
@@ -1244,7 +1449,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       : null;
     const light = look.light ? new THREE.PointLight(look.light.color, look.light.intensity, 7, 2) : null;
     if (light) light.position.set(effect.to[0], effect.to[1] + offsetY + 0.45, effect.to[2]);
-    return { layers, ribbons, ring, impactFrom, rock, light, arrivalT };
+    return { layers, ribbons, ring, impactFrom, decalFill, decalRim, shadowMesh, shadowLayers, rock, light, arrivalT };
   }, [effect.id, effect.type, effect.from, effect.to, durationSec, look, offsetY]);
 
   useEffect(
@@ -1265,6 +1470,12 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       (engine.impactFrom?.material as THREE.Material | undefined)?.dispose();
       engine.rock?.geometry.dispose();
       (engine.rock?.material as THREE.Material | undefined)?.dispose();
+      for (const d of [engine.decalFill, engine.decalRim]) {
+        d?.geometry.dispose();
+        (d?.material as THREE.Material | undefined)?.dispose();
+      }
+      engine.shadowMesh?.geometry.dispose();
+      (engine.shadowMesh?.material as THREE.Material | undefined)?.dispose();
     },
     [engine],
   );
@@ -1333,7 +1544,13 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
           x = p.ox + p.dx * reach + p.rx * side + p.ux * side2;
           y = p.oy + p.dy * reach + p.ry * side + p.uy * side2;
           z = p.oz + p.dz * reach + p.rz * side + p.uz * side2;
-        } else if (cfg.mode === 'burst' || cfg.mode === 'recoil') {
+        } else if (cfg.mode === 'shot' || cfg.mode === 'fall') {
+          // vuelo en línea recta con easing lineal; fall se clava al llegar (u=1)
+          const u = Math.min(1, ageSec / Math.max(0.001, p.flight));
+          x = p.ox + (p.ex - p.ox) * u + p.rx * wob * 0.15;
+          y = p.oy + (p.ey - p.oy) * u;
+          z = p.oz + (p.ez - p.oz) * u + p.rz * wob * 0.15;
+        } else if (cfg.mode === 'burst' || cfg.mode === 'recoil' || cfg.mode === 'burstArea' || cfg.mode === 'burstPoints') {
           x = p.ox + p.dx * travel + p.rx * wob + p.ux * wob2;
           y = p.oy + p.dy * travel + p.ry * wob + p.uy * wob2;
           z = p.oz + p.dz * travel + p.rz * wob + p.uz * wob2;
@@ -1411,6 +1628,42 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
         if (layer.material.uniforms.uPulse) layer.material.uniforms.uPulse.value = pulse;
         if (layer.material.uniforms.uErodeStart) layer.material.uniforms.uErodeStart.value = FLAMETHROWER_VFX_CONFIG.erosionInicio;
       }
+    }
+
+    // decal telegraph: aparece rápido, persiste durante la lluvia y se apaga al final
+    if (engine.decalFill && engine.decalRim && look.decal) {
+      const inK = Math.min(1, t / 0.06);
+      const outK = Math.max(0, Math.min(1, (1 - t) / 0.18));
+      const pulse = 1 + Math.sin(tSec * 9) * 0.04;
+      const fillMat = engine.decalFill.material as THREE.MeshBasicMaterial;
+      const rimMat = engine.decalRim.material as THREE.MeshBasicMaterial;
+      fillMat.opacity = (look.decal.fill ?? 0.1) * inK * outK;
+      rimMat.opacity = (look.decal.rim ?? 0.5) * inK * outK * pulse;
+      engine.decalFill.visible = engine.decalRim.visible = t < 1;
+    }
+
+    // sombras elípticas bajo cada flecha: crecen y oscurecen al acercarse
+    if (engine.shadowMesh && engine.shadowLayers.length) {
+      let si = 0;
+      for (const layer of engine.shadowLayers) {
+        for (let i = 0; i < layer.particles.length; i++) {
+          const p = layer.particles[i];
+          const ageSec = tSec - p.birth;
+          if (ageSec < 0 || ageSec > p.life) {
+            _shadowS.set(0, 0, 0);
+          } else {
+            const u = Math.min(1, ageSec / Math.max(0.001, p.flight));
+            const s = (0.35 + 0.65 * u) * (p.size * 2.2);
+            _shadowS.set(s, s * 0.62, 1);
+          }
+          _shadowM.compose(_shadowV.set(p.ex, offsetY + 0.05, p.ez), _shadowQ, _shadowS);
+          engine.shadowMesh.setMatrixAt(si++, _shadowM);
+        }
+      }
+      engine.shadowMesh.count = si;
+      engine.shadowMesh.instanceMatrix.needsUpdate = true;
+      const mat = engine.shadowMesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.34 * Math.min(1, t / 0.25) * Math.max(0, Math.min(1, (1 - t) / 0.2));
     }
 
     if (engine.ribbons.length) {
@@ -1524,6 +1777,9 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       ))}
       {engine.ring && <primitive object={engine.ring} />}
       {engine.impactFrom && <primitive object={engine.impactFrom} />}
+      {engine.decalFill && <primitive object={engine.decalFill} />}
+      {engine.decalRim && <primitive object={engine.decalRim} />}
+      {engine.shadowMesh && <primitive object={engine.shadowMesh} />}
       {engine.rock && <primitive object={engine.rock} />}
       {engine.light && <primitive object={engine.light} />}
     </>

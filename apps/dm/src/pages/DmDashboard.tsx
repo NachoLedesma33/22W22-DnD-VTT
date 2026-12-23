@@ -81,6 +81,8 @@ const MELEE_RANGE_SQUARES = 4;
 const MELEE_RANGE_FALLBACK = 20;
 const MELEE_LUNGE_MIN_MS = 320;
 const MELEE_LUNGE_MAX_MS = 780;
+const BURSTFIRE_RECOIL_MS = 110;
+const BURSTFIRE_RECOIL_DIST = 0.1;
 const meleeRangeUnits = (gridSize: number) => gridSize > 0 ? gridSize * MELEE_RANGE_SQUARES : MELEE_RANGE_FALLBACK;
 const REVEAL_ALL_FOG_ID = 'fog-reveal-all-map';
 const vfxFingerprint = (type: VfxType, from: [number, number, number], to: [number, number, number]) =>
@@ -174,6 +176,9 @@ export default function DmDashboard() {
   const [vfxMenuOpen, setVfxMenuOpen] = useState(false);
   const [lungeOverrides, setLungeOverrides] = useState<Record<string, { x: number; z: number; baseX: number; baseZ: number }>>({});
   const lungeAnimRef = useRef<Record<string, { baseX: number; baseZ: number; endX: number; endZ: number; start: number; arriveAt: number; end: number }>>({});
+  const [recoilOverrides, setRecoilOverrides] = useState<Record<string, { dx: number; dz: number }>>({});
+  const recoilAnimRef = useRef<Record<string, { pulses: { start: number; dx: number; dz: number }[] }>>({});
+  const lastRecoilStateRef = useRef(0);
   const lastLungeStateRef = useRef(0);
   useEffect(() => {
     setLungeOverrides((prev) => {
@@ -1495,6 +1500,25 @@ const startFogMode = useCallback(() => {
         }
         setLungeOverrides(next);
       }
+      const recoils = recoilAnimRef.current;
+      const recoilIds = Object.keys(recoils);
+      if (recoilIds.length && now - lastRecoilStateRef.current > 28) {
+        lastRecoilStateRef.current = now;
+        const next: Record<string, { dx: number; dz: number }> = {};
+        for (const id of recoilIds) {
+          const pulses = recoils[id].pulses.filter((p) => now - p.start < BURSTFIRE_RECOIL_MS);
+          if (!pulses.length) { delete recoils[id]; continue; }
+          recoils[id].pulses = pulses;
+          let dx = 0, dz = 0;
+          for (const p of pulses) {
+            const w = 1 - (now - p.start) / BURSTFIRE_RECOIL_MS;
+            dx += p.dx * w;
+            dz += p.dz * w;
+          }
+          next[id] = { dx, dz };
+        }
+        setRecoilOverrides(next);
+      }
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -1855,6 +1879,26 @@ const startFogMode = useCallback(() => {
             ...prev,
             [attacker.id]: { x: attacker.x, z: attacker.z, baseX: attacker.x, baseZ: attacker.z },
           }));
+        }
+        if (pendingVfx === 'burstfire') {
+          // retroceso por bala: pulsos cortos opuestos al objetivo, ~68ms de cadencia
+          const rdx = target.x - attacker.x;
+          const rdz = target.z - attacker.z;
+          const rd = Math.hypot(rdx, rdz) || 1;
+          const bx = -rdx / rd, bz = -rdz / rd;
+          const now = performance.now();
+          const pulses: { start: number; dx: number; dz: number }[] = [];
+          for (let i = 0; i < 11; i++) {
+            const jitter = (Math.random() - 0.5) * 0.7;
+            const ca = Math.cos(jitter), sa = Math.sin(jitter);
+            const mag = BURSTFIRE_RECOIL_DIST * (0.7 + Math.random() * 0.6);
+            pulses.push({
+              start: now + i * 68 + Math.random() * 10,
+              dx: (bx * ca - bz * sa) * mag,
+              dz: (bx * sa + bz * ca) * mag,
+            });
+          }
+          recoilAnimRef.current[attacker.id] = { pulses };
         }
         const now = Date.now();
         for (const [key, at] of localVfxEchoRef.current) {
@@ -3914,6 +3958,9 @@ const startFogMode = useCallback(() => {
                   const ent = allEntities.find((e) => e.id === sc.entity_id);
                   const lunge = lungeOverrides[sc.id];
                   const lunging = lunge !== undefined && lunge.baseX === sc.x && lunge.baseZ === sc.z;
+                  const recoil = recoilOverrides[sc.id];
+                  const baseX = lunging ? lunge.x : sc.x;
+                  const baseZ = lunging ? lunge.z : sc.z;
                   // Posiciones autoritativas (sin interpolar): la interpolación visual
                   // 60fps ahora vive en SceneRenderer via useFrame.
                   return {
@@ -3921,9 +3968,9 @@ const startFogMode = useCallback(() => {
                     sceneCharId: sc.id,
                     name: ent?.name || t('dm.unknown', 'Desconocido'),
                     type: sc.entity_type,
-                    x: lunging ? lunge.x : sc.x,
+                    x: baseX + (recoil?.dx ?? 0),
                     y: sc.y,
-                    z: lunging ? lunge.z : sc.z,
+                    z: baseZ + (recoil?.dz ?? 0),
                     visible: !!sc.visible,
                     portraitUrl: staticUrl(ent?.portrait_path ?? null),
                     modelUrl: staticUrl(ent?.model_path ?? null),

@@ -249,7 +249,7 @@ const RECIPES: Record<VfxType, (b: Bus) => void> = {
   },
   arrow(b) { arrow(b); },
   arrowrain(b) {
-    for (let i = 0; i < 7; i++) arrow(b, 0.04 + i * 0.09);
+    for (let i = 0; i < 18; i++) arrow(b, i * 0.05 + (i % 3) * 0.02);
   },
   throwingknife(b) {
     hiss(b, { filter: 'highpass', f0: 5200, f1: 1800, q: 2.4, dur: 0.18, gain: 0.2, attack: 0.002 });
@@ -277,7 +277,7 @@ const RECIPES: Record<VfxType, (b: Bus) => void> = {
   },
   gunshot(b) { gun(b); },
   burstfire(b) {
-    for (let i = 0; i < 6; i++) gun(b, i * 0.11);
+    for (let i = 0; i < 11; i++) gun(b, i * 0.062 + (i % 2) * 0.012);
   },
   punch(b) {
     hiss(b, { f0: 700, f1: 1500, q: 1, dur: 0.12, gain: 0.14 });
