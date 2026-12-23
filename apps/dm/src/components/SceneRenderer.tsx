@@ -822,6 +822,7 @@ function DraggableToken({
   visualPositions,
   localTarget,
   isDragging = false,
+  iceTint = false,
 }: {
   entity: SceneEntity;
   isSelected: boolean;
@@ -843,6 +844,8 @@ function DraggableToken({
   localTarget?: React.RefObject<{ x: number; z: number; rotation: number } | null>;
   /** Este token es el que se está arrastrando: el drag manda la posición cruda. */
   isDragging?: boolean;
+  /** Tinte cian suave mientras dura un efecto de hielo sobre el token. */
+  iceTint?: boolean;
   /** Detectado por un sentido especial pero no visible: se pinta como fantasma. */
   sensed?: boolean;
   onClick?: (sceneCharId: string) => void;
@@ -988,6 +991,7 @@ function DraggableToken({
               tokenScale={entity.tokenScale ?? 1}
               invisible={invisible}
               petrified={petrified}
+              iceTint={iceTint}
               onPointerDown={handlePointerDown}
               onContextMenu={(e) => {
                 const domEvent = e as unknown as PointerEvent;
@@ -1010,6 +1014,7 @@ function DraggableToken({
             brightness={entity.brightness ?? 0}
             invisible={invisible}
             petrified={petrified}
+            iceTint={iceTint}
             onHeight={setModelH}
             onPointerDown={handlePointerDown}
             onContextMenu={(e) => {
@@ -1033,6 +1038,7 @@ function DraggableToken({
           tokenScale={entity.tokenScale ?? 1}
           invisible={invisible}
           petrified={petrified}
+          iceTint={iceTint}
           onPointerDown={handlePointerDown}
           onContextMenu={(e) => {
             const domEvent = e as unknown as PointerEvent;
@@ -2495,7 +2501,7 @@ function ScaledVfx({ effect, offsetY, scale, chars }: { effect: VfxEffect; offse
     [effect.from, effect.to, cx, cz, scale],
   );
   const areaPoints = useMemo(() => {
-    if (effect.type !== 'arrowrain') return undefined;
+    if (effect.type !== 'arrowrain' && effect.type !== 'hail') return undefined;
     const pts: [number, number][] = [];
     for (const c of chars) {
       const dx = c.x - effect.to[0];
@@ -2666,6 +2672,23 @@ const SceneRendererImpl = function SceneRenderer({
     () => visibleCharsVisual.some((c) => (c.statuses ?? []).some((s) => GLOW_STATUSES.has(s))),
     [visibleCharsVisual],
   );
+
+  // Tinte cian de tokens afectados por hielo (ice/hail/icespear): el que está
+  // en el punto de impacto del efecto mientras dura.
+  const iceTintIds = useMemo(() => {
+    const ids = new Set<string>();
+    const now = performance.now();
+    for (const e of vfx ?? []) {
+      if (e.type !== 'ice' && e.type !== 'hail' && e.type !== 'icespear') continue;
+      if (e.startedAt !== undefined && now - e.startedAt > e.duration) continue;
+      for (const c of characters) {
+        const dx = c.x - e.to[0];
+        const dz = c.z - e.to[2];
+        if (dx * dx + dz * dz <= 0.81) ids.add(c.sceneCharId);
+      }
+    }
+    return ids;
+  }, [vfx, characters]);
   // El token que sigue la camara, con la posicion YA interpolada (la misma
   // que dibuja el modelo): asi la camara y la ficha van pegadas.
   // Camera follow removed.
@@ -2938,6 +2961,7 @@ const SceneRendererImpl = function SceneRenderer({
             visualPositions={visualPos}
             localTarget={ch.sceneCharId === localTokenId ? localTargetRef : undefined}
             isDragging={draggingId === ch.sceneCharId}
+            iceTint={iceTintIds.has(ch.sceneCharId)}
           />
         );
       })}

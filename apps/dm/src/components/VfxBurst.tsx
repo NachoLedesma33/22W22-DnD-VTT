@@ -297,7 +297,154 @@ function getSprite(kind: SpriteKind): THREE.Texture {
   return memoByKey(`vfx-sprite-${kind}`, () => makeSprite(kind));
 }
 
-type Mode = 'head' | 'trail' | 'burst' | 'recoil' | 'stream' | 'rise' | 'riseFrom' | 'implode' | 'orbit' | 'rain' | 'siphon' | 'chain' | 'shot' | 'fall' | 'burstArea' | 'burstPoints';
+/** Une geometrías indexadas en una sola (position/normal/uv + index con offset). */
+function mergeGeoms(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let vCount = 0;
+  let iCount = 0;
+  for (const g of geos) {
+    vCount += g.attributes.position.count;
+    iCount += g.index ? g.index.count : 0;
+  }
+  const pos = new Float32Array(vCount * 3);
+  const norm = new Float32Array(vCount * 3);
+  const uv = new Float32Array(vCount * 2);
+  const idx = new Uint32Array(iCount);
+  let vo = 0;
+  let io = 0;
+  for (const g of geos) {
+    pos.set(g.attributes.position.array as Float32Array, vo * 3);
+    norm.set(g.attributes.normal.array as Float32Array, vo * 3);
+    if (g.attributes.uv) uv.set(g.attributes.uv.array as Float32Array, vo * 2);
+    const gi = g.index!;
+    for (let i = 0; i < gi.count; i++) idx[io + i] = gi.getX(i) + vo;
+    vo += g.attributes.position.count;
+    io += gi.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+
+/** Geometrías de hielo: base en y=0, altura ~1 (se escala por instancia). */
+function meshGeometry(kind: MeshKind): THREE.BufferGeometry {
+  switch (kind) {
+    case 'crystal': {
+      const body = new THREE.CylinderGeometry(0.36, 0.55, 0.72, 6);
+      body.translate(0, 0.36, 0);
+      const tip = new THREE.ConeGeometry(0.36, 0.5, 6);
+      tip.translate(0, 0.97, 0);
+      return mergeGeoms([body, tip]);
+    }
+    case 'spear': {
+      const shaft = new THREE.CylinderGeometry(0.05, 0.085, 0.85, 6);
+      shaft.translate(0, 0.425, 0);
+      const tip = new THREE.ConeGeometry(0.05, 0.42, 6);
+      tip.translate(0, 1.06, 0);
+      return mergeGeoms([shaft, tip]);
+    }
+    case 'hail':
+      return new THREE.IcosahedronGeometry(0.5, 0);
+    case 'chip':
+      return new THREE.TetrahedronGeometry(0.4);
+    case 'frag':
+      return new THREE.ConeGeometry(0.3, 0.75, 5);
+  }
+}
+
+/** Material de hielo: flatShading + clearcoat (especular) + leve emisivo frío. */
+function meshMaterial(cfg: LayerCfg): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(cfg.colors[0]),
+    transparent: true,
+    opacity: cfg.opacity,
+    roughness: 0.28,
+    metalness: 0.06,
+    flatShading: true,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.22,
+    emissive: new THREE.Color(cfg.colors[1] ?? cfg.colors[0]),
+    emissiveIntensity: 0.3,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+/** Textura procedural de escarcha (copo de 6 brazos con ramificaciones), blanco-cian. */
+function makeFrostTexture(): THREE.Texture {
+  return memoByKey('vfx-frost-tex', () => {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const cx = size / 2;
+    const cy = size / 2;
+    const rnd = seededRandom(20260214);
+    ctx.lineCap = 'round';
+    const arms = 6 + Math.floor(rnd() * 3);
+    for (let a = 0; a < arms; a++) {
+      const ang = (a / arms) * Math.PI * 2 + rnd() * 0.12;
+      const len = size * (0.36 + rnd() * 0.1);
+      const dx = Math.cos(ang);
+      const dy = Math.sin(ang);
+      // brazo principal
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + dx * len, cy + dy * len);
+      ctx.stroke();
+      // ramificaciones a 60°
+      for (let k = 1; k <= 3; k++) {
+        const t = 0.35 + k * 0.18;
+        const bx = cx + dx * len * t;
+        const by = cy + dy * len * t;
+        const bl = len * (0.34 - k * 0.07) * (0.8 + rnd() * 0.4);
+        for (const s of [-1, 1]) {
+          const ba = ang + s * (Math.PI / 3) + (rnd() - 0.5) * 0.2;
+          ctx.strokeStyle = `rgba(255,255,255,${0.75 - k * 0.14})`;
+          ctx.lineWidth = Math.max(1.5, 4 - k);
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + Math.cos(ba) * bl, by + Math.sin(ba) * bl);
+          ctx.stroke();
+        }
+      }
+      // gemación central del brazo
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath();
+      ctx.arc(cx + dx * len * 0.55, cy + dy * len * 0.55, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // hexágono tenue
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i <= 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 - Math.PI / 2;
+      const x = cx + Math.cos(ang) * size * 0.3;
+      const y = cy + Math.sin(ang) * size * 0.3;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  });
+}
+
+function getFrostTexture(): THREE.Texture {
+  return makeFrostTexture();
+}
+
+type Mode = 'head' | 'trail' | 'burst' | 'recoil' | 'stream' | 'rise' | 'riseFrom' | 'implode' | 'orbit' | 'rain' | 'siphon' | 'chain' | 'shot' | 'fall' | 'burstArea' | 'burstPoints' | 'grow' | 'bounce';
+
+/** Geometrías 3D instanciadas (cristales, piedritas, lanza). Si está, la capa usa InstancedMesh en vez de Points. */
+type MeshKind = 'crystal' | 'chip' | 'hail' | 'spear' | 'frag';
 
 type LayerCfg = {
   kind: SpriteKind;
@@ -333,6 +480,8 @@ type LayerCfg = {
   echoes?: number;    // fantasmas detrás del proyectil (estela), nacen ~13ms después
   stick?: [number, number]; // fall: segundos extra clavada en el suelo
   disc?: number;      // burstArea: radio de dispersión de impactos
+  mesh?: MeshKind;    // capa de InstancedMesh (cristales/hielo) en vez de sprites
+  anchor?: 'from' | 'to'; // grow: desde dónde nacen los cristales (default 'to')
 };
 
 type LayerInput = Partial<LayerCfg> & Pick<LayerCfg, 'kind' | 'mode' | 'count' | 'colors'>;
@@ -419,6 +568,8 @@ type Look = {
   ring?: { color: number; radius: number; at: number };
   impactFrom?: { color: number; radius: number; at: number };
   decal?: { color: number; radius: number; fill?: number; rim?: number };
+  frost?: { radius: number; color?: number; opacity?: number; fadeSec?: number }; // decal de escarcha texturizada (copo procedural)
+  frostPatches?: { count: number; radius: number; spread: number; birth: [number, number]; fadeSec?: number }; // parches de escarcha en impactos
   shadows?: boolean;
   light?: { color: number; intensity: number };
   rock?: boolean;
@@ -441,16 +592,19 @@ const LOOKS: Record<VfxType, Look> = {
   },
   ice: {
     layers: [
-      def({ kind: 'shard', mode: 'head', count: 1, birth: [0, 0.7], life: [9, 9], size: [0.5, 0.5], speed: [0, 0], spread: 0, colors: ICE, glow: 2.4, opacity: 0.95, endScale: 1, spin: 0 }),
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.7], life: [9, 9], size: [0.22, 0.22], speed: [0, 0], spread: 0, colors: ICE, glow: 2.8, opacity: 0.55, endScale: 1 }),
-      def({ kind: 'shard', mode: 'trail', count: 10, birth: [0, 0.68], life: [0.32, 0.64], size: [0.18, 0.45], speed: [0.2, 0.7], spread: 0.6, colors: ICE, glow: 2.3, opacity: 0.95, spin: 6 }),
-      def({ kind: 'spark', mode: 'trail', count: 30, birth: [0, 0.7], life: [0.2, 0.5], size: [0.03, 0.1], speed: [1.8, 4], spread: 1, gravity: -2, colors: [0xffffff, 0x9fe8ff, 0x2050c0], glow: 3.6, opacity: 0.95, spin: 9 }),
-      def({ kind: 'smoke', mode: 'trail', count: 18, birth: [0.05, 0.65], life: [0.6, 1], size: [0.5, 1.2], speed: [0.4, 1.2], spread: 0.9, rise: 0.9, colors: ICE_MIST, glow: 1, opacity: 0.24, additive: false, endScale: 2.6 }),
-      def({ kind: 'shard', mode: 'burst', count: 48, birth: [0.71, 0.76], life: [0.38, 0.74], size: [0.16, 0.55], speed: [3.5, 8], spread: 0.9, rise: 0.6, gravity: -5, colors: ICE, glow: 2.4, opacity: 0.95, spin: 8 }),
-      def({ kind: 'smoke', mode: 'burst', count: 26, birth: [0.73, 0.8], life: [0.7, 1.1], size: [0.7, 1.8], speed: [0.8, 2.4], spread: 1, rise: 0.5, colors: ICE_MIST, glow: 1, opacity: 0.32, additive: false, endScale: 2.8 }),
+      // cristales hexagonales que crecen desde el piso del objetivo
+      def({ kind: 'soft', mode: 'grow', count: 9, birth: [0.3, 0.5], life: [0.95, 1.15], size: [0.3, 0.72], speed: [0, 0], spread: 0.85, mesh: 'crystal', colors: [0xd8f6ff, 0x9fe0ff, 0x3a90c8] }),
+      // fragmentos que saltan cuando los cristales se agrietan (final de su vida)
+      def({ kind: 'shard', mode: 'burst', count: 14, birth: [0.8, 0.9], life: [0.3, 0.6], size: [0.05, 0.15], speed: [1.5, 4], spread: 0.9, gravity: -7, colors: ICE, glow: 2.2, opacity: 0.9, spin: 10 }),
+      def({ kind: 'soft', mode: 'burst', count: 10, birth: [0.82, 0.9], life: [0.3, 0.55], size: [0.08, 0.2], speed: [1, 3], spread: 0.9, gravity: -6, mesh: 'frag', colors: [0xd8f6ff, 0x9fe0ff, 0x3a90c8] }),
+      // neblina fría baja y clara
+      def({ kind: 'smoke', mode: 'rise', count: 16, birth: [0.25, 0.6], life: [0.9, 1.4], size: [0.4, 1.0], speed: [0.15, 0.45], spread: 1.1, rise: 0.55, colors: ICE_MIST, glow: 1, opacity: 0.15, additive: false, endScale: 2.8, radius: 0.8 }),
+      def({ kind: 'smoke', mode: 'burst', count: 14, birth: [0.4, 0.8], life: [0.7, 1.1], size: [0.5, 1.2], speed: [0.3, 0.9], spread: 1, rise: 0.4, colors: ICE_MIST, glow: 1, opacity: 0.13, additive: false, endScale: 2.6 }),
+      // destellos de cristal que titilan sobre los cristales
+      def({ kind: 'spark', mode: 'burst', count: 22, birth: [0.35, 0.92], life: [0.14, 0.38], size: [0.025, 0.08], speed: [0.8, 2.6], spread: 0.9, rise: 0.8, gravity: -1.5, colors: [0xffffff, 0xcdf2ff, 0x6fc4f0], glow: 4, opacity: 0.95, spin: 11 }),
     ],
-    ring: { color: 0x8fe8ff, radius: 2.4, at: 0.74 },
-    light: { color: 0x8fe8ff, intensity: 1.4 },
+    frost: { radius: 2.3, color: 0xd8f2ff, opacity: 0.6, fadeSec: 0.55 },
+    light: { color: 0x9fe8ff, intensity: 1.1 },
   },
   lightning: {
     layers: [
@@ -737,27 +891,41 @@ const LOOKS: Record<VfxType, Look> = {
   },
   icespear: {
     layers: [
-      def({ kind: 'shard', mode: 'head', count: 1, birth: [0, 0.04], life: [9, 9], size: [0.85, 0.85], speed: [0, 0], spread: 0, colors: ICE, glow: 2.6, opacity: 1, endScale: 1, spin: 0, oriented: true }),
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.04], life: [9, 9], size: [0.26, 0.26], speed: [0, 0], spread: 0, colors: ICE, glow: 3, opacity: 0.55, endScale: 1 }),
-      def({ kind: 'shard', mode: 'trail', count: 16, birth: [0, 0.66], life: [0.3, 0.6], size: [0.16, 0.42], speed: [0.3, 0.9], spread: 0.55, colors: ICE, glow: 2.4, opacity: 0.9, spin: 8 }),
-      def({ kind: 'spark', mode: 'trail', count: 30, birth: [0, 0.68], life: [0.18, 0.44], size: [0.03, 0.11], speed: [1.5, 4], spread: 0.9, gravity: -2, colors: [0xffffff, 0x9fe8ff, 0x2050c0], glow: 3.6, opacity: 0.92, spin: 10 }),
-      def({ kind: 'shard', mode: 'burst', count: 42, birth: [0.66, 0.72], life: [0.38, 0.8], size: [0.2, 0.6], speed: [4, 9], spread: 0.9, gravity: -8, colors: ICE, glow: 2.5, opacity: 0.95, spin: 10 }),
-      def({ kind: 'spark', mode: 'burst', count: 36, birth: [0.67, 0.73], life: [0.2, 0.46], size: [0.04, 0.13], speed: [4, 9], spread: 1, gravity: -6, colors: [0xffffff, 0x9fe8ff, 0x2050c0], glow: 3.8, opacity: 0.95, spin: 12 }),
-      def({ kind: 'smoke', mode: 'burst', count: 24, birth: [0.68, 0.76], life: [0.6, 1.1], size: [0.6, 1.6], speed: [0.8, 2.2], spread: 1, rise: 0.5, colors: ICE_MIST, glow: 1, opacity: 0.32, additive: false, endScale: 2.8 }),
+      // carga (150-200ms): cristales que se concentran en el tirador + destellos
+      def({ kind: 'soft', mode: 'grow', count: 6, birth: [0, 0.12], life: [0.45, 0.6], size: [0.09, 0.18], speed: [0, 0], spread: 0.32, mesh: 'crystal', anchor: 'from', colors: [0xd8f6ff, 0x9fe0ff, 0x3a90c8] }),
+      def({ kind: 'spark', mode: 'burst', count: 16, birth: [0, 0.14], life: [0.15, 0.4], size: [0.03, 0.1], speed: [0.8, 2.4], spread: 0.32, gravity: -1, colors: [0xffffff, 0xcdf2ff, 0x6fc4f0], glow: 4, opacity: 0.95, spin: 10 }),
+      // lanza: prisma alargado que vuela 400-480ms (tras la carga)
+      def({ kind: 'soft', mode: 'shot', count: 1, birth: [0.1, 0.14], life: [1, 1], size: [0.55, 0.68], speed: [0, 0], spread: 0, flight: [0.4, 0.48], cone: 0.015, mesh: 'spear', colors: [0xe8f8ff, 0xbfeaff, 0x4aa8d8] }),
+      // estela de la lanza: chispas con ecos
+      def({ kind: 'spark', mode: 'shot', count: 1, birth: [0.1, 0.14], life: [1, 1], size: [0.045, 0.065], speed: [0, 0], spread: 0, flight: [0.47, 0.55], cone: 0.015, echoes: 7, colors: [0xffffff, 0xcdf2ff, 0x6fc4f0], glow: 3.8, opacity: 0.9 }),
+      // impacto al llegar: fragmentos radiales + astillas + neblina fría
+      def({ kind: 'soft', mode: 'burst', count: 14, birth: [0, 0], life: [0.4, 0.7], size: [0.08, 0.2], speed: [2, 5], spread: 0.8, gravity: -9, mesh: 'frag', colors: [0xd8f6ff, 0x9fe0ff, 0x3a90c8], arrival: true }),
+      def({ kind: 'shard', mode: 'burst', count: 20, birth: [0, 0], life: [0.3, 0.6], size: [0.06, 0.18], speed: [2.5, 6], spread: 0.9, gravity: -8, colors: ICE, glow: 2.3, opacity: 0.9, spin: 11, arrival: true }),
+      def({ kind: 'spark', mode: 'burst', count: 24, birth: [0, 0], life: [0.16, 0.4], size: [0.035, 0.11], speed: [3, 7], spread: 1, gravity: -5, colors: [0xffffff, 0xcdf2ff, 0x6fc4f0], glow: 4, opacity: 0.95, spin: 12, arrival: true }),
+      def({ kind: 'smoke', mode: 'burst', count: 16, birth: [0, 0], life: [0.7, 1.1], size: [0.5, 1.2], speed: [0.4, 1.1], spread: 0.9, rise: 0.5, colors: ICE_MIST, glow: 1, opacity: 0.18, additive: false, endScale: 2.6, arrival: true }),
     ],
-    ring: { color: 0x8fe8ff, radius: 1.8, at: 0.68 },
-    light: { color: 0x8fe8ff, intensity: 1.5 },
+    arrivalRing: true,
+    ring: { color: 0x9fe8ff, radius: 1.7, at: 0 },
+    impactFrom: { color: 0x9fe8ff, radius: 0.8, at: 0.14 },
+    frostPatches: { count: 12, radius: 0.24, spread: 1.1, birth: [0.38, 0.55], fadeSec: 0.5 },
+    light: { color: 0x9fe8ff, intensity: 1.6 },
   },
   hail: {
     layers: [
-      def({ kind: 'shard', mode: 'rain', count: 64, birth: [0, 0.6], life: [0.8, 0.8], size: [0.16, 0.34], speed: [3, 5], spread: 2.4, spawnHeight: 6.5, gravity: -16, colors: ICE, glow: 2.5, opacity: 0.95, spin: 6, oriented: true }),
-      def({ kind: 'shard', mode: 'rain', count: 36, birth: [0.2, 0.78], life: [0.7, 0.7], size: [0.12, 0.26], speed: [3.5, 5.5], spread: 2.8, spawnHeight: 6.5, gravity: -16, colors: [0xffffff, 0xcdeeff, 0x2050a0], glow: 2.3, opacity: 0.9, spin: 5, oriented: true }),
-      def({ kind: 'spark', mode: 'burst', count: 56, birth: [0.4, 0.95], life: [0.12, 0.3], size: [0.03, 0.1], speed: [2, 6], spread: 1.6, gravity: -7, colors: [0xffffff, 0x9fe8ff, 0x2050c0], glow: 3.6, opacity: 0.9, spin: 10 }),
-      def({ kind: 'shard', mode: 'burst', count: 34, birth: [0.42, 0.96], life: [0.2, 0.5], size: [0.08, 0.24], speed: [2, 5], spread: 1.5, gravity: -10, colors: ICE, glow: 2.2, opacity: 0.85, spin: 9 }),
-      def({ kind: 'smoke', mode: 'burst', count: 26, birth: [0.45, 0.97], life: [0.5, 0.9], size: [0.6, 1.4], speed: [0.6, 1.6], spread: 2, rise: 0.4, colors: ICE_MIST, glow: 1, opacity: 0.3, additive: false, endScale: 2.6 }),
+      // granizo: icosaedros blanco-azulados que caen con 1-2 rebotes
+      def({ kind: 'soft', mode: 'bounce', count: 58, birth: [0, 0.42], life: [1, 1], size: [0.1, 0.18], speed: [0, 0], spread: 2.3, spawnHeight: 4.4, gravity: -55, mesh: 'hail', colors: [0xeaf6ff, 0xbfe4ff, 0x6fa8d8] }),
+      // astillas de hielo en cada impacto
+      def({ kind: 'shard', mode: 'burst', count: 42, birth: [0.38, 0.92], life: [0.25, 0.55], size: [0.06, 0.18], speed: [1.8, 5], spread: 2.0, gravity: -9, colors: ICE, glow: 2.2, opacity: 0.9, spin: 10 }),
+      def({ kind: 'soft', mode: 'burst', count: 16, birth: [0.42, 0.94], life: [0.25, 0.5], size: [0.06, 0.16], speed: [1.5, 4], spread: 2.0, gravity: -8, mesh: 'chip', colors: [0xd8f6ff, 0x9fe0ff, 0x3a90c8] }),
+      // destellos blancos en los objetivos del área
+      def({ kind: 'spark', mode: 'burstPoints', count: 14, birth: [0.4, 0.9], life: [0.12, 0.3], size: [0.03, 0.09], speed: [1.5, 4], spread: 0.4, gravity: -4, colors: [0xffffff, 0xdff4ff, 0x9fd8f0], glow: 3.8, opacity: 0.95, spin: 10 }),
+      // neblina fría residual
+      def({ kind: 'smoke', mode: 'burst', count: 18, birth: [0.55, 0.95], life: [0.8, 1.2], size: [0.5, 1.2], speed: [0.3, 0.9], spread: 2.2, rise: 0.5, colors: ICE_MIST, glow: 1, opacity: 0.15, additive: false, endScale: 2.6 }),
     ],
-    ring: { color: 0x9fe8ff, radius: 3, at: 0.06 },
-    light: { color: 0x9fe8ff, intensity: 1.2 },
+    ring: { color: 0xcfeaff, radius: 3.1, at: 0.05 },
+    frostPatches: { count: 26, radius: 0.2, spread: 2.1, birth: [0.3, 0.75], fadeSec: 0.5 },
+    shadows: true,
+    light: { color: 0xcfeaff, intensity: 1 },
   },
   earthquake: {
     layers: [
@@ -1029,14 +1197,16 @@ type Layer = {
   cfg: LayerCfg;
   particles: Particle[];
   geometry: THREE.BufferGeometry;
-  material: THREE.ShaderMaterial;
-  points: THREE.Points;
+  material: THREE.Material;
+  points: THREE.Points | null;
+  inst: THREE.InstancedMesh | null;
   positions: Float32Array;
   ages: Float32Array;
   sizes: Float32Array;
   seeds: Float32Array;
   rots: Float32Array;
   stretches: Float32Array;
+  params: Float32Array; // 4 floats por partícula (extras de mesh: tilt, growDur, tiempos de bote...)
 };
 
 function basis(dx: number, dy: number, dz: number): [number, number, number, number, number, number, number, number, number] {
@@ -1064,6 +1234,7 @@ function buildLayer(
   areaPoints?: [number, number][],
 ): Layer {
   const particles: Particle[] = [];
+  const paramList: number[] = [];
   const flow = basis(to[0] - from[0], 0, to[2] - from[2]);
   const fallPoints = areaPoints && areaPoints.length ? areaPoints : [[to[0], to[2]] as [number, number]];
   for (let i = 0; i < cfg.count; i++) {
@@ -1079,6 +1250,8 @@ function buildLayer(
     let dirX: number, dirY: number, dirZ: number;
     let ex = 0, ey = 0, ez = 0;
     let flight = 0;
+    let curParams = [0, 0, 0, 0];
+    let extraLife = 0;
 
     if (cfg.mode === 'shot') {
       // proyectil individual: spawn en el tirador, llega a to + dispersión cónica
@@ -1118,6 +1291,35 @@ function buildLayer(
       oz = ez - dz * pathLen;
       dirX = dx; dirY = dy; dirZ = dz;
       flight = cfg.flight ? cfg.flight[0] + (cfg.flight[1] - cfg.flight[0]) * rnd() : 0.3;
+    } else if (cfg.mode === 'grow') {
+      // cristal que crece desde el piso (o se concentra en el tirador si anchor='from')
+      const anchor = cfg.anchor === 'from' ? from : to;
+      const theta = rnd() * Math.PI * 2;
+      const rr = Math.sqrt(rnd()) * (cfg.spread || 1);
+      ox = anchor[0] + Math.cos(theta) * rr + (rnd() - 0.5) * 0.15;
+      oz = anchor[2] + Math.sin(theta) * rr + (rnd() - 0.5) * 0.15;
+      oy = cfg.anchor === 'from' ? from[1] + offsetY + 0.3 : offsetY + 0.05;
+      dirX = 0; dirY = 1; dirZ = 0;
+      curParams = [(rnd() - 0.5) * 0.55, (rnd() - 0.5) * 0.55, 0.24 + rnd() * 0.22, rnd() * Math.PI * 2];
+    } else if (cfg.mode === 'bounce') {
+      // piedrita de granizo: cae desde spawnHeight, 1-2 rebotes elásticos, queda en el piso
+      const theta = rnd() * Math.PI * 2;
+      const rr = Math.sqrt(rnd()) * (cfg.spread || 1);
+      ex = to[0] + Math.cos(theta) * rr;
+      ez = to[2] + Math.sin(theta) * rr;
+      ey = to[1] + offsetY + 0.06;
+      ox = ex + (rnd() - 0.5) * 0.1;
+      oz = ez + (rnd() - 0.5) * 0.1;
+      const h = (cfg.spawnHeight || 4) * (0.85 + rnd() * 0.3);
+      oy = ey + h;
+      dirX = 0; dirY = -1; dirZ = 0;
+      const g = Math.abs(cfg.gravity) || 60;
+      const t1 = Math.sqrt((2 * h) / g); // caída desde reposo
+      const vyImpact = g * t1;
+      const vyUp = vyImpact * 0.38;      // restitución ~0.38
+      const tFlight2 = (2 * vyUp) / g;   // segundo bote (sube y vuelve)
+      curParams = [t1, tFlight2, vyUp, rnd() * Math.PI * 2];
+      extraLife = t1 + tFlight2 + 0.3;
     } else if (cfg.mode === 'trail' || cfg.mode === 'head') {
       const anchor = MELEE_VFX.has(type) ? to : pose.position;
       ox = anchor[0]; oy = anchor[1]; oz = anchor[2];
@@ -1211,13 +1413,16 @@ function buildLayer(
     const stretchMin = ft ? FLAMETHROWER_VFX_CONFIG.estiramiento[0] : 1.0;
     const stretch = cfg.stretch ?? (cfg.mode === 'stream' ? (stretchMin + Math.min(stretchMax - stretchMin, (speed / Math.max(1, cfg.speed[1])) * 0.55) + rnd() * 0.1) : 1);
     const lifeMul = (cfg.mode === 'stream' && ft) ? FLAMETHROWER_VFX_CONFIG.vidaMul : (cfg.mode === 'stream' ? 1.15 : 1.0);
-    const lifeSec = cfg.mode === 'shot'
-      ? flight + 0.04
-      : cfg.mode === 'fall'
-        ? flight + (cfg.stick ? cfg.stick[0] + (cfg.stick[1] - cfg.stick[0]) * rnd() : 0.5)
-        : (cfg.life[0] + (cfg.life[1] - cfg.life[0]) * rnd()) * lifeMul;
+    const lifeSec = extraLife > 0
+      ? extraLife
+      : cfg.mode === 'shot'
+        ? flight + 0.04
+        : cfg.mode === 'fall'
+          ? flight + (cfg.stick ? cfg.stick[0] + (cfg.stick[1] - cfg.stick[0]) * rnd() : 0.5)
+          : (cfg.life[0] + (cfg.life[1] - cfg.life[0]) * rnd()) * lifeMul;
     const birthSec = birth * durationSec;
     const emit = (bSec: number, sizeMul: number, lifeOverride?: number) => {
+      paramList.push(curParams[0], curParams[1], curParams[2], curParams[3]);
       particles.push({
         birth: bSec,
         life: lifeOverride ?? lifeSec,
@@ -1250,43 +1455,67 @@ function buildLayer(
     rots[i] = particles[i].seed * Math.PI * 2;
     stretches[i] = particles[i].stretch;
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('aAge', new THREE.BufferAttribute(ages, 1));
-  geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-  geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
-  geometry.setAttribute('aRot', new THREE.BufferAttribute(rots, 1));
-  geometry.setAttribute('aStretch', new THREE.BufferAttribute(stretches, 1));
-  const material = new THREE.ShaderMaterial({
-    uniforms: {
-      uMap: { value: getSprite(cfg.kind) },
-      uColorA: { value: new THREE.Color(cfg.colors[0]) },
-      uColorB: { value: new THREE.Color(cfg.colors[1]) },
-      uColorC: { value: new THREE.Color(cfg.colors[2]) },
-      uOpacity: { value: cfg.opacity },
-      uGlow: { value: cfg.glow },
-      uSpin: { value: cfg.spin },
-      uPixelScale: { value: 600 },
-      uEndScale: { value: cfg.endScale },
-      uFadeIn: { value: cfg.fadeIn },
-      uFadeOut: { value: cfg.fadeOut },
-      uAtlas: { value: (cfg.kind === 'soft' || cfg.kind === 'smoke') ? 1 : 0 },
-      uErodeStart: { value: (cfg.mode === 'shot' || cfg.mode === 'fall') ? 1.2 : 0.4 },
-      uPulse: { value: 1.0 },
-      uMinPx: { value: cfg.minPx ?? 0 },
-      uStreak: { value: (cfg.mode === 'shot' || cfg.mode === 'fall') ? 1 : 0 },
-    },
-    vertexShader: VERTEX,
-    fragmentShader: FRAGMENT,
-    transparent: true,
-    depthWrite: false,
-    depthTest: true,
-    blending: cfg.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    toneMapped: false,
-  });
-  const points = new THREE.Points(geometry, material);
-  points.frustumCulled = false;
-  return { cfg, particles, geometry, material, points, positions, ages, sizes, seeds, rots, stretches };
+  const params = new Float32Array(paramList);
+  const isMesh = !!cfg.mesh;
+  let geometry: THREE.BufferGeometry;
+  let material: THREE.Material;
+  let points: THREE.Points | null = null;
+  let inst: THREE.InstancedMesh | null = null;
+  if (isMesh) {
+    geometry = meshGeometry(cfg.mesh!);
+    material = meshMaterial(cfg);
+    inst = new THREE.InstancedMesh(geometry, material, count);
+    inst.frustumCulled = false;
+    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const m = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < count; i++) inst.setMatrixAt(i, m);
+    // leve variación de tono por instancia (blanco-cian, nunca saturado)
+    const col = new THREE.Color();
+    for (let i = 0; i < count; i++) {
+      const j = 0.85 + ((i * 37) % 30) / 100;
+      col.setRGB(j, Math.min(1, j * 1.02), Math.min(1, j * 1.06));
+      inst.setColorAt(i, col);
+    }
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  } else {
+    geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('aAge', new THREE.BufferAttribute(ages, 1));
+    geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+    geometry.setAttribute('aRot', new THREE.BufferAttribute(rots, 1));
+    geometry.setAttribute('aStretch', new THREE.BufferAttribute(stretches, 1));
+    material = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: getSprite(cfg.kind) },
+        uColorA: { value: new THREE.Color(cfg.colors[0]) },
+        uColorB: { value: new THREE.Color(cfg.colors[1]) },
+        uColorC: { value: new THREE.Color(cfg.colors[2]) },
+        uOpacity: { value: cfg.opacity },
+        uGlow: { value: cfg.glow },
+        uSpin: { value: cfg.spin },
+        uPixelScale: { value: 600 },
+        uEndScale: { value: cfg.endScale },
+        uFadeIn: { value: cfg.fadeIn },
+        uFadeOut: { value: cfg.fadeOut },
+        uAtlas: { value: (cfg.kind === 'soft' || cfg.kind === 'smoke') ? 1 : 0 },
+        uErodeStart: { value: (cfg.mode === 'shot' || cfg.mode === 'fall') ? 1.2 : 0.4 },
+        uPulse: { value: 1.0 },
+        uMinPx: { value: cfg.minPx ?? 0 },
+        uStreak: { value: (cfg.mode === 'shot' || cfg.mode === 'fall') ? 1 : 0 },
+      },
+      vertexShader: VERTEX,
+      fragmentShader: FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: cfg.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      toneMapped: false,
+    });
+    points = new THREE.Points(geometry, material);
+    points.frustumCulled = false;
+  }
+  return { cfg, particles, geometry, material, points, inst, positions, ages, sizes, seeds, rots, stretches, params };
 }
 
 type Ribbon = {
@@ -1307,6 +1536,14 @@ const _shadowQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 
 const _shadowM = new THREE.Matrix4();
 const _shadowV = new THREE.Vector3();
 const _shadowS = new THREE.Vector3();
+const _m4 = new THREE.Matrix4();
+const _v3m = new THREE.Vector3();
+const _q4 = new THREE.Quaternion();
+const _s3 = new THREE.Vector3();
+const _e3 = new THREE.Euler();
+const _dirV = new THREE.Vector3();
+const _Y3 = new THREE.Vector3(0, 1, 0);
+const _qSpin = new THREE.Quaternion();
 
 function buildRibbon(strand: number): Ribbon {
   const size = (RIBBON_NODES + 1) * 2 * 3;
@@ -1421,7 +1658,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       d.frustumCulled = false;
     }
     // sombras elípticas bajo cada punto de impacto de las flechas (fall)
-    const shadowLayers = look.shadows ? layers.filter((l) => l.cfg.mode === 'fall') : [];
+    const shadowLayers = look.shadows ? layers.filter((l) => l.cfg.mode === 'fall' || l.cfg.mode === 'bounce') : [];
     const shadowCount = shadowLayers.reduce((n, l) => n + l.particles.length, 0);
     const shadowMesh = shadowCount
       ? new THREE.InstancedMesh(
@@ -1438,6 +1675,59 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       shadowMesh.frustumCulled = false;
       shadowMesh.count = 0;
     }
+    // decal de escarcha texturizada (copo procedural): crece desde el centro y se apaga al final
+    let frost: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial } | null = null;
+    if (look.frost) {
+      const mesh = new THREE.Mesh(
+        new THREE.CircleGeometry(look.frost.radius, 48),
+        new THREE.MeshBasicMaterial({
+          map: getFrostTexture(), color: look.frost.color ?? 0xdff4ff,
+          transparent: true, opacity: 0, depthWrite: false,
+          side: THREE.DoubleSide, toneMapped: false,
+        }),
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(effect.to[0], offsetY + 0.05, effect.to[2]);
+      mesh.frustumCulled = false;
+      frost = { mesh, mat: mesh.material as THREE.MeshBasicMaterial };
+    }
+    // parches de escarcha en puntos de impacto (granizo/lanza)
+    let frostPatches: { mesh: THREE.InstancedMesh; mat: THREE.MeshBasicMaterial; births: Float32Array; scales: Float32Array; pos: Float32Array } | null = null;
+    if (look.frostPatches) {
+      const fp = look.frostPatches;
+      const rnd = seededRandom((seed ^ 0x5f3a) >>> 0);
+      const births = new Float32Array(fp.count);
+      const scales = new Float32Array(fp.count * 3);
+      const pos = new Float32Array(fp.count * 3);
+      const m = new THREE.Matrix4();
+      const mesh = new THREE.InstancedMesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({
+          map: getFrostTexture(), color: 0xe8f8ff,
+          transparent: true, opacity: 0, depthWrite: false,
+          side: THREE.DoubleSide, toneMapped: false,
+        }),
+        fp.count,
+      );
+      mesh.frustumCulled = false;
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+      for (let i = 0; i < fp.count; i++) {
+        const theta = rnd() * Math.PI * 2;
+        const rr = Math.sqrt(rnd()) * fp.spread;
+        const s = fp.radius * (0.55 + rnd() * 0.9);
+        births[i] = (fp.birth[0] + (fp.birth[1] - fp.birth[0]) * rnd()) * durationSec;
+        pos[i * 3] = effect.to[0] + Math.cos(theta) * rr;
+        pos[i * 3 + 1] = offsetY + 0.045;
+        pos[i * 3 + 2] = effect.to[2] + Math.sin(theta) * rr;
+        _shadowV.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+        _shadowS.set(s, s, s);
+        m.compose(_shadowV, q, _shadowS);
+        mesh.setMatrixAt(i, m);
+        scales[i * 3] = s;
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      frostPatches = { mesh, mat: mesh.material as THREE.MeshBasicMaterial, births, scales, pos };
+    }
     const rock = look.rock
       ? new THREE.Mesh(
           new THREE.IcosahedronGeometry(0.26, 1),
@@ -1449,14 +1739,15 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       : null;
     const light = look.light ? new THREE.PointLight(look.light.color, look.light.intensity, 7, 2) : null;
     if (light) light.position.set(effect.to[0], effect.to[1] + offsetY + 0.45, effect.to[2]);
-    return { layers, ribbons, ring, impactFrom, decalFill, decalRim, shadowMesh, shadowLayers, rock, light, arrivalT };
-  }, [effect.id, effect.type, effect.from, effect.to, durationSec, look, offsetY]);
+    return { layers, ribbons, ring, impactFrom, decalFill, decalRim, shadowMesh, shadowLayers, rock, light, arrivalT, frost, frostPatches };
+  }, [effect.id, effect.type, effect.from, effect.to, effect.areaPoints, durationSec, look, offsetY]);
 
   useEffect(
     () => () => {
       for (const layer of engine.layers) {
         layer.geometry.dispose();
         layer.material.dispose();
+        layer.inst?.dispose();
       }
       for (const ribbon of engine.ribbons) {
         ribbon.geometry.dispose();
@@ -1476,6 +1767,10 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       }
       engine.shadowMesh?.geometry.dispose();
       (engine.shadowMesh?.material as THREE.Material | undefined)?.dispose();
+      engine.frost?.mesh.geometry.dispose();
+      (engine.frost?.mat as THREE.Material | undefined)?.dispose();
+      engine.frostPatches?.mesh.geometry.dispose();
+      (engine.frostPatches?.mat as THREE.Material | undefined)?.dispose();
     },
     [engine],
   );
@@ -1500,12 +1795,16 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
     const pb = new THREE.Vector3();
 
     for (const layer of engine.layers) {
-      const { cfg, particles, positions, ages, sizes, rots } = layer;
+      const { cfg, particles, positions, ages, sizes, rots, params, inst } = layer;
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
         const ageSec = tSec - p.birth;
         if (ageSec < 0 || ageSec > p.life) {
           ages[i] = -1;
+          if (inst) {
+            _m4.compose(_v3m.set(0, -999, 0), _q4.identity(), _s3.set(0, 0, 0));
+            inst.setMatrixAt(i, _m4);
+          }
           continue;
         }
         const a = ageSec / p.life;
@@ -1550,6 +1849,27 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
           x = p.ox + (p.ex - p.ox) * u + p.rx * wob * 0.15;
           y = p.oy + (p.ey - p.oy) * u;
           z = p.oz + (p.ez - p.oz) * u + p.rz * wob * 0.15;
+        } else if (cfg.mode === 'bounce') {
+          // balística con 1-2 rebotes: params = [t1, tFlight2, vyUp, fase]
+          const pi = i * 4;
+          const t1 = params[pi];
+          const tf = params[pi + 1];
+          const vyUp = params[pi + 2];
+          const g = Math.abs(cfg.gravity) || 60;
+          x = p.ox;
+          z = p.oz;
+          if (ageSec < t1) {
+            y = p.oy - 0.5 * g * ageSec * ageSec;
+          } else if (ageSec < t1 + tf) {
+            const t2 = ageSec - t1;
+            y = p.ey + vyUp * t2 - 0.5 * g * t2 * t2;
+          } else {
+            y = p.ey;
+          }
+        } else if (cfg.mode === 'grow') {
+          x = p.ox;
+          y = p.oy;
+          z = p.oz;
         } else if (cfg.mode === 'burst' || cfg.mode === 'recoil' || cfg.mode === 'burstArea' || cfg.mode === 'burstPoints') {
           x = p.ox + p.dx * travel + p.rx * wob + p.ux * wob2;
           y = p.oy + p.dy * travel + p.ry * wob + p.uy * wob2;
@@ -1612,21 +1932,74 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
             y += Math.sin(q * 26) * 0.035 * damp;
           }
         }
-        positions[i * 3] = x;
-        positions[i * 3 + 1] = y;
-        positions[i * 3 + 2] = z;
-        ages[i] = a;
-        sizes[i] = p.size;
+        if (inst) {
+          // instancia de malla: matriz según modo
+          const pi = i * 4;
+          const p0 = params[pi];
+          const p1 = params[pi + 1];
+          const p2 = params[pi + 2];
+          const p3 = params[pi + 3];
+          _v3m.set(x, y, z);
+          if (cfg.mode === 'grow') {
+            // crecimiento elástico con overshoot + agrietamiento final
+            const growU = Math.min(1, ageSec / Math.max(0.001, p2));
+            const c = 1.70158;
+            const g = 1 + (c + 1) * Math.pow(growU - 1, 3) + c * Math.pow(growU - 1, 2);
+            const crack = Math.max(0, Math.min(1, (ageSec - (p.life - 0.16)) / 0.16));
+            const s = p.size * Math.max(0.001, g * (1 - crack * 0.9));
+            const jit = crack * 0.12;
+            _e3.set(p0 + Math.sin(ageSec * 31 + p3) * jit, p3 + ageSec * 0.5, p1 + Math.cos(ageSec * 27 + p3) * jit);
+            _q4.setFromEuler(_e3);
+            _s3.set(s * 0.85, s * 1.3, s * 0.85);
+          } else if (cfg.mode === 'bounce') {
+            // estirada al caer (estela de movimiento), redonda al botar/reposar
+            const falling = ageSec < p0 + p1;
+            const sy = falling ? 1.9 : 1;
+            _e3.set(p3 * 6.28 + ageSec * 3.2, p3 * 13.7, ageSec * 2.1);
+            _q4.setFromEuler(_e3);
+            const s = p.size * (0.75 + (p3 / Math.PI) * 0.5);
+            _s3.set(s, s * sy, s);
+          } else if (cfg.mode === 'shot') {
+            // alineada a la dirección de vuelo + giro lento sobre su eje
+            _dirV.set(p.dx, p.dy, p.dz).normalize();
+            _q4.setFromUnitVectors(_Y3, _dirV);
+            _qSpin.setFromAxisAngle(_Y3, ageSec * 2.4 + p3 * 6.28);
+            _q4.multiply(_qSpin);
+            const s = p.size * (0.85 + (p3 / Math.PI) * 0.3);
+            _s3.set(s, s, s);
+          } else {
+            // genérico: pop-in rápido, rotación lenta, encogido en los últimos ~0.14s
+            const pop = Math.min(1, ageSec / 0.07);
+            const fadeK = 1 - Math.max(0, Math.min(1, (ageSec - (p.life - 0.14)) / 0.14));
+            const s = p.size * pop * fadeK;
+            _e3.set(p3 * 6.28, p3 * 11.3 + ageSec * (cfg.spin || 1.5), p3 * 5.1);
+            _q4.setFromEuler(_e3);
+            _s3.set(s, s, s);
+          }
+          _m4.compose(_v3m, _q4, _s3);
+          inst.setMatrixAt(i, _m4);
+        } else {
+          positions[i * 3] = x;
+          positions[i * 3 + 1] = y;
+          positions[i * 3 + 2] = z;
+          ages[i] = a;
+          sizes[i] = p.size;
+        }
       }
-      layer.geometry.attributes.position.needsUpdate = true;
-      layer.geometry.attributes.aAge.needsUpdate = true;
-      layer.geometry.attributes.aSize.needsUpdate = true;
-      layer.geometry.attributes.aRot.needsUpdate = true;
-      layer.material.uniforms.uPixelScale.value = pixelScale * sizeScale;
-      if (effect.type === 'flamethrower') {
-        const pulse = 1 + Math.sin(tSec * (FLAMETHROWER_VFX_CONFIG.pulso.hz * Math.PI * 2)) * FLAMETHROWER_VFX_CONFIG.pulso.amp;
-        if (layer.material.uniforms.uPulse) layer.material.uniforms.uPulse.value = pulse;
-        if (layer.material.uniforms.uErodeStart) layer.material.uniforms.uErodeStart.value = FLAMETHROWER_VFX_CONFIG.erosionInicio;
+      if (inst) {
+        inst.instanceMatrix.needsUpdate = true;
+      } else {
+        layer.geometry.attributes.position.needsUpdate = true;
+        layer.geometry.attributes.aAge.needsUpdate = true;
+        layer.geometry.attributes.aSize.needsUpdate = true;
+        layer.geometry.attributes.aRot.needsUpdate = true;
+        const sm = layer.material as THREE.ShaderMaterial;
+        sm.uniforms.uPixelScale.value = pixelScale * sizeScale;
+        if (effect.type === 'flamethrower') {
+          const pulse = 1 + Math.sin(tSec * (FLAMETHROWER_VFX_CONFIG.pulso.hz * Math.PI * 2)) * FLAMETHROWER_VFX_CONFIG.pulso.amp;
+          if (sm.uniforms.uPulse) sm.uniforms.uPulse.value = pulse;
+          if (sm.uniforms.uErodeStart) sm.uniforms.uErodeStart.value = FLAMETHROWER_VFX_CONFIG.erosionInicio;
+        }
       }
     }
 
@@ -1652,7 +2025,10 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
           if (ageSec < 0 || ageSec > p.life) {
             _shadowS.set(0, 0, 0);
           } else {
-            const u = Math.min(1, ageSec / Math.max(0.001, p.flight));
+            // fall: u por flight; bounce: u = caída hasta el primer bote (params[0]=t1)
+            const u = layer.cfg.mode === 'bounce'
+              ? Math.min(1, ageSec / Math.max(0.001, layer.params[i * 4]))
+              : Math.min(1, ageSec / Math.max(0.001, p.flight));
             const s = (0.35 + 0.65 * u) * (p.size * 2.2);
             _shadowS.set(s, s * 0.62, 1);
           }
@@ -1664,6 +2040,35 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       engine.shadowMesh.instanceMatrix.needsUpdate = true;
       const mat = engine.shadowMesh.material as THREE.MeshBasicMaterial;
       mat.opacity = 0.34 * Math.min(1, t / 0.25) * Math.max(0, Math.min(1, (1 - t) / 0.2));
+    }
+
+    // decal de escarcha: se expande desde el centro y se encoge al final
+    if (engine.frost) {
+      const fp = look.frost!;
+      const growK = Math.min(1, tSec / 0.3);
+      const outK = Math.max(0, Math.min(1, (durationSec - tSec) / Math.max(0.01, fp.fadeSec ?? 0.5)));
+      const s = fp.radius * (0.12 + 0.88 * growK * (1 - Math.pow(1 - growK, 2)));
+      engine.frost.mesh.scale.setScalar(Math.max(0.001, s));
+      engine.frost.mat.opacity = (fp.opacity ?? 0.6) * growK * outK;
+      engine.frost.mesh.rotation.z = tSec * 0.05;
+    }
+    // parches de escarcha: aparecen escalonados y se desvanecen juntos al final
+    if (engine.frostPatches) {
+      const fp = look.frostPatches!;
+      const outK = Math.max(0, Math.min(1, (durationSec - tSec) / Math.max(0.01, fp.fadeSec ?? 0.45)));
+      const m = _m4;
+      for (let i = 0; i < fp.count; i++) {
+        const bk = Math.max(0, Math.min(1, (tSec - engine.frostPatches.births[i]) / 0.16));
+        const s = engine.frostPatches.scales[i * 3] * bk * (0.6 + 0.4 * outK);
+        if (s <= 0.001) {
+          m.compose(_v3m.set(0, -999, 0), _q4.identity(), _s3.set(0, 0, 0));
+        } else {
+          m.compose(_v3m.set(engine.frostPatches.pos[i * 3], engine.frostPatches.pos[i * 3 + 1], engine.frostPatches.pos[i * 3 + 2]), _shadowQ, _s3.set(s, s, 1));
+        }
+        engine.frostPatches.mesh.setMatrixAt(i, m);
+      }
+      engine.frostPatches.mesh.instanceMatrix.needsUpdate = true;
+      engine.frostPatches.mat.opacity = 0.85 * outK;
     }
 
     if (engine.ribbons.length) {
@@ -1768,7 +2173,11 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
 
   return (
     <>
-      {engine.layers.map((layer, i) => <primitive key={i} object={layer.points} />)}
+      {engine.layers.map((layer, i) => (
+        layer.inst
+          ? <primitive key={i} object={layer.inst} />
+          : layer.points ? <primitive key={i} object={layer.points} /> : null
+      ))}
       {engine.ribbons.map((ribbon, i) => (
         <group key={i}>
           <primitive object={ribbon.glowMesh} />
@@ -1780,6 +2189,8 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       {engine.decalFill && <primitive object={engine.decalFill} />}
       {engine.decalRim && <primitive object={engine.decalRim} />}
       {engine.shadowMesh && <primitive object={engine.shadowMesh} />}
+      {engine.frost && <primitive object={engine.frost.mesh} />}
+      {engine.frostPatches && <primitive object={engine.frostPatches.mesh} />}
       {engine.rock && <primitive object={engine.rock} />}
       {engine.light && <primitive object={engine.light} />}
     </>

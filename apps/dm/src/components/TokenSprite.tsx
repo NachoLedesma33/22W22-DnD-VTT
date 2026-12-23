@@ -22,6 +22,7 @@ interface TokenSpriteProps {
   tokenScale?: number;
   invisible?: boolean;
   petrified?: boolean;
+  iceTint?: boolean;
   onPointerDown?: (e: THREE.Event, id: string) => void;
   onContextMenu?: (e: THREE.Event) => void;
 }
@@ -39,6 +40,7 @@ export default function TokenSprite({
   tokenScale = 1,
   invisible = false,
   petrified = false,
+  iceTint = false,
   onPointerDown,
   onContextMenu,
 }: TokenSpriteProps) {
@@ -90,12 +92,12 @@ export default function TokenSprite({
           {texture ? (
             <mesh position={[0, 0.6 * tokenScale, 0]}>
               <circleGeometry args={[radius, 32]} />
-              <meshStandardMaterial map={texture} emissiveMap={texture} emissive={new THREE.Color(petrified ? 0x4a4f57 : 0xffffff)} emissiveIntensity={petrified ? 0.15 : 0.3} color={petrified ? '#9ca3af' : '#ffffff'} transparent={invisible} opacity={invisible ? 0.25 : 1} depthWrite={!invisible} />
+              <meshStandardMaterial map={texture} emissiveMap={texture} emissive={new THREE.Color(petrified ? 0x4a4f57 : iceTint ? 0x66d9ff : 0xffffff)} emissiveIntensity={petrified ? 0.15 : iceTint ? 0.5 : 0.3} color={petrified ? '#9ca3af' : iceTint ? '#a8dcff' : '#ffffff'} transparent={invisible} opacity={invisible ? 0.25 : 1} depthWrite={!invisible} />
             </mesh>
           ) : (
             <mesh position={[0, 0.6 * tokenScale, 0]}>
               <circleGeometry args={[radius, 32]} />
-              <meshStandardMaterial color={petrified ? '#9ca3af' : color} emissive={petrified ? '#4a4f57' : color} emissiveIntensity={petrified ? 0.15 : 0.4} transparent={invisible} opacity={invisible ? 0.25 : 1} depthWrite={!invisible} />
+              <meshStandardMaterial color={petrified ? '#9ca3af' : iceTint ? '#a8dcff' : color} emissive={petrified ? '#4a4f57' : iceTint ? '#55ccff' : color} emissiveIntensity={petrified ? 0.15 : iceTint ? 0.5 : 0.4} transparent={invisible} opacity={invisible ? 0.25 : 1} depthWrite={!invisible} />
             </mesh>
           )}
           {frameTexture && (

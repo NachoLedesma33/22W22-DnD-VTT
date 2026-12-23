@@ -17,6 +17,7 @@ interface TokenModelProps {
   brightness?: number;
   invisible?: boolean;
   petrified?: boolean;
+  iceTint?: boolean;
   onHeight?: (height: number) => void;
   onPointerDown?: (e: THREE.Event, id: string) => void;
   onContextMenu?: (e: THREE.Event) => void;
@@ -33,6 +34,7 @@ const TokenModel = memo(function TokenModel({
   brightness = 0,
   invisible = false,
   petrified = false,
+  iceTint = false,
   onHeight,
   onPointerDown,
   onContextMenu,
@@ -45,6 +47,7 @@ const TokenModel = memo(function TokenModel({
   const hitHeightRef = useRef(0);
   const origMatsRef = useRef<WeakMap<THREE.MeshStandardMaterial, { c: THREE.Color; e: THREE.Color; ei: number }>>(new WeakMap());
   const STONE = useMemo(() => new THREE.Color('#9ca3af'), []);
+  const ICE = useMemo(() => new THREE.Color('#a8dcff'), []);
   if (!cloneRef.current) {
     const clone = scene.clone(true);
     const box = new THREE.Box3().setFromObject(clone);
@@ -95,6 +98,11 @@ const TokenModel = memo(function TokenModel({
           mat.color.copy(STONE);
           mat.emissive.setRGB(0.13, 0.14, 0.16);
           mat.emissiveIntensity = 0.2;
+        } else if (iceTint) {
+          const orig = origMatsRef.current.get(mat);
+          if (orig) mat.color.copy(orig.c).lerp(ICE, 0.55);
+          mat.emissive.setRGB(0.33, 0.85, 1);
+          mat.emissiveIntensity = Math.max(origMatsRef.current.get(mat)?.ei ?? 0, 0.3);
         } else {
           const orig = origMatsRef.current.get(mat);
           if (orig) {
