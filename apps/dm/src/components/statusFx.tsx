@@ -1368,118 +1368,6 @@ export function graniteTextures(): { map: THREE.Texture; bump: THREE.Texture } {
   return { map: t, bump: t };
 }
 
-/** Aturdido: anillos de energía orbitales + núcleos cristalinos + pulso de confusión. */
-export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
-  const headY = bounds.headY;
-  // Esfera: el grupo orbital se centra sobre el polo superior de la bola
-  // (centerY + radius*1.12) con anillos ajustados (radius*0.85) para no
-  // cruzarla; modelo 3D mantiene las órbitas alrededor de la cabeza.
-  const isSphere = !bounds.isModel;
-  const orbitY = isSphere ? bounds.centerY + bounds.radius * 1.12 : headY + 0.1 * scale;
-  const nucY = isSphere ? bounds.centerY + bounds.radius * 1.02 : headY - 0.12 * scale;
-  const R = isSphere ? Math.max(0.3, bounds.radius * 0.85) : Math.max(0.4, bounds.radius * 1.35);
-  const ringSpinA = useRef<THREE.Mesh>(null);
-  const ringSpinB = useRef<THREE.Mesh>(null);
-  const nucleiRef = useRef<(THREE.Mesh | null)[]>([]);
-  const pulseRef = useRef<THREE.Mesh>(null);
-  const pulseMat = useRef<THREE.MeshBasicMaterial>(null);
-  const lightRef = useRef<THREE.PointLight>(null);
-
-  const ringGeoA = useMemo(() => new THREE.TorusGeometry(R, 0.012 * scale, 6, 64, Math.PI * 1.5), [R, scale]);
-  const ringGeoB = useMemo(() => new THREE.TorusGeometry(R * 0.82, 0.01 * scale, 6, 64, Math.PI * 1.3), [R, scale]);
-  const ringMat = useMemo(() => new THREE.MeshBasicMaterial({
-    color: '#ffd76a', transparent: true, opacity: 0.85,
-    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
-  }), []);
-  const nucleusGeo = useMemo(() => new THREE.OctahedronGeometry(0.05 * scale, 0), [scale]);
-  const nucleusMat = useMemo(() => new THREE.MeshStandardMaterial({
-    color: '#7a4a00', emissive: '#ffb830', emissiveIntensity: 2.2, roughness: 0.3, metalness: 0.4,
-  }), []);
-  useEffect(() => () => {
-    ringGeoA.dispose(); ringGeoB.dispose(); ringMat.dispose();
-    nucleusGeo.dispose(); nucleusMat.dispose();
-  }, [ringGeoA, ringGeoB, ringMat, nucleusGeo, nucleusMat]);
-
-  // órbitas de los núcleos: coronan la cabeza — centro apenas por debajo de
-  // headY y amplitud vertical corta para que no floten sobre modelos 3D
-  const orbits = useMemo(() => Array.from({ length: 4 }, (_, i) => ({
-    phase: i * 1.7,
-    speed: (1.6 + (i % 3) * 0.5) * (i % 2 === 0 ? 1 : -1),
-    incl: 0.3 + (i % 3) * 0.25,
-    rr: R * 0.45,
-  })), [R]);
-
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime;
-    // los arcos de energía giran sobre su propio eje (cometa), tilt fijo
-    if (ringSpinA.current) ringSpinA.current.rotation.z = t * 3.1;
-    if (ringSpinB.current) ringSpinB.current.rotation.z = -t * 2.3;
-    orbits.forEach((o, i) => {
-      const m = nucleiRef.current[i];
-      if (!m) return;
-      const a = t * o.speed + o.phase;
-      m.position.set(
-        Math.cos(a) * o.rr,
-        nucY + Math.sin(a) * o.rr * Math.sin(o.incl) * 0.5,
-        Math.sin(a) * o.rr * Math.cos(o.incl),
-      );
-      m.rotation.y = a * 2;
-      m.rotation.x = o.incl;
-    });
-    // pulso de confusión en el suelo: se expande y desvanece cada ~1.5s
-    if (pulseRef.current && pulseMat.current) {
-      const u = (t % 1.5) / 1.5;
-      const e = 1 - Math.pow(1 - u, 2);
-      pulseRef.current.scale.setScalar(0.4 + e * 1.5);
-      pulseMat.current.opacity = (1 - u) * 0.3;
-    }
-    if (lightRef.current) {
-      lightRef.current.intensity = 0.9 + Math.sin(t * 9.1) * 0.25 + Math.sin(t * 15.7) * 0.15;
-    }
-  });
-
-  return (
-    <group>
-      {/* anillos orbitales inclinados con estelas de energía alrededor de la cabeza */}
-      <group position={[0, orbitY, 0]}>
-        <group rotation={[Math.PI / 2.6, 0, 0.4]}>
-          <mesh ref={ringSpinA} geometry={ringGeoA} material={ringMat} renderOrder={56} />
-        </group>
-        <group rotation={[-Math.PI / 2.2, 0.5, -0.3]}>
-          <mesh ref={ringSpinB} geometry={ringGeoB} material={ringMat} renderOrder={56} />
-        </group>
-        {/* núcleos cristalinos orbitando */}
-        {orbits.map((_, i) => (
-          <mesh key={i} ref={(el) => { nucleiRef.current[i] = el; }} geometry={nucleusGeo} material={nucleusMat} renderOrder={57} />
-        ))}
-        {/* estela de chispas doradas */}
-        <AmbientPoints
-          count={18}
-          scale={scale}
-          radius={0.35}
-          baseY={nucY - 0.05 * scale}
-          height={0.3 * scale}
-          dir={1}
-          rate={0.5}
-          sway={0.08}
-          orbit={1.8}
-          size={0.035}
-          colors={[0xfff2c0, 0xffd76a, 0xff9a1a]}
-          opacity={0.85}
-          additive
-          twinkle={0.5}
-        />
-        <pointLight ref={lightRef} color="#ffc95e" position={[0, 0.1 * scale, 0]} distance={2.2 * scale} decay={2} intensity={1.1} />
-      </group>
-      {/* pulso radial de confusión a nivel del suelo */}
-      <mesh ref={pulseRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]} renderOrder={54}>
-        <ringGeometry args={[bounds.radius * 0.85, bounds.radius, 40]} />
-        <meshBasicMaterial ref={pulseMat} color="#ffe9a8" transparent opacity={0} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
-      </mesh>
-    </group>
-  );
-}
-
 /** Derribado: cráter con grietas + polvo + escombros que rebotan y reposan. */
 export function ProneFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
   const debrisRef = useRef<THREE.InstancedMesh>(null);
@@ -2615,7 +2503,7 @@ export function CursedFx({ scale, bounds }: { scale: number; bounds: TokenBounds
       <AmbientPoints
         count={14}
         scale={scale}
-        radius={bounds.radius * 1.3}
+        radius={(bounds.radius / scale) * 1.3}
         baseY={0.03}
         height={0.25 * scale}
         dir={1}
@@ -2633,7 +2521,7 @@ export function CursedFx({ scale, bounds }: { scale: number; bounds: TokenBounds
       <AmbientPoints
         count={22}
         scale={scale}
-        radius={orbitR}
+        radius={orbitR / scale}
         baseY={bounds.centerY}
         height={(bounds.headY - bounds.centerY) * 1.1}
         dir={1}
@@ -2772,7 +2660,7 @@ export function BlessedFx({ scale, bounds, topY }: { scale: number; bounds: Toke
       <AmbientPoints
         count={26}
         scale={scale}
-        radius={bounds.radius * 1.1}
+        radius={(bounds.radius / scale) * 1.1}
         baseY={0.05 * scale}
         height={topY * 1.05}
         dir={1}
@@ -2786,6 +2674,194 @@ export function BlessedFx({ scale, bounds, topY }: { scale: number; bounds: Toke
         twinkle={0.6}
       />
       <pointLight ref={lightRef} color="#ffd98a" position={[0, haloY, 0]} distance={2.6 * scale} decay={2} intensity={1.0} />
+    </group>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Aturdido (rebuild): orbitadores-estela dorados coronando la cabeza.
+// Cada orbitador = sprite de estrella (núcleo + spikes de difracción) con un
+// tubo de estela que lo sigue por su plano orbital inclinado.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Textura de estrella: núcleo incandescente + cruz de difracción. */
+function stunStarTexture(): THREE.Texture {
+  return cachedTex('stunstar', () => canvasTexture(128, (g) => {
+    const cx = 64, cy = 64;
+    // halo radial dorado
+    const grad = g.createRadialGradient(cx, cy, 0, cx, cy, 62);
+    grad.addColorStop(0, 'rgba(255,255,240,1)');
+    grad.addColorStop(0.18, 'rgba(255,230,150,0.95)');
+    grad.addColorStop(0.45, 'rgba(255,190,60,0.35)');
+    grad.addColorStop(1, 'rgba(255,150,20,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    // spikes vertical/horizontal (difracción de lente)
+    const spike = (x0: number, y0: number, x1: number, y1: number, w: number) => {
+      const lg = g.createLinearGradient(x0, y0, x1, y1);
+      lg.addColorStop(0, 'rgba(255,240,200,0)');
+      lg.addColorStop(0.5, 'rgba(255,246,214,0.85)');
+      lg.addColorStop(1, 'rgba(255,220,130,0)');
+      g.strokeStyle = lg;
+      g.lineWidth = w;
+      g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    };
+    spike(cx, 2, cx, 126, 3);
+    spike(2, cy, 126, cy, 3);
+    spike(cx - 44, cy - 44, cx + 44, cy + 44, 1.4);
+    spike(cx + 44, cy - 44, cx - 44, cy + 44, 1.4);
+  }));
+}
+
+/** Estela del orbitador: tubo con gradiente cabeza(brillante)→cola(invisible). */
+function stunTrailMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        float head = smoothstep(0.0, 0.9, vUv.x);
+        float flow = 0.65 + 0.35 * sin(vUv.x * 24.0 - uTime * 4.0);
+        float across = sin(vUv.y * 3.14159);
+        vec3 col = mix(vec3(0.9, 0.45, 0.05), vec3(1.0, 0.92, 0.6), vUv.x);
+        gl_FragColor = vec4(col * (0.5 + 1.1 * head) * flow, across * head * head * 0.8);
+      }
+    `,
+  });
+}
+
+export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const spinRefs = useRef<(THREE.Group | null)[]>([]);
+  const spriteRefs = useRef<(THREE.Sprite | null)[]>([]);
+  const pulseRef = useRef<THREE.Mesh>(null);
+  const pulseMat = useRef<THREE.MeshBasicMaterial>(null);
+  const lightRef = useRef<THREE.PointLight>(null);
+
+  // órbita esférica: sobre el polo; modelo 3D: coronando la cabeza
+  const isSphere = !bounds.isModel;
+  const nucY = isSphere ? bounds.centerY + bounds.radius * 1.02 : bounds.headY - 0.12 * scale;
+  const orbitY = isSphere ? bounds.centerY + bounds.radius * 1.12 : bounds.headY + 0.08 * scale;
+  const orbR = Math.max(0.28, bounds.radius * (isSphere ? 0.62 : 0.55));
+
+  const starTex = useMemo(() => stunStarTexture(), []);
+  const starMat = useMemo(() => new THREE.SpriteMaterial({
+    map: starTex, color: '#fff3c8', transparent: true, opacity: 0.95,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  }), [starTex]);
+  useEffect(() => () => { starTex.dispose(); starMat.dispose(); }, [starTex, starMat]);
+
+  // 3 orbitadores: plano inclinado + órbita elíptica + estela de tubo
+  const orbiters = useMemo(() => Array.from({ length: 3 }, (_, i) => {
+    const arc = 1.5;
+    const pts: THREE.Vector3[] = [];
+    for (let k = 0; k <= 26; k++) {
+      const a = -arc + (k / 26) * arc;
+      pts.push(new THREE.Vector3(Math.cos(a) * orbR, 0, Math.sin(a) * orbR));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    return {
+      r: orbR * (0.9 + (i % 2) * 0.18),
+      dy: (i - 1) * 0.07 * scale,
+      speed: (1.9 + i * 0.4) * (i === 1 ? -1 : 1),
+      phase: i * 2.1,
+      tiltX: 1.15 + i * 0.35,
+      tiltZ: (i - 1) * 0.3,
+      squash: 0.55 + (i % 2) * 0.15,
+      size: 0.085 + (i % 2) * 0.03,
+      trailGeo: new THREE.TubeGeometry(curve, 36, 0.0055 * scale, 5, false),
+      trailMat: stunTrailMaterial(),
+    };
+  }), [orbR, scale]);
+  useEffect(() => () => orbiters.forEach((o) => { o.trailGeo.dispose(); o.trailMat.dispose(); }), [orbiters]);
+
+  const pulseGeo = useMemo(() => new THREE.RingGeometry(bounds.radius * 0.8, bounds.radius, 40), [bounds.radius]);
+  useEffect(() => () => pulseGeo.dispose(), [pulseGeo]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    orbiters.forEach((o, i) => {
+      o.trailMat.uniforms.uTime.value = t;
+      const g = spinRefs.current[i];
+      if (g) g.rotation.y = t * o.speed + o.phase;
+      const s = o.size * scale * (1 + 0.12 * Math.sin(t * 7 + i * 2.4));
+      const sp = spriteRefs.current[i];
+      if (sp) sp.scale.set(s * 2.2, s * 2.2, 1);
+    });
+    if (pulseRef.current && pulseMat.current) {
+      const u = (t % 1.5) / 1.5;
+      const e = 1 - Math.pow(1 - u, 2);
+      pulseRef.current.scale.setScalar(0.5 + e * 1.6);
+      pulseMat.current.opacity = (1 - u) * 0.28;
+    }
+    if (lightRef.current) {
+      lightRef.current.intensity = 0.8 + Math.sin(t * 8.5) * 0.22 + Math.sin(t * 13.1) * 0.14;
+    }
+  });
+
+  return (
+    <group position={[0, orbitY, 0]}>
+      {orbiters.map((o, i) => (
+        <group key={i} rotation={[o.tiltX, 0, o.tiltZ]}>
+          <group ref={(el) => { spinRefs.current[i] = el; }}>
+            {/* órbita elíptica: squash en Z local */}
+            <group scale={[1, 1, o.squash]}>
+              <group position={[0, nucY - orbitY + o.dy, 0]}>
+                {/* estrella en la cabeza del arco */}
+                <sprite
+                  ref={(el) => { spriteRefs.current[i] = el; }}
+                  position={[o.r, 0, 0]}
+                  material={starMat}
+                  renderOrder={58}
+                />
+                {/* estela: arco de tubo detrás de la estrella */}
+                <mesh geometry={o.trailGeo} material={o.trailMat} renderOrder={56} />
+              </group>
+            </group>
+          </group>
+        </group>
+      ))}
+      {/* halo dorado tenue alrededor de la cabeza */}
+      <mesh position={[0, nucY - orbitY, 0]} renderOrder={55}>
+        <sphereGeometry args={[bounds.radius * 0.9, 16, 12]} />
+        <meshBasicMaterial color="#ffb830" transparent opacity={0.05} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.BackSide} />
+      </mesh>
+      {/* chispas doradas residuales */}
+      <AmbientPoints
+        count={12}
+        scale={scale}
+        radius={(bounds.radius / scale) * 0.8}
+        baseY={nucY - orbitY - 0.1 * scale}
+        height={0.3 * scale}
+        dir={1}
+        rate={0.4}
+        sway={0.1}
+        turb={2}
+        orbit={1.6}
+        size={0.03}
+        colors={[0xfff2c0, 0xffd76a, 0xff9a1a]}
+        opacity={0.7}
+        additive
+        twinkle={0.5}
+      />
+      {/* pulso de confusión en el suelo */}
+      <mesh ref={pulseRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, -orbitY + 0.03, 0]} renderOrder={54}>
+        <primitive object={pulseGeo} attach="geometry" />
+        <meshBasicMaterial ref={pulseMat} color="#ffe9a8" transparent opacity={0} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+      <pointLight ref={lightRef} color="#ffc95e" position={[0, nucY - orbitY + 0.1 * scale, 0]} distance={2.2 * scale} decay={2} intensity={1.0} />
     </group>
   );
 }
