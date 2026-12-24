@@ -351,6 +351,17 @@ function meshGeometry(kind: MeshKind): THREE.BufferGeometry {
       return new THREE.TetrahedronGeometry(0.4);
     case 'frag':
       return new THREE.ConeGeometry(0.3, 0.75, 5);
+    case 'tendril': {
+      // zarcillo oscuro: tubo curvo que nace en el piso y se enrosca hacia arriba
+      const pts: THREE.Vector3[] = [];
+      const trnd = seededRandom(555);
+      for (let i = 0; i <= 10; i++) {
+        const t = i / 10;
+        const wob = Math.sin(t * 9 + trnd() * 6) * 0.16 * t;
+        pts.push(new THREE.Vector3(wob, t * 1.25, Math.cos(t * 7 + trnd() * 4) * 0.14 * t));
+      }
+      return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 14, 0.045, 5, false);
+    }
   }
 }
 
@@ -441,10 +452,152 @@ function getFrostTexture(): THREE.Texture {
   return makeFrostTexture();
 }
 
-type Mode = 'head' | 'trail' | 'burst' | 'recoil' | 'stream' | 'rise' | 'riseFrom' | 'implode' | 'orbit' | 'rain' | 'siphon' | 'chain' | 'shot' | 'fall' | 'burstArea' | 'burstPoints' | 'grow' | 'bounce';
+/** Manchas orgánicas (sangre): gradiente radial + lóbulos desplazados + satélites. */
+function makeStainTexture(): THREE.Texture {
+  return memoByKey('vfx-stain-tex', () => {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const cx = size / 2;
+    const cy = size / 2;
+    const rnd = seededRandom(77123);
+    // cuerpo principal: gradiente suave
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 0.42);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.85)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    // lóbulos irregulares (mancha no circular)
+    for (let i = 0; i < 7; i++) {
+      const a = rnd() * Math.PI * 2;
+      const d = size * (0.1 + rnd() * 0.22);
+      const r = size * (0.05 + rnd() * 0.12);
+      const lg = ctx.createRadialGradient(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 0, cx + Math.cos(a) * d, cy + Math.sin(a) * d, r);
+      lg.addColorStop(0, 'rgba(255,255,255,0.9)');
+      lg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // satélites pequeños alrededor
+    for (let i = 0; i < 10; i++) {
+      const a = rnd() * Math.PI * 2;
+      const d = size * (0.3 + rnd() * 0.16);
+      const r = size * (0.015 + rnd() * 0.03);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  });
+}
 
-/** Geometrías 3D instanciadas (cristales, piedritas, lanza). Si está, la capa usa InstancedMesh en vez de Points. */
-type MeshKind = 'crystal' | 'chip' | 'hail' | 'spear' | 'frag';
+function getStainTexture(): THREE.Texture {
+  return makeStainTexture();
+}
+
+/** Círculo de runas/polígonos sagrados o arcanos sobre el piso (blanco, se tinta por material). */
+function makeGlyphTexture(kind: 'runes' | 'sigil'): THREE.Texture {
+  return memoByKey(`vfx-glyph-${kind}`, () => {
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const cx = size / 2;
+    const cy = size / 2;
+    const rnd = seededRandom(kind === 'runes' ? 4242 : 9090);
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.lineCap = 'round';
+    // anillos concéntricos
+    for (const rr of [0.46, 0.36, 0.2]) {
+      ctx.lineWidth = rr === 0.2 ? 5 : 7;
+      ctx.beginPath();
+      ctx.arc(cx, cy, size * rr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // runas alrededor del anillo medio
+    const runes = kind === 'runes' ? 16 : 12;
+    for (let i = 0; i < runes; i++) {
+      const a = (i / runes) * Math.PI * 2;
+      const x = cx + Math.cos(a) * size * 0.41;
+      const y = cy + Math.sin(a) * size * 0.41;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(a + Math.PI / 2);
+      ctx.lineWidth = 6;
+      // glifo: 2-4 trazos aleatorios tipo runa
+      const strokes = 2 + Math.floor(rnd() * 3);
+      ctx.beginPath();
+      for (let s = 0; s < strokes; s++) {
+        const x1 = (rnd() - 0.5) * 26;
+        const y1 = -14 + rnd() * 8;
+        const x2 = (rnd() - 0.5) * 26;
+        const y2 = 14 - rnd() * 8;
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (kind === 'sigil') {
+      // hexagrama + líneas radiales (magia geométrica)
+      ctx.lineWidth = 6;
+      for (const off of [0, Math.PI / 3]) {
+        ctx.beginPath();
+        for (let i = 0; i <= 3; i++) {
+          const a = off + (i / 3) * Math.PI * 2 - Math.PI / 2;
+          const x = cx + Math.cos(a) * size * 0.3;
+          const y = cy + Math.sin(a) * size * 0.3;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      // radios
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * size * 0.2, cy + Math.sin(a) * size * 0.2);
+        ctx.lineTo(cx + Math.cos(a) * size * 0.36, cy + Math.sin(a) * size * 0.36);
+        ctx.stroke();
+      }
+    } else {
+      // estrella central sagrada
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      for (let i = 0; i <= 8; i++) {
+        const a = (i / 8) * Math.PI * 4 - Math.PI / 2;
+        const r = i % 2 === 0 ? size * 0.13 : size * 0.05;
+        const x = cx + Math.cos(a) * r;
+        const y = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  });
+}
+
+function getGlyphTexture(kind: 'runes' | 'sigil'): THREE.Texture {
+  return makeGlyphTexture(kind);
+}
+
+type Mode = 'head' | 'trail' | 'burst' | 'recoil' | 'stream' | 'rise' | 'riseFrom' | 'implode' | 'orbit' | 'rain' | 'siphon' | 'chain' | 'shot' | 'fall' | 'burstArea' | 'burstPoints' | 'grow' | 'bounce' | 'spiralIn' | 'blood';
+
+/** Geometrías 3D instanciadas (cristales, piedritas, lanza, zarcillos). Si está, la capa usa InstancedMesh en vez de Points. */
+type MeshKind = 'crystal' | 'chip' | 'hail' | 'spear' | 'frag' | 'tendril';
 
 type LayerCfg = {
   kind: SpriteKind;
@@ -452,6 +605,7 @@ type LayerCfg = {
   count: number;
   colors: [number, number, number];
   birth: [number, number];
+  birthSec?: [number, number]; // override absoluto en segundos (pulsos de sangre, bruma)
   life: [number, number];
   size: [number, number];
   speed: [number, number];
@@ -480,8 +634,13 @@ type LayerCfg = {
   echoes?: number;    // fantasmas detrás del proyectil (estela), nacen ~13ms después
   stick?: [number, number]; // fall: segundos extra clavada en el suelo
   disc?: number;      // burstArea: radio de dispersión de impactos
-  mesh?: MeshKind;    // capa de InstancedMesh (cristales/hielo) en vez de sprites
+  mesh?: MeshKind;    // capa de InstancedMesh (cristales/hielo/zarcillos) en vez de sprites
   anchor?: 'from' | 'to'; // grow: desde dónde nacen los cristales (default 'to')
+  wet?: boolean;      // borde líquido nítido (metaball) para sangre
+  flat?: boolean;     // color plano sin rampa de temperatura (sangre)
+  bias?: number;      // 0-1: sesgo direccional del burst hacia from→to (salpicón de sangre)
+  lift?: number;      // orbit/head: altura extra sobre el token (marcas flotantes)
+  pulse?: number;     // amplitud de pulso de alfa (0..1) para capas (ojos, marcas)
 };
 
 type LayerInput = Partial<LayerCfg> & Pick<LayerCfg, 'kind' | 'mode' | 'count' | 'colors'>;
@@ -535,14 +694,50 @@ export const FLAMETHROWER_VFX_CONFIG = {
 const FT = FLAMETHROWER_VFX_CONFIG;
 const FT_CONE = (FT.anguloConoDeg * Math.PI) / 180;
 const FT_DENSITY = FT.particulasPorSegundo / 1800;
+
+/**
+ * Config Sangrado (brota de sangre balística real).
+ * Unidades de mundo/segundo. La gota nace en la herida (to, altura torso),
+ * sale en cono opuesto al atacante con elevación, cae al piso por gravedad
+ * y deja una mancha persistente que se seca y se desvanece.
+ */
+export const BLEED_VFX_CONFIG = {
+  pulseTimes: [0, 0.2, 0.5, 0.85, 1.25] as number[],   // s: ráfaga inicial + pulsos decrecientes
+  pulseIntensity: [1.0, 1.0, 0.7, 0.45, 0.25] as number[],
+  dropsPerPulse: [26, 14, 12, 9, 7] as number[],
+  initialBurstMs: 120,          // la primera "pulso" se reparte en 0-120ms
+  dripStart: 1.4,               // goteo continuo: una gota cada ~250-500ms
+  dripEnd: 4.4,
+  dripCount: 10,
+  mistPerPulse: [5, 4, 3, 3, 2] as number[], // bruma de microgotas por pulso
+  speedRange: [2.1, 5.0] as [number, number],
+  gravity: -24,                 // u/s² (caída real de las gotas)
+  drag: 0.9,                    // resistencia del aire (solo horizontal)
+  coneDeg: 22,                  // dispersión lateral del chorro
+  elevDeg: [30, 50] as [number, number], // elevación inicial del chorro
+  dripElevDeg: 14,              // goteo casi vertical
+  stretchMax: 4,                // estiramiento máximo del hilo cerca del origen
+  sizeBase: [0.045, 0.15] as [number, number],
+  stainLen: [5.5, 10] as [number, number],  // largo de mancha = size * factor
+  stainSatelliteChance: 0.4,
+  stainMax: 120,
+  stainMinSize: 0.02,
+  poolMaxScale: 1.45,           // charco hasta ~1.5x el ancho del token
+  poolGrowTime: 4.2,
+  colorFresh: [0xb01212, 0x9b0a0a, 0x7a0505] as [number, number, number],
+  colorDry: 0x3b0505,
+  dryStart: 3.0,                // s tras el impacto: oscurece y pierde brillo
+  dryEnd: 6.0,
+  fadeStart: 8.0,               // s: empieza a desvanecerse
+  fadeEnd: 11.5,                // s: fuera del todo
+};
+const BLD = BLEED_VFX_CONFIG;
+const BLD_TOTAL_DROPS = BLD.dropsPerPulse.reduce((a, b) => a + b, 0) + BLD.dripCount;
 const ICE = [0xffffff, 0x8fe8ff, 0x103c9c] as [number, number, number];
 const ICE_MIST = [0xcdeeff, 0x7ab6d8, 0x24405c] as [number, number, number];
 const VOLT = [0xffffff, 0x9fd0ff, 0x4030b0] as [number, number, number];
 const HEAL = [0xffffe8, 0xa0ffb0, 0x1a8040] as [number, number, number];
-const VOID = [0xd0a0ff, 0x6a20c0, 0x080010] as [number, number, number];
 const POISON = [0xd8ff90, 0x60c020, 0x0b3008] as [number, number, number];
-const HOLY = [0xffffe0, 0xffd060, 0xa05000] as [number, number, number];
-const SHADOW = [0x8a70c0, 0x2a1040, 0x000000] as [number, number, number];
 const ARCANE = [0xd0f0ff, 0x6050ff, 0xa020d0] as [number, number, number];
 const STEEL = [0xffffff, 0xb8c6d4, 0x3a4452] as [number, number, number];
 const BRASS = [0xffffff, 0xd8b060, 0x4a3010] as [number, number, number];
@@ -554,22 +749,35 @@ const CHAIN = [0xffffff, 0x5fffd8, 0x08306e] as [number, number, number];
 const EARTH = [0xe0c4a0, 0x8a6848, 0x2a1c12] as [number, number, number];
 const DUST = [0xb09a78, 0x6a5642, 0x241a12] as [number, number, number];
 const VINE = [0xd8ffb0, 0x4aa020, 0x123808] as [number, number, number];
-const BLOOD = [0xff6070, 0xa81020, 0x300408] as [number, number, number];
-const BLOOD_MIST = [0x7a2028, 0x3a0c12, 0x140408] as [number, number, number];
 const SONIC = [0xffffff, 0xa8e4ff, 0x2a50a0] as [number, number, number];
 const GRAVITY = [0xc0a0ff, 0x4020a0, 0x060010] as [number, number, number];
 const DRAIN = [0xf0c8ff, 0x9020d0, 0x18002a] as [number, number, number];
 const HEX = [0xd0a0ff, 0x6a20a0, 0x080014] as [number, number, number];
 
+type BoltCfg = {
+  hops?: number;       // saltos encadenados entre objetivos (chainlightning)
+  sky?: boolean;       // el rayo cae del cielo (thunder)
+  branches?: number;   // ramas por rayo
+  width?: number;      // grosor del núcleo en unidades de mundo
+  dur?: number;        // vida del rayo como fracción de la duración total
+  delayStep?: number;  // retardo entre saltos en segundos
+  dimStep?: number;    // atenuación de brillo/grosor por salto
+};
+
 type Look = {
   layers: LayerCfg[];
-  ribbon?: 'arc' | 'strike';
+  bolts?: BoltCfg;
+  shockRings?: { count: number; stagger: number; radius: number; color: number; at?: number; dur?: number }; // anillos de choque rápidos (trueno/sonic)
   arrivalRing?: boolean;
   ring?: { color: number; radius: number; at: number };
   impactFrom?: { color: number; radius: number; at: number };
-  decal?: { color: number; radius: number; fill?: number; rim?: number };
-  frost?: { radius: number; color?: number; opacity?: number; fadeSec?: number }; // decal de escarcha texturizada (copo procedural)
-  frostPatches?: { count: number; radius: number; spread: number; birth: [number, number]; fadeSec?: number }; // parches de escarcha en impactos
+  decal?: { color: number; radius: number; fill?: number; rim?: number; fillColor?: number; rimColor?: number };
+  frost?: { radius: number; color?: number; opacity?: number; fadeSec?: number; growSec?: number; dry?: boolean; tex?: 'frost' | 'stain' }; // decal de escarcha/mancha texturizada
+  frostPatches?: { count: number; radius: number; spread: number; birth: [number, number]; fadeSec?: number; color?: number; tex?: 'frost' | 'stain' }; // parches/manchas en impactos
+  glyphs?: { tex: 'runes' | 'sigil'; radius: number; color: number; opacity?: number; spin: number }[]; // círculos rúnicos en el piso (sagrado/arcano)
+  column?: { color: number; radius: number; height: number; intensity: number }; // haz vertical de luz (sagrado)
+  contractRings?: { color: number; radius: number; count: number }; // anillos que se contraen al centro (vacío)
+  halo?: { color: number; radius: number; height: number; intensity: number }; // anillo de luz pulsante sobre el token (sagrado)
   shadows?: boolean;
   light?: { color: number; intensity: number };
   rock?: boolean;
@@ -607,24 +815,35 @@ const LOOKS: Record<VfxType, Look> = {
     light: { color: 0x9fe8ff, intensity: 1.1 },
   },
   lightning: {
+    // rayo real: midpoint displacement, núcleo blanco 2-4px + halo cian-violeta,
+    // regenera cada ~50ms, destellos en ambos extremos, chispas y quemado
+    bolts: { branches: 3, width: 0.05, dur: 0.3 },
+    frost: { radius: 0.85, color: 0x0a0c12, opacity: 0.8, fadeSec: 0.5, growSec: 0.12, tex: 'stain' }, // marca de quemado
     layers: [
-      def({ kind: 'spark', mode: 'burst', count: 60, birth: [0, 0.04], life: [0.15, 0.45], size: [0.05, 0.18], speed: [4, 10], spread: 1.2, gravity: -5, colors: VOLT, glow: 4, opacity: 1, spin: 12 }),
-      def({ kind: 'soft', mode: 'burst', count: 20, birth: [0, 0.05], life: [0.18, 0.42], size: [0.2, 0.6], speed: [1, 4], spread: 1, colors: [0xffffff, 0x9fd0ff, 0x3020a0], glow: 3.4, opacity: 0.7, endScale: 2 }),
-      def({ kind: 'smoke', mode: 'burst', count: 12, birth: [0.02, 0.08], life: [0.5, 0.9], size: [0.5, 1.2], speed: [0.5, 1.5], spread: 1, rise: 0.9, colors: [0x303040, 0x181828, 0x080810], glow: 1, opacity: 0.25, additive: false, endScale: 2.6 }),
+      // destello en el origen (sin humo negro)
+      def({ kind: 'spark', mode: 'head', count: 1, birth: [0, 0.1], life: [9, 9], size: [0.3, 0.42], speed: [0, 0], spread: 0, colors: [0xffffff, 0xbfe0ff, 0x4060d0], glow: 5, opacity: 0.9, endScale: 1, fadeOut: 0.5 }),
+      // destello en el impacto
+      def({ kind: 'spark', mode: 'burst', count: 8, birth: [0, 0.08], life: [0.1, 0.25], size: [0.05, 0.16], speed: [0.5, 2], spread: 0.4, colors: [0xffffff, 0xcfe4ff, 0x5070e0], glow: 5, opacity: 0.95, spin: 10 }),
+      // chispas blanco-azuladas cortas en el impacto
+      def({ kind: 'spark', mode: 'burst', count: 18, birth: [0, 0.15], life: [0.14, 0.34], size: [0.02, 0.07], speed: [3, 8], spread: 1, gravity: -7, colors: VOLT, glow: 4.5, opacity: 0.95, spin: 14 }),
+      def({ kind: 'spark', mode: 'burst', count: 14, birth: [0.05, 0.2], life: [0.1, 0.28], size: [0.02, 0.06], speed: [2, 6], spread: 0.9, gravity: -8, colors: [0xd8ecff, 0x6090e0, 0x2040a0], glow: 3.5, opacity: 0.8, spin: 10 }),
     ],
-    ribbon: 'arc',
-    ring: { color: 0x9fd0ff, radius: 2.2, at: 0.02 },
-    light: { color: 0xbfe0ff, intensity: 4 },
+    light: { color: 0xbfe0ff, intensity: 5 },
   },
   thunder: {
+    // descarga vertical del cielo + flash de pantalla + shake + onda de choque + scorch
+    bolts: { sky: true, branches: 2, width: 0.075, dur: 0.22 },
+    shockRings: { count: 3, stagger: 0.09, radius: 3.4, color: 0xcfe4ff, at: 0.04, dur: 0.28 },
+    frost: { radius: 1, color: 0x0b0d12, opacity: 0.85, fadeSec: 0.9, growSec: 0.1, tex: 'stain' }, // scorch con grietas
     layers: [
-      def({ kind: 'spark', mode: 'burst', count: 80, birth: [0, 0.05], life: [0.2, 0.6], size: [0.06, 0.22], speed: [5, 12], spread: 1.3, gravity: -6, colors: VOLT, glow: 4.2, opacity: 1, spin: 14 }),
-      def({ kind: 'shard', mode: 'burst', count: 26, birth: [0.01, 0.07], life: [0.4, 0.8], size: [0.1, 0.3], speed: [3, 8], spread: 1, rise: 1, gravity: -9, colors: [0x9fa8b8, 0x505868, 0x181820], glow: 1.2, opacity: 0.8, spin: 10 }),
-      def({ kind: 'smoke', mode: 'burst', count: 20, birth: [0.02, 0.1], life: [0.7, 1.2], size: [0.7, 1.8], speed: [0.8, 2.2], spread: 1, rise: 1.4, colors: [0x343440, 0x1a1a26, 0x07070c], glow: 1, opacity: 0.32, additive: false, endScale: 2.8 }),
+      // chispas que saltan del suelo
+      def({ kind: 'spark', mode: 'burst', count: 26, birth: [0.03, 0.2], life: [0.18, 0.5], size: [0.03, 0.1], speed: [3, 9], spread: 1.2, gravity: -11, colors: VOLT, glow: 4.5, opacity: 0.95, spin: 15 }),
+      // polvo gris claro de baja opacidad (nada de humo negro)
+      def({ kind: 'smoke', mode: 'burst', count: 16, birth: [0.05, 0.3], life: [0.5, 0.9], size: [0.5, 1.3], speed: [1, 3], spread: 1.3, rise: 0.7, colors: [0xb8bcc4, 0x8a8f99, 0x5a5f68], glow: 1, opacity: 0.16, additive: false, endScale: 2.6, spin: 1 }),
+      // fragmentos de suelo levantados
+      def({ kind: 'shard', mode: 'burst', count: 14, birth: [0.04, 0.22], life: [0.35, 0.7], size: [0.06, 0.2], speed: [3, 8], spread: 1, rise: 1.5, gravity: -10, colors: [0x9fa8b8, 0x6a7280, 0x3a4048], glow: 1, opacity: 0.7, spin: 9 }),
     ],
-    ribbon: 'strike',
-    ring: { color: 0xbfe0ff, radius: 3.2, at: 0.04 },
-    light: { color: 0xd8e8ff, intensity: 5 },
+    light: { color: 0xd8e8ff, intensity: 6 },
   },
   heal: {
     layers: [
@@ -637,14 +856,19 @@ const LOOKS: Record<VfxType, Look> = {
     light: { color: 0xa0ffb0, intensity: 1.2 },
   },
   void: {
+    // singularidad: disco casi negro con borde violeta-magenta + espiral que absorbe
+    decal: { color: 0xc060ff, radius: 1.7, fill: 0.92, rim: 0.85, fillColor: 0x03000c, rimColor: 0xe060ff },
+    contractRings: { color: 0xc060ff, radius: 2.1, count: 3 },
     layers: [
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.95], life: [9, 9], size: [0.75, 0.75], speed: [0, 0], spread: 0, colors: [0x1a0030, 0x2a0840, 0x000000], glow: 1, opacity: 0.98, additive: false, endScale: 1, radius: 1 }),
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.95], life: [9, 9], size: [1.05, 1.05], speed: [0, 0], spread: 0, colors: VOID, glow: 1, opacity: 0.16, additive: false, endScale: 1.4, radius: 1 }),
-      def({ kind: 'spark', mode: 'implode', count: 60, birth: [0, 0.55], life: [0.45, 0.85], size: [0.04, 0.14], speed: [2.5, 5], spread: 0.5, colors: VOID, glow: 2.6, opacity: 0.85, spin: 9, radius: 2 }),
-      def({ kind: 'smoke', mode: 'implode', count: 36, birth: [0, 0.6], life: [0.7, 1.15], size: [0.6, 1.5], speed: [1, 2.6], spread: 0.7, colors: VOID, glow: 1, opacity: 0.48, additive: false, endScale: 1.5, radius: 2.2 }),
+      def({ kind: 'spark', mode: 'spiralIn', count: 80, birth: [0, 0.5], life: [0.7, 1.1], size: [0.05, 0.16], speed: [0, 0], spread: 0, colors: [0xffffff, 0xd080ff, 0x5a10b0], glow: 3.2, opacity: 0.95, spin: 9, radius: 2.3 }),
+      def({ kind: 'spark', mode: 'spiralIn', count: 40, birth: [0.05, 0.55], life: [0.6, 1], size: [0.03, 0.09], speed: [0, 0], spread: 0, colors: [0xe0a0ff, 0x8a30d0, 0x200040], glow: 2.6, opacity: 0.8, spin: -7, radius: 1.7 }),
+      def({ kind: 'soft', mode: 'spiralIn', count: 22, birth: [0, 0.5], life: [0.7, 1.1], size: [0.14, 0.34], speed: [0, 0], spread: 0, colors: [0x2a0840, 0x120420, 0x000000], glow: 1, opacity: 0.4, additive: false, endScale: 0.4, radius: 2 }),
+      // colapso: destello violeta breve + onda hacia afuera
+      def({ kind: 'spark', mode: 'burst', count: 46, birth: [0.78, 0.85], life: [0.18, 0.4], size: [0.04, 0.13], speed: [3, 7], spread: 0.5, colors: [0xffffff, 0xe080ff, 0x8a30d0], glow: 4, opacity: 0.95, spin: 12 }),
+      def({ kind: 'soft', mode: 'burst', count: 18, birth: [0.78, 0.86], life: [0.3, 0.6], size: [0.2, 0.5], speed: [1.5, 3.5], spread: 0.6, colors: [0xd080ff, 0x6a20b0, 0x100020], glow: 2.4, opacity: 0.5, endScale: 2.2 }),
     ],
-    ring: { color: 0x8a40d0, radius: 2.2, at: 0.02 },
-    light: { color: 0x8a40d0, intensity: 1.3 },
+    ring: { color: 0xd080ff, radius: 2.6, at: 0.8 },
+    light: { color: 0x9a40e0, intensity: 2.2 },
   },
   flamethrower: {
     layers: [
@@ -705,37 +929,65 @@ const LOOKS: Record<VfxType, Look> = {
     light: { color: 0x60c020, intensity: 1.3 },
   },
   holy: {
-    layers: [
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.7], life: [9, 9], size: [0.34, 0.34], speed: [0, 0], spread: 0, colors: [0xffffff, 0xffe080, 0xffc040], glow: 3.2, opacity: 0.7, endScale: 1 }),
-      def({ kind: 'spark', mode: 'rise', count: 92, birth: [0, 0.6], life: [0.5, 1], size: [0.04, 0.15], speed: [1.1, 2.8], spread: 0.6, rise: 2.4, colors: HOLY, glow: 3.8, opacity: 0.95, spin: 7, radius: 0.7 }),
-      def({ kind: 'soft', mode: 'rise', count: 36, birth: [0, 0.65], life: [0.55, 0.95], size: [0.16, 0.5], speed: [0.5, 1.3], spread: 0.45, rise: 1.9, colors: HOLY, glow: 2.4, opacity: 0.34, endScale: 2.2, radius: 0.5 }),
-      def({ kind: 'spark', mode: 'burst', count: 40, birth: [0.01, 0.09], life: [0.4, 0.75], size: [0.03, 0.12], speed: [2, 5], spread: 0.7, rise: 1.8, colors: HOLY, glow: 3.6, opacity: 0.9, spin: 8 }),
-      def({ kind: 'shard', mode: 'burst', count: 30, birth: [0, 0.08], life: [0.45, 0.8], size: [0.1, 0.3], speed: [2.5, 6], spread: 0.8, rise: 2.2, colors: [0xfff0b0, 0xffc040, 0xa05000], glow: 2.8, opacity: 0.88, spin: 9 }),
+    // columna de luz blanco-dorada + círculo rúnico + motas/plumas + halo pulsante
+    column: { color: 0xffe9b0, radius: 0.6, height: 3.4, intensity: 1 },
+    halo: { color: 0xfff2c8, radius: 0.8, height: 1.05, intensity: 0.85 },
+    glyphs: [
+      { tex: 'runes', radius: 1.55, color: 0xffe9a8, opacity: 0.9, spin: 0.18 },
+      { tex: 'runes', radius: 1.1, color: 0xfff6e0, opacity: 0.7, spin: -0.28 },
     ],
-    ring: { color: 0xffd060, radius: 2.4, at: 0.02 },
-    light: { color: 0xffd060, intensity: 2 },
+    layers: [
+      // destello blanco breve al comenzar
+      def({ kind: 'spark', mode: 'burst', count: 34, birth: [0, 0.05], life: [0.15, 0.4], size: [0.04, 0.13], speed: [2, 5], spread: 0.6, colors: [0xffffff, 0xfff0c0, 0xffd060], glow: 4.2, opacity: 0.95, spin: 10 }),
+      // motas doradas que suben flotando con vaivén
+      def({ kind: 'spark', mode: 'rise', count: 44, birth: [0, 0.7], life: [0.7, 1.3], size: [0.04, 0.14], speed: [0.6, 1.8], spread: 0.75, rise: 2.1, colors: [0xfff6d8, 0xffd060, 0xfff0a8], glow: 3.6, opacity: 0.95, spin: 5, radius: 0.85 }),
+      // plumas pequeñas doradas
+      def({ kind: 'soft', mode: 'rise', count: 22, birth: [0.05, 0.75], life: [0.9, 1.5], size: [0.1, 0.26], speed: [0.3, 0.9], spread: 0.7, rise: 1.5, colors: [0xfff8e0, 0xffe0a0, 0xd8a040], glow: 2.2, opacity: 0.4, endScale: 1.6, radius: 0.7 }),
+      // brillo sostenido del núcleo bajo la columna
+      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.9], life: [9, 9], size: [0.4, 0.4], speed: [0, 0], spread: 0, colors: [0xffffff, 0xffedb8, 0xffd888], glow: 3.4, opacity: 0.55, endScale: 1 }),
+      // onda dorada leve al terminar
+      def({ kind: 'spark', mode: 'burst', count: 30, birth: [0.8, 0.88], life: [0.3, 0.6], size: [0.03, 0.1], speed: [1.5, 3.5], spread: 0.7, colors: [0xfff0c0, 0xffd060, 0xa07020], glow: 3, opacity: 0.7, spin: 8 }),
+    ],
+    light: { color: 0xffe0a0, intensity: 2.6 },
   },
   shadow: {
+    // tentáculos oscuros que se enroscan + volutas translúcidas en el suelo + ojos magenta
     layers: [
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.9], life: [9, 9], size: [0.7, 0.7], speed: [0, 0], spread: 0, colors: [0x000000, 0x140020, 0x000000], glow: 1, opacity: 0.98, additive: false, endScale: 1 }),
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.9], life: [9, 9], size: [1.1, 1.1], speed: [0, 0], spread: 0, colors: SHADOW, glow: 1, opacity: 0.18, additive: false, endScale: 1.4, radius: 1 }),
-      def({ kind: 'smoke', mode: 'implode', count: 56, birth: [0, 0.6], life: [0.6, 1.1], size: [0.6, 1.6], speed: [1.2, 2.8], spread: 0.9, colors: SHADOW, glow: 1, opacity: 0.55, additive: false, endScale: 1.4, radius: 2.3, spin: 2 }),
-      def({ kind: 'spark', mode: 'implode', count: 58, birth: [0, 0.6], life: [0.4, 0.85], size: [0.04, 0.14], speed: [2.5, 5], spread: 0.7, colors: [0xa080d0, 0x402060, 0x000000], glow: 2.4, opacity: 0.85, spin: 10, radius: 2 }),
-      def({ kind: 'shard', mode: 'burst', count: 28, birth: [0.02, 0.1], life: [0.45, 0.9], size: [0.1, 0.3], speed: [2, 5], spread: 0.9, gravity: -5, colors: SHADOW, glow: 1.4, opacity: 0.8, spin: 8 }),
+      def({ kind: 'soft', mode: 'grow', count: 7, birth: [0, 0.18], life: [1.15, 1.35], size: [0.4, 0.7], speed: [0, 0], spread: 0.95, mesh: 'tendril', colors: [0x0a0614, 0x2a1040, 0x000000] }),
+      def({ kind: 'soft', mode: 'grow', count: 3, birth: [0.1, 0.25], life: [1, 1.2], size: [0.55, 0.8], speed: [0, 0], spread: 0.6, mesh: 'tendril', colors: [0x140a20, 0x3a1850, 0x000000] }),
+      // volutas/jirones finos que se arrastran por el suelo (no mancha sólida)
+      def({ kind: 'smoke', mode: 'orbit', count: 26, birth: [0, 0.5], life: [0.7, 1.2], size: [0.5, 1.3], speed: [0, 0], spread: 0, rise: 0.12, colors: [0x1c0a2e, 0x0d0418, 0x000000], glow: 1, opacity: 0.3, additive: false, endScale: 2.2, radius: 1.7, spin: 1.6 }),
+      def({ kind: 'smoke', mode: 'burst', count: 18, birth: [0, 0.4], life: [0.6, 1], size: [0.4, 1], speed: [0.4, 1.2], spread: 1.3, rise: 0.08, colors: [0x160826, 0x080410, 0x000000], glow: 1, opacity: 0.24, additive: false, endScale: 2.6, spin: 0.8 }),
+      // ojos/chispas magenta que parpadean entre las sombras
+      def({ kind: 'spark', mode: 'orbit', count: 12, birth: [0.1, 0.6], life: [0.4, 0.8], size: [0.05, 0.13], speed: [0, 0], spread: 0, rise: 0.9, colors: [0xff5fd0, 0xd020a0, 0x40001e], glow: 3.4, opacity: 0.9, spin: 4, radius: 0.55, lift: 0.55, pulse: 0.55 }),
+      def({ kind: 'spark', mode: 'burst', count: 16, birth: [0.15, 0.6], life: [0.25, 0.5], size: [0.03, 0.09], speed: [0.8, 2.4], spread: 0.8, colors: [0xff7ae0, 0xb02090, 0x20001c], glow: 3, opacity: 0.75, spin: 8 }),
+      // disolución final: ceniza oscura que sube
+      def({ kind: 'smoke', mode: 'rise', count: 22, birth: [0.55, 0.85], life: [0.6, 1.1], size: [0.3, 0.8], speed: [0.4, 1], spread: 0.9, rise: 1.7, colors: [0x241038, 0x10041c, 0x000000], glow: 1, opacity: 0.4, additive: false, endScale: 2.2, spin: 1.2 }),
+      def({ kind: 'spark', mode: 'rise', count: 24, birth: [0.55, 0.85], life: [0.5, 0.9], size: [0.03, 0.08], speed: [0.6, 1.6], spread: 0.9, rise: 2, colors: [0x8a70c0, 0x402060, 0x0a0412], glow: 2, opacity: 0.6, spin: 6 }),
     ],
-    ring: { color: 0x6a30a0, radius: 2.4, at: 0.02 },
-    light: { color: 0x6a30a0, intensity: 1.1 },
+    ring: { color: 0x6a30a0, radius: 2.2, at: 0.02 },
+    light: { color: 0x4a2060, intensity: 0.8 },
   },
   arcane: {
-    layers: [
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.7], life: [9, 9], size: [0.3, 0.3], speed: [0, 0], spread: 0, colors: [0xffffff, 0x8060ff, 0x3010a0], glow: 3, opacity: 0.65, endScale: 1 }),
-      def({ kind: 'rune', mode: 'orbit', count: 30, birth: [0, 0.3], life: [0.65, 1], size: [0.12, 0.28], speed: [0, 0], spread: 0, rise: 0.55, colors: ARCANE, glow: 3, opacity: 0.95, spin: 5, radius: 1.6 }),
-      def({ kind: 'spark', mode: 'orbit', count: 90, birth: [0, 0.45], life: [0.5, 0.95], size: [0.04, 0.15], speed: [0, 0], spread: 0, rise: 1, colors: [0xffffff, 0x6050ff, 0xa020d0], glow: 3.8, opacity: 0.95, spin: 7, radius: 2.1 }),
-      def({ kind: 'soft', mode: 'orbit', count: 30, birth: [0, 0.4], life: [0.55, 0.95], size: [0.16, 0.45], speed: [0, 0], spread: 0, rise: 0.75, colors: ARCANE, glow: 2.2, opacity: 0.36, endScale: 2.2, radius: 1.2 }),
-      def({ kind: 'spark', mode: 'burst', count: 44, birth: [0.01, 0.09], life: [0.4, 0.8], size: [0.03, 0.12], speed: [2.5, 6], spread: 0.8, rise: 0.8, colors: ARCANE, glow: 3.6, opacity: 0.9, spin: 9 }),
+    // magia geométrica: 3 círculos rúnicos contrarrotantes + energía orbital + estallido final
+    decal: { color: 0x12082a, radius: 1.9, fill: 0.5, rim: 0.5, fillColor: 0x0a0418, rimColor: 0x6a40c8 },
+    glyphs: [
+      { tex: 'sigil', radius: 1.85, color: 0x8a6aff, opacity: 0.85, spin: 0.4 },
+      { tex: 'sigil', radius: 1.4, color: 0xb0a0ff, opacity: 0.75, spin: -0.55 },
+      { tex: 'runes', radius: 1.0, color: 0xd8ccff, opacity: 0.7, spin: 0.8 },
     ],
-    ring: { color: 0x6050ff, radius: 2.8, at: 0.02 },
-    light: { color: 0x6050ff, intensity: 1.6 },
+    layers: [
+      // motas brillantes que orbitan y suben en espiral
+      def({ kind: 'spark', mode: 'orbit', count: 60, birth: [0, 0.5], life: [0.6, 1.1], size: [0.04, 0.13], speed: [0, 0], spread: 0, rise: 0.9, colors: [0xffffff, 0x8a70ff, 0xd060ff], glow: 3.8, opacity: 0.95, spin: 6, radius: 1.9, lift: 0.35 }),
+      // runas/símbolos orbitando (energía entre puntos del círculo)
+      def({ kind: 'rune', mode: 'orbit', count: 22, birth: [0, 0.4], life: [0.7, 1.2], size: [0.1, 0.24], speed: [0, 0], spread: 0, rise: 0.5, colors: [0xd0c8ff, 0x7050e0, 0x30105a], glow: 2.8, opacity: 0.9, spin: -3, radius: 1.55, lift: 0.15 }),
+      def({ kind: 'rune', mode: 'orbit', count: 14, birth: [0.05, 0.45], life: [0.7, 1.2], size: [0.08, 0.2], speed: [0, 0], spread: 0, rise: 0.4, colors: [0xe8e0ff, 0x9070ff, 0x4018a0], glow: 3, opacity: 0.85, spin: 4, radius: 2.2, lift: 0.3 }),
+      // núcleos de energía suaves en los anillos
+      def({ kind: 'soft', mode: 'orbit', count: 20, birth: [0, 0.45], life: [0.6, 1], size: [0.14, 0.36], speed: [0, 0], spread: 0, rise: 0.6, colors: [0x6050ff, 0x3820a0, 0x100828], glow: 2.2, opacity: 0.34, endScale: 2, radius: 1.3, lift: 0.2 }),
+      // estallido en chispas al completar el dibujo
+      def({ kind: 'spark', mode: 'burst', count: 50, birth: [0.68, 0.78], life: [0.3, 0.6], size: [0.03, 0.11], speed: [2.5, 6], spread: 0.9, rise: 0.6, colors: [0xffffff, 0x9070ff, 0xd060ff], glow: 3.8, opacity: 0.92, spin: 10 }),
+    ],
+    light: { color: 0x7050e0, intensity: 1.7 },
   },
   arrow: {
     layers: [
@@ -877,17 +1129,19 @@ const LOOKS: Record<VfxType, Look> = {
     light: { color: 0xffa060, intensity: 2 },
   },
   chainlightning: {
+    // el arco salta entre N objetivos: 60-80ms entre saltos, cada arco más fino y tenue
+    bolts: { hops: 3, branches: 1, width: 0.045, dur: 0.16, delayStep: 0.075, dimStep: 0.28 },
     layers: [
-      def({ kind: 'spark', mode: 'chain', count: 24, birth: [0, 0.08], life: [0.12, 0.3], size: [0.05, 0.16], speed: [3, 7], spread: 0.3, gravity: -3, colors: CHAIN, glow: 4.2, opacity: 1, spin: 14 }),
-      def({ kind: 'spark', mode: 'chain', count: 24, birth: [0.22, 0.32], life: [0.12, 0.3], size: [0.05, 0.16], speed: [3, 7], spread: 0.3, gravity: -3, colors: CHAIN, glow: 4.2, opacity: 1, spin: 14 }),
-      def({ kind: 'spark', mode: 'chain', count: 26, birth: [0.46, 0.56], life: [0.12, 0.3], size: [0.05, 0.16], speed: [3, 7], spread: 0.3, gravity: -3, colors: CHAIN, glow: 4.2, opacity: 1, spin: 14 }),
-      def({ kind: 'soft', mode: 'burst', count: 18, birth: [0, 0.6], life: [0.16, 0.38], size: [0.18, 0.5], speed: [1, 4], spread: 0.9, colors: [0xffffff, 0x5fffd8, 0x08306e], glow: 3.4, opacity: 0.6, endScale: 2 }),
-      def({ kind: 'spark', mode: 'trail', count: 40, birth: [0, 0.62], life: [0.12, 0.3], size: [0.03, 0.1], speed: [6, 13], spread: 0.8, gravity: -4, colors: [0xffffff, 0x9fffe8, 0x1040a0], glow: 4, opacity: 0.9, spin: 12 }),
-      def({ kind: 'smoke', mode: 'burst', count: 12, birth: [0.02, 0.1], life: [0.4, 0.8], size: [0.4, 1], speed: [0.6, 1.6], spread: 0.8, rise: 0.8, colors: [0x304048, 0x182028, 0x080c10], glow: 1, opacity: 0.24, additive: false, endScale: 2.4 }),
+      // chispas en cada nodo (3 salvas escalonadas)
+      def({ kind: 'spark', mode: 'burst', count: 16, birth: [0, 0.06], life: [0.1, 0.26], size: [0.03, 0.1], speed: [2, 6], spread: 0.5, gravity: -4, colors: CHAIN, glow: 4, opacity: 0.95, spin: 12 }),
+      def({ kind: 'spark', mode: 'burst', count: 16, birth: [0.16, 0.24], life: [0.1, 0.26], size: [0.03, 0.1], speed: [2, 6], spread: 0.5, gravity: -4, colors: CHAIN, glow: 4, opacity: 0.95, spin: 12 }),
+      def({ kind: 'spark', mode: 'burst', count: 16, birth: [0.32, 0.4], life: [0.1, 0.26], size: [0.03, 0.1], speed: [2, 6], spread: 0.5, gravity: -4, colors: CHAIN, glow: 4, opacity: 0.95, spin: 12 }),
+      // destello corto en el origen (sin humo)
+      def({ kind: 'spark', mode: 'head', count: 1, birth: [0, 0.08], life: [9, 9], size: [0.26, 0.36], speed: [0, 0], spread: 0, colors: [0xffffff, 0xcfffe8, 0x2070c0], glow: 4.5, opacity: 0.85, endScale: 1, fadeOut: 0.4 }),
+      // chispas del arco principal
+      def({ kind: 'spark', mode: 'trail', count: 40, birth: [0, 0.6], life: [0.1, 0.26], size: [0.02, 0.08], speed: [6, 13], spread: 0.8, gravity: -4, colors: CHAIN, glow: 4, opacity: 0.9, spin: 12 }),
     ],
-    ribbon: 'arc',
-    ring: { color: 0x5fffd8, radius: 2.2, at: 0.58 },
-    light: { color: 0x7fffe8, intensity: 3 },
+    light: { color: 0x7fffe8, intensity: 3.5 },
   },
   icespear: {
     layers: [
@@ -950,15 +1204,23 @@ const LOOKS: Record<VfxType, Look> = {
     light: { color: 0x80d040, intensity: 0.9 },
   },
   bleed: {
+    // Sangrado real: brote balístico en pulsos decrecientes desde la herida.
+    // Gotas con física (gravedad+drag), manchas persistentes que se secan,
+    // charco que crece lento. SIN luz, aros, runas ni aditivo.
+    frost: { radius: 0.72, color: 0x330404, opacity: 0.92, growSec: BLD.poolGrowTime, fadeSec: 3.0, dry: true, tex: 'stain' },
     layers: [
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.14], life: [9, 9], size: [0.24, 0.24], speed: [0, 0], spread: 0, colors: BLOOD, glow: 1.8, opacity: 0.7, additive: false, endScale: 1 }),
-      def({ kind: 'spark', mode: 'burst', count: 54, birth: [0.02, 0.16], life: [0.3, 0.7], size: [0.05, 0.15], speed: [2, 6], spread: 0.9, gravity: -12, colors: BLOOD, glow: 2.4, opacity: 0.95, spin: 10 }),
-      def({ kind: 'soft', mode: 'burst', count: 30, birth: [0.02, 0.2], life: [0.4, 0.9], size: [0.12, 0.36], speed: [1.5, 4], spread: 1, gravity: -9, colors: BLOOD, glow: 1.6, opacity: 0.75, additive: false, endScale: 1.6 }),
-      def({ kind: 'shard', mode: 'burst', count: 22, birth: [0.03, 0.18], life: [0.45, 0.9], size: [0.07, 0.2], speed: [2, 5], spread: 0.8, gravity: -14, colors: BLOOD, glow: 1.5, opacity: 0.85, spin: 11 }),
-      def({ kind: 'smoke', mode: 'burst', count: 16, birth: [0.06, 0.24], life: [0.5, 1], size: [0.4, 1], speed: [0.5, 1.5], spread: 0.9, rise: 0.3, colors: BLOOD_MIST, glow: 1, opacity: 0.3, additive: false, endScale: 2.2 }),
+      // tinte rojo sutil sobre el token mientras brota
+      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 0.3], life: [5.2, 5.2], size: [0.55, 0.55], speed: [0, 0], spread: 0, colors: [0x5a0808, 0x2a0202, 0x000000], glow: 1, opacity: 0.2, additive: false, endScale: 1, pulse: 0.3 }),
+      // gotas balísticas: ráfaga 0-120ms + pulsos 0.20/0.50/0.85/1.25s + goteo
+      def({ kind: 'soft', mode: 'blood', count: BLD_TOTAL_DROPS, birth: [0, 0], life: [1, 1], size: BLD.sizeBase, speed: [1, 1], spread: 0, colors: BLD.colorFresh, glow: 1.15, opacity: 0.95, additive: false, wet: true, flat: true, fadeOut: 0.4 }),
+      // bruma de microgotas en cada pulso (alfa muy baja, vida corta)
+      ...BLD.pulseTimes.map((pt, i) => def({
+        kind: 'soft', mode: 'burst', count: BLD.mistPerPulse[i],
+        birth: [0, 0], birthSec: [Math.max(0, pt - 0.04), pt + (i === 0 ? 0.12 : 0.05)],
+        life: [0.15, 0.3], size: [0.025, 0.07], speed: [0.4, 1.1], spread: 0.45, bias: 0.5,
+        colors: [0x6a0404, 0x3a0202, 0x1a0101], glow: 1, opacity: 0.15, additive: false, flat: true, fadeOut: 0.5,
+      })),
     ],
-    ring: { color: 0xaa1020, radius: 1.4, at: 0.02 },
-    light: { color: 0xaa1020, intensity: 0.7 },
   },
   toxiccloud: {
     layers: [
@@ -972,15 +1234,15 @@ const LOOKS: Record<VfxType, Look> = {
     light: { color: 0x60c020, intensity: 1 },
   },
   sonicwave: {
+    // 4 anillos concéntricos escalonados cada ~100ms, borde brillante + relleno interior
+    shockRings: { count: 4, stagger: 0.1, radius: 5.4, color: 0xa8e4ff, at: 0.02, dur: 0.32 },
     layers: [
-      def({ kind: 'rune', mode: 'orbit', count: 40, birth: [0, 0.2], life: [0.35, 0.7], size: [0.12, 0.3], speed: [0, 0], spread: 0, rise: 0.15, colors: SONIC, glow: 3, opacity: 0.9, spin: 3, radius: 2.2 }),
-      def({ kind: 'spark', mode: 'burst', count: 76, birth: [0, 0.14], life: [0.22, 0.5], size: [0.03, 0.11], speed: [5, 11], spread: 1.5, rise: 0.2, gravity: -1.5, colors: [0xffffff, 0xa8e4ff, 0x2a50a0], glow: 4, opacity: 0.92, spin: 8 }),
-      def({ kind: 'soft', mode: 'burst', count: 24, birth: [0, 0.12], life: [0.2, 0.5], size: [0.2, 0.55], speed: [3, 7], spread: 1.3, rise: 0.2, colors: SONIC, glow: 2.6, opacity: 0.4, endScale: 2.6 }),
-      def({ kind: 'shard', mode: 'burst', count: 28, birth: [0.02, 0.16], life: [0.3, 0.65], size: [0.08, 0.24], speed: [4, 8], spread: 1.2, gravity: -3, colors: [0xffffff, 0xc0e8ff, 0x2040a0], glow: 2.4, opacity: 0.7, spin: 6 }),
-      def({ kind: 'smoke', mode: 'burst', count: 18, birth: [0.04, 0.2], life: [0.5, 0.9], size: [0.6, 1.4], speed: [1, 2.4], spread: 1.4, rise: 0.6, colors: [0x5070a0, 0x283860, 0x0c1020], glow: 1, opacity: 0.24, additive: false, endScale: 2.6 }),
+      // polvo claro empujado hacia afuera por el frente de la onda
+      def({ kind: 'soft', mode: 'burst', count: 34, birth: [0, 0.3], life: [0.4, 0.8], size: [0.14, 0.4], speed: [4, 9], spread: 1.4, rise: 0.15, colors: [0xd8e4f0, 0xa8b8c8, 0x6a7888], glow: 1.2, opacity: 0.3, additive: false, endScale: 1.8, spin: 2 }),
+      def({ kind: 'rune', mode: 'orbit', count: 30, birth: [0, 0.25], life: [0.3, 0.6], size: [0.1, 0.26], speed: [0, 0], spread: 0, rise: 0.15, colors: SONIC, glow: 3, opacity: 0.85, spin: 3, radius: 2.2 }),
+      def({ kind: 'spark', mode: 'burst', count: 60, birth: [0, 0.2], life: [0.16, 0.4], size: [0.02, 0.09], speed: [5, 12], spread: 1.5, rise: 0.2, gravity: -1.5, colors: [0xffffff, 0xa8e4ff, 0x2a50a0], glow: 4, opacity: 0.92, spin: 8 }),
     ],
-    ring: { color: 0xa8e4ff, radius: 5, at: 0.02 },
-    light: { color: 0xa8e4ff, intensity: 1.4 },
+    light: { color: 0xa8e4ff, intensity: 1.8 },
   },
   forcepush: {
     layers: [
@@ -1033,13 +1295,21 @@ const LOOKS: Record<VfxType, Look> = {
     light: { color: 0x9020d0, intensity: 1.4 },
   },
   hex: {
+    // maldición: tentáculos + marca rúnica oscura flotante con brillo magenta pulsante + ojos + runas
     layers: [
-      def({ kind: 'rune', mode: 'rain', count: 34, birth: [0, 0.6], life: [0.75, 0.75], size: [0.18, 0.4], speed: [3, 5], spread: 1.4, spawnHeight: 5.5, gravity: -10, colors: HEX, glow: 2.8, opacity: 0.9, spin: 4, oriented: true }),
-      def({ kind: 'soft', mode: 'head', count: 1, birth: [0, 1], life: [9, 9], size: [0.55, 0.55], speed: [0, 0], spread: 0, colors: [0x180028, 0x2a0840, 0x080010], glow: 1, opacity: 0.8, additive: false, endScale: 1, radius: 0.8 }),
-      def({ kind: 'rune', mode: 'orbit', count: 32, birth: [0, 0.35], life: [0.6, 1], size: [0.12, 0.3], speed: [0, 0], spread: 0, rise: 0.4, colors: HEX, glow: 2.8, opacity: 0.88, spin: -4, radius: 1.6 }),
-      def({ kind: 'spark', mode: 'implode', count: 46, birth: [0.1, 0.7], life: [0.4, 0.85], size: [0.03, 0.12], speed: [2, 4.5], spread: 0.6, colors: [0xe0b0ff, 0x8a20d0, 0x100020], glow: 3.4, opacity: 0.9, spin: -10, radius: 1.8 }),
-      def({ kind: 'smoke', mode: 'implode', count: 30, birth: [0, 0.6], life: [0.7, 1.2], size: [0.5, 1.4], speed: [0.8, 2], spread: 0.7, colors: [0x241038, 0x10041c, 0x000000], glow: 1, opacity: 0.48, additive: false, endScale: 1.5, radius: 1.9, spin: -3 }),
-      def({ kind: 'shard', mode: 'burst', count: 24, birth: [0.05, 0.2], life: [0.35, 0.75], size: [0.08, 0.24], speed: [2, 5], spread: 1, gravity: -6, colors: HEX, glow: 1.8, opacity: 0.8, spin: 9 }),
+      def({ kind: 'soft', mode: 'grow', count: 6, birth: [0, 0.2], life: [1.3, 1.5], size: [0.35, 0.65], speed: [0, 0], spread: 1, mesh: 'tendril', colors: [0x0d0516, 0x2a1040, 0x000000] }),
+      // marca oscura flotante sobre el token con brillo magenta que pulsa lento
+      def({ kind: 'rune', mode: 'orbit', count: 1, birth: [0.15, 0.3], life: [9, 9], size: [0.5, 0.62], speed: [0, 0], spread: 0, rise: 0, colors: [0x1a0a28, 0x8a20d0, 0x30004a], glow: 3.2, opacity: 0.95, spin: 0.6, radius: 0.05, lift: 1.35, pulse: 0.4 }),
+      def({ kind: 'rune', mode: 'orbit', count: 1, birth: [0.15, 0.3], life: [9, 9], size: [0.56, 0.68], speed: [0, 0], spread: 0, rise: 0, colors: [0x0a0414, 0xd060ff, 0x50008a], glow: 2.4, opacity: 0.4, spin: -0.9, radius: 0.02, lift: 1.35, pulse: 0.5 }),
+      // ojos magenta que parpadean
+      def({ kind: 'spark', mode: 'orbit', count: 10, birth: [0.1, 0.6], life: [0.4, 0.8], size: [0.05, 0.12], speed: [0, 0], spread: 0, rise: 0.8, colors: [0xff5fd0, 0xd020a0, 0x40001e], glow: 3.4, opacity: 0.9, spin: 4, radius: 0.6, lift: 0.5, pulse: 0.6 }),
+      // runas que caen (identidad del hex)
+      def({ kind: 'rune', mode: 'rain', count: 26, birth: [0, 0.55], life: [0.7, 0.75], size: [0.16, 0.36], speed: [3, 5], spread: 1.5, spawnHeight: 5.5, gravity: -10, colors: HEX, glow: 2.8, opacity: 0.9, spin: 4, oriented: true }),
+      // volutas oscuras en el suelo
+      def({ kind: 'smoke', mode: 'orbit', count: 22, birth: [0, 0.5], life: [0.7, 1.2], size: [0.5, 1.2], speed: [0, 0], spread: 0, rise: 0.1, colors: [0x1c0a2e, 0x0d0418, 0x000000], glow: 1, opacity: 0.28, additive: false, endScale: 2.2, radius: 1.6, spin: -1.4 }),
+      // ceniza final
+      def({ kind: 'smoke', mode: 'rise', count: 20, birth: [0.6, 0.88], life: [0.6, 1.1], size: [0.3, 0.75], speed: [0.4, 1], spread: 0.9, rise: 1.7, colors: [0x241038, 0x10041c, 0x000000], glow: 1, opacity: 0.38, additive: false, endScale: 2.2, spin: -1.2 }),
+      def({ kind: 'spark', mode: 'implode', count: 40, birth: [0, 0.6], life: [0.4, 0.85], size: [0.03, 0.12], speed: [2, 4.5], spread: 0.6, colors: [0xe0b0ff, 0x8a20d0, 0x100020], glow: 3.4, opacity: 0.9, spin: -10, radius: 1.8 }),
     ],
     ring: { color: 0x8a20d0, radius: 2.6, at: 0.02 },
     light: { color: 0x8a20d0, intensity: 1.2 },
@@ -1097,6 +1367,8 @@ uniform float uAtlas; // 1.0 = 2x2 atlas, 0.0 = single
 uniform float uErodeStart;
 uniform float uPulse;
 uniform float uStreak;
+uniform float uHardEdge;
+uniform float uFlat;
 varying float vAge;
 varying float vSeed;
 varying float vRot;
@@ -1162,20 +1434,102 @@ void main() {
   float erode = mix(1.0, smoothstep(erodeT * 0.72, erodeT * 0.72 + 0.30, n * 0.75 + radial * 0.35), smoothstep(erodeStart - 0.05, erodeStart + 0.15, t));
   float alpha = tex * radial * erode * uOpacity * uPulse;
   alpha *= smoothstep(0.0, uFadeIn, t) * (1.0 - smoothstep(uFadeOut, 1.0, t));
+  // borde líquido nítido (sangre): umbral de alfa con perturbación de ruido
+  if (uHardEdge > 0.5) {
+    float th = 0.40 + 0.14 * n;
+    alpha = smoothstep(th, th + 0.14, alpha);
+  }
   if (alpha < 0.006) discard;
 
   // temperatura: caliente al nacer, enfría con edad (ruido modula)
   float heat = clamp((1.0 - t) * (0.62 + 0.38 * n), 0.0, 1.0);
   vec3 dark = vec3(0.06, 0.025, 0.02);
-  vec3 col = heat < 0.22
-    ? mix(dark, uColorC, heat / 0.22)
-    : (heat < 0.52 ? mix(uColorC, uColorB, (heat - 0.22) / 0.30)
-                   : mix(uColorB, uColorA, (heat - 0.52) / 0.48));
+  vec3 col;
+  float glowK;
+  if (uFlat > 0.5) {
+    // color plano por partícula (sangre): sin rampa de temperatura, variación por seed
+    col = mix(uColorC, uColorA, vSeed);
+    glowK = 0.85;
+  } else {
+    col = heat < 0.22
+      ? mix(dark, uColorC, heat / 0.22)
+      : (heat < 0.52 ? mix(uColorC, uColorB, (heat - 0.22) / 0.30)
+                     : mix(uColorB, uColorA, (heat - 0.52) / 0.48));
+    glowK = 0.28 + 0.72 * heat;
+  }
 
   // limitar saturación aditiva (ACES-ish) para no blanquear
-  vec3 outCol = col * (uGlow * (0.28 + 0.72 * heat));
+  vec3 outCol = col * (uGlow * glowK);
   outCol = (outCol * (2.51 * outCol + 0.03)) / (outCol * (2.43 * outCol + 0.59) + 0.14);
   gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), clamp(alpha, 0.0, 1.0));
+}`;
+
+// ── Manchas de sangre (decals en el piso) ──────────────────
+// InstancedMesh de planos tirados en el suelo. aInfo = (birthSec, seed, 0, 0).
+// El ciclo de vida corre en el shader: aparece rápido, se seca (oscurece y
+// pierde el especular) y se desvanece — todo en segundos relativos al impacto.
+const STAIN_VERTEX = `
+attribute vec4 aInfo;
+uniform float uTime;
+varying vec2 vUv;
+varying float vSeed;
+varying float vAge;
+void main() {
+  vUv = uv;
+  vSeed = aInfo.y;
+  vAge = uTime - aInfo.x;
+  vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+}`;
+
+const STAIN_FRAGMENT = `
+uniform sampler2D uMap;
+uniform vec3 uColA;
+uniform vec3 uColB;
+uniform vec3 uColC;
+uniform vec3 uDry;
+uniform float uOpacity;
+uniform float uDryStart;
+uniform float uDryEnd;
+uniform float uFadeStart;
+uniform float uFadeEnd;
+varying vec2 vUv;
+varying float vSeed;
+varying float vAge;
+
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453123); }
+float noise(vec2 p){
+  vec2 i=floor(p); vec2 f=fract(p);
+  float a=hash(i), b=hash(i+vec2(1.0,0.0)), c=hash(i+vec2(0.0,1.0)), d=hash(i+vec2(1.0,1.0));
+  vec2 u=f*f*(3.0-2.0*f);
+  return mix(a,b,u.x)+(c-a)*u.y*(1.0-u.x)+(d-b)*u.x*u.y;
+}
+
+void main() {
+  if (vAge < 0.0) discard;
+  float tex = texture2D(uMap, vUv).a;
+  if (tex < 0.02) discard;
+  float age = vAge;
+  float inK = smoothstep(0.0, 0.16, age);
+  float dryK = smoothstep(uDryStart, uDryEnd, age);
+  float fadeK = 1.0 - smoothstep(uFadeStart, uFadeEnd, age);
+  if (fadeK <= 0.001) discard;
+  // tono fresco variable por mancha → mezcla al seco
+  float h = hash(vec2(vSeed, vSeed * 3.71));
+  vec3 fresh = h < 0.34 ? uColA : (h < 0.67 ? uColB : uColC);
+  vec3 col = mix(fresh, uDry, dryK);
+  // centro más oscuro, borde apenas más claro (volumen falso)
+  float d = length(vUv - 0.5) * 2.0;
+  col *= 0.80 + 0.24 * smoothstep(0.95, 0.15, d);
+  // brillo húmedo: punto especular chico que se apaga al secarse
+  float sp = smoothstep(0.20, 0.0, length(vUv - vec2(0.38, 0.62))) * (1.0 - dryK);
+  col += vec3(0.5, 0.46, 0.46) * sp;
+  // borde orgánico: ruido sobre el alfa de la textura
+  float n = noise(vUv * 6.0 + vSeed * 19.0);
+  float alpha = tex * (0.72 + 0.42 * n) * inK * fadeK * uOpacity;
+  alpha = smoothstep(0.04, 0.30, alpha);
+  if (alpha < 0.008) discard;
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
 }`;
 
 type Particle = {
@@ -1193,6 +1547,11 @@ type Particle = {
   flight: number;                      // segundos de vuelo (shot/fall)
 };
 
+type StainRt = {
+  mesh: THREE.InstancedMesh;
+  mat: THREE.ShaderMaterial;
+};
+
 type Layer = {
   cfg: LayerCfg;
   particles: Particle[];
@@ -1200,6 +1559,7 @@ type Layer = {
   material: THREE.Material;
   points: THREE.Points | null;
   inst: THREE.InstancedMesh | null;
+  stains: StainRt | null;
   positions: Float32Array;
   ages: Float32Array;
   sizes: Float32Array;
@@ -1239,11 +1599,12 @@ function buildLayer(
   const fallPoints = areaPoints && areaPoints.length ? areaPoints : [[to[0], to[2]] as [number, number]];
   for (let i = 0; i < cfg.count; i++) {
     const rnd = seededRandom((seed ^ Math.imul(i + 1, 2654435761)) >>> 0);
-    const birth = cfg.arrival
+    let birth = cfg.arrival
       ? Math.min(0.94, Math.max(0.04, arrivalT + (rnd() - 0.5) * 0.05))
       : cfg.stagger
         ? cfg.birth[0] + (cfg.birth[1] - cfg.birth[0]) * (cfg.count > 1 ? i / (cfg.count - 1) : 0.5) + (rnd() - 0.5) * 0.015
         : cfg.birth[0] + (cfg.birth[1] - cfg.birth[0]) * rnd();
+    if (cfg.birthSec) birth = (cfg.birthSec[0] + (cfg.birthSec[1] - cfg.birthSec[0]) * rnd()) / durationSec;
     const pose = vfxEmitterPose(type, birth, from, to, offsetY);
     const jitterA = (rnd() - 0.5) * cfg.spread;
     let ox: number, oy: number, oz: number;
@@ -1252,6 +1613,7 @@ function buildLayer(
     let flight = 0;
     let curParams = [0, 0, 0, 0];
     let extraLife = 0;
+    let sizeOverride = 0;
 
     if (cfg.mode === 'shot') {
       // proyectil individual: spawn en el tirador, llega a to + dispersión cónica
@@ -1320,6 +1682,74 @@ function buildLayer(
       const tFlight2 = (2 * vyUp) / g;   // segundo bote (sube y vuelve)
       curParams = [t1, tFlight2, vyUp, rnd() * Math.PI * 2];
       extraLife = t1 + tFlight2 + 0.3;
+    } else if (cfg.mode === 'blood') {
+      // ── Gota de sangre balística ──
+      // Nace en la herida (to, torso), sale opuesta al atacante en cono con
+      // elevación, cae por gravedad y deja mancha en el punto de impacto.
+      // params = [vx0, vy0, vz0, 0]; ex/ez/ey/flight = impacto y tiempo de vuelo.
+      const B = BLD;
+      const g = Math.abs(B.gravity);
+      const k = B.drag;
+      // schedule: pulsos decrecientes + goteo continuo
+      const pulseTotal = B.dropsPerPulse.reduce((a, b) => a + b, 0);
+      let pulseIdx = -1;
+      let birthT: number;
+      let inten: number;
+      let drip = false;
+      if (i < pulseTotal) {
+        let acc = 0;
+        for (let pi = 0; pi < B.pulseTimes.length; pi++) {
+          acc += B.dropsPerPulse[pi];
+          if (i < acc) { pulseIdx = pi; break; }
+        }
+        const pt = B.pulseTimes[pulseIdx];
+        birthT = pulseIdx === 0
+          ? rnd() * (B.initialBurstMs / 1000)
+          : pt + (rnd() - 0.5) * 0.09;
+        inten = B.pulseIntensity[pulseIdx];
+      } else {
+        drip = true;
+        const di = i - pulseTotal;
+        birthT = B.dripStart + ((B.dripEnd - B.dripStart) * di) / Math.max(1, B.dripCount - 1) + (rnd() - 0.5) * 0.12;
+        inten = 0.8;
+      }
+      birth = Math.min(0.98, Math.max(0.001, birthT / durationSec));
+      // origen: herida a la altura del torso (~0.6 del token), jitter chico
+      ox = to[0] + (rnd() - 0.5) * 0.22;
+      oy = to[1] + offsetY + 0.55 + (rnd() - 0.5) * 0.18;
+      oz = to[2] + (rnd() - 0.5) * 0.22;
+      // dirección: opuesta al atacante (from→to), cono + elevación
+      let ax = to[0] - from[0];
+      let az = to[2] - from[2];
+      const al = Math.hypot(ax, az);
+      if (al < 0.01) { ax = Math.cos(rnd() * Math.PI * 2); az = Math.sin(rnd() * Math.PI * 2); }
+      else { ax /= al; az /= al; }
+      const coneR = (B.coneDeg * Math.PI) / 180;
+      const azim = (rnd() - 0.5) * 2 * coneR;
+      const ca = Math.cos(azim), sa = Math.sin(azim);
+      const px = -az, pz = ax; // perpendicular horizontal
+      const hx = ax * ca + px * sa;
+      const hz = az * ca + pz * sa;
+      const el = ((drip ? B.dripElevDeg : B.elevDeg[0] + (B.elevDeg[1] - B.elevDeg[0]) * rnd()) * Math.PI) / 180;
+      const spd = (B.speedRange[0] + (B.speedRange[1] - B.speedRange[0]) * Math.pow(rnd(), 0.72)) * inten;
+      const vy0 = spd * Math.sin(el);
+      const vh = spd * Math.cos(el);
+      const vx0 = hx * vh;
+      const vz0 = hz * vh;
+      // impacto: y(t) = oy + vy0 t - ½ g t² = piso → raíz positiva de la caída
+      const floorY = to[1] + offsetY + 0.02;
+      const disc = vy0 * vy0 + 2 * g * (oy - floorY);
+      const tImpact = Math.min(1.4, (vy0 + Math.sqrt(Math.max(0, disc))) / g);
+      const ek = (1 - Math.exp(-k * tImpact)) / k;
+      ex = ox + vx0 * ek;
+      ez = oz + vz0 * ek;
+      ey = floorY;
+      flight = tImpact;
+      extraLife = tImpact + 0.07; // muere al tocar el piso (la mancha queda)
+      curParams = [vx0, vy0, vz0, 0];
+      // tamaño: muchas gotas diminutas, pocas grandes (fórmula del spec)
+      sizeOverride = B.sizeBase[0] * (0.25 + Math.pow(rnd(), 2.5) * 1.5) * (drip ? 1.25 : 1) * (0.8 + inten * 0.25);
+      dirX = vx0; dirY = vy0; dirZ = vz0;
     } else if (cfg.mode === 'trail' || cfg.mode === 'head') {
       const anchor = MELEE_VFX.has(type) ? to : pose.position;
       ox = anchor[0]; oy = anchor[1]; oz = anchor[2];
@@ -1368,7 +1798,7 @@ function buildLayer(
       oz = from[2] + (to[2] - from[2]) * node;
       oy = from[1] + offsetY + (to[1] - from[1]) * node + 0.3 + (rnd() - 0.5) * 0.5;
       dirX = to[0] - from[0]; dirY = 0; dirZ = to[2] - from[2];
-    } else if (cfg.mode === 'implode') {
+    } else if (cfg.mode === 'implode' || cfg.mode === 'spiralIn') {
       const theta = rnd() * Math.PI * 2;
       const phi = Math.acos(2 * rnd() - 1);
       const ux = Math.sin(phi) * Math.cos(theta);
@@ -1402,11 +1832,22 @@ function buildLayer(
       dirY = Math.cos(phi) * 0.75 + 0.25;
       dirZ = Math.sin(phi) * Math.sin(theta);
     }
+    // sesgo direccional: mezcla la dirección radial con el eje from→to (abanico opuesto al golpe)
+    if (cfg.bias && (cfg.mode === 'burst' || cfg.mode === 'burstArea' || cfg.mode === 'burstPoints')) {
+      const k = cfg.bias;
+      const bx = to[0] - from[0], bz = to[2] - from[2];
+      const bl = Math.hypot(bx, bz) || 1;
+      dirX = dirX * (1 - k) + (bx / bl) * k;
+      dirZ = dirZ * (1 - k) + (bz / bl) * k;
+      dirY *= 1 - k * 0.7;
+    }
     const b = basis(dirX, dirY, dirZ);
     const biased = Math.pow(rnd(), 2.4); // muchas chicas, pocas grandes
     // 15% grandes/blandas para cuerpo interior
     const big = rnd() < 0.15 ? (1.35 + rnd() * 0.55) : 1.0;
-    const size = (cfg.size[0] + (cfg.size[1] - cfg.size[0]) * (0.4 + biased * 1.6)) * big;
+    const size = sizeOverride > 0
+      ? sizeOverride
+      : (cfg.size[0] + (cfg.size[1] - cfg.size[0]) * (0.4 + biased * 1.6)) * big;
     const speed = (cfg.speed[0] + (cfg.speed[1] - cfg.speed[0]) * rnd()) * (0.75 + rnd() * 0.5);
     const ft = type === 'flamethrower';
     const stretchMax = cfg.mode === 'stream' ? (ft ? FLAMETHROWER_VFX_CONFIG.estiramiento[1] : 1.6) : 1.0;
@@ -1456,6 +1897,92 @@ function buildLayer(
     stretches[i] = particles[i].stretch;
   }
   const params = new Float32Array(paramList);
+
+  // ── Manchas de impacto (sangre): una por gota + satélites, persistentes ──
+  // Se hornean estáticas; el shader maneja aparición/secado/desvanecido por uTime.
+  let stains: StainRt | null = null;
+  if (cfg.mode === 'blood' && particles.length) {
+    const B = BLD;
+    const k = B.drag;
+    const floorY = to[1] + offsetY + 0.045;
+    const mains: { x: number; z: number; yaw: number; sx: number; sy: number; birth: number; seed: number }[] = [];
+    const sats: typeof mains = [];
+    const rndSt = seededRandom((seed ^ 0x51ab) >>> 0);
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      if (p.size < B.stainMinSize || p.flight <= 0) continue;
+      const pi = i * 4;
+      const vh0 = Math.hypot(params[pi], params[pi + 2]);
+      const vhImpact = vh0 * Math.exp(-k * p.flight);
+      const elong = Math.min(1.9, Math.max(0.55, vhImpact / 2.6));
+      const len = Math.min(0.5, Math.max(0.07, p.size * (B.stainLen[0] + (B.stainLen[1] - B.stainLen[0]) * rndSt()) * elong));
+      const wid = len * (0.4 + rndSt() * 0.35);
+      const yaw = Math.atan2(-p.dz, p.dx);
+      const jx = (rndSt() - 0.5) * p.size * 0.8;
+      const jz = (rndSt() - 0.5) * p.size * 0.8;
+      mains.push({ x: p.ex + jx, z: p.ez + jz, yaw, sx: len, sy: wid, birth: p.birth + p.flight + 0.015, seed: rndSt() });
+      if (rndSt() < B.stainSatelliteChance && sats.length + mains.length < B.stainMax) {
+        const sa = yaw + (rndSt() - 0.5) * 1.6;
+        const so = 0.08 + rndSt() * 0.16;
+        const ss = len * (0.3 + rndSt() * 0.3);
+        sats.push({
+          x: p.ex + Math.cos(sa) * so, z: p.ez - Math.sin(sa) * so,
+          yaw: sa, sx: ss, sy: ss * 0.6, birth: p.birth + p.flight + 0.03 + rndSt() * 0.05, seed: rndSt(),
+        });
+      }
+    }
+    const list = [...mains, ...sats].slice(0, B.stainMax);
+    if (list.length) {
+      const stainGeo = new THREE.PlaneGeometry(1, 1);
+      const info = new Float32Array(list.length * 4);
+      list.forEach((s, i) => {
+        info[i * 4] = s.birth;
+        info[i * 4 + 1] = s.seed;
+      });
+      stainGeo.setAttribute('aInfo', new THREE.InstancedBufferAttribute(info, 4));
+      const stainMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uMap: { value: getStainTexture() },
+          uTime: { value: 0 },
+          uColA: { value: new THREE.Color(B.colorFresh[0]) },
+          uColB: { value: new THREE.Color(B.colorFresh[1]) },
+          uColC: { value: new THREE.Color(B.colorFresh[2]) },
+          uDry: { value: new THREE.Color(B.colorDry) },
+          uOpacity: { value: 0.92 },
+          uDryStart: { value: B.dryStart },
+          uDryEnd: { value: B.dryEnd },
+          uFadeStart: { value: B.fadeStart },
+          uFadeEnd: { value: B.fadeEnd },
+        },
+        vertexShader: STAIN_VERTEX,
+        fragmentShader: STAIN_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const stainMesh = new THREE.InstancedMesh(stainGeo, stainMat, list.length);
+      stainMesh.frustumCulled = false;
+      const qFlat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+      const qYaw = new THREE.Quaternion();
+      const qm = new THREE.Quaternion();
+      const vm = new THREE.Vector3();
+      const sm = new THREE.Vector3();
+      const mm = new THREE.Matrix4();
+      list.forEach((s, i) => {
+        qYaw.setFromAxisAngle(_Y3, s.yaw);
+        qm.copy(qYaw).multiply(qFlat);
+        mm.compose(vm.set(s.x, floorY, s.z), qm, sm.set(s.sx, s.sy, 1));
+        stainMesh.setMatrixAt(i, mm);
+      });
+      stainMesh.instanceMatrix.needsUpdate = true;
+      stains = { mesh: stainMesh, mat: stainMat };
+    }
+  }
+
   const isMesh = !!cfg.mesh;
   let geometry: THREE.BufferGeometry;
   let material: THREE.Material;
@@ -1503,6 +2030,8 @@ function buildLayer(
         uPulse: { value: 1.0 },
         uMinPx: { value: cfg.minPx ?? 0 },
         uStreak: { value: (cfg.mode === 'shot' || cfg.mode === 'fall') ? 1 : 0 },
+        uHardEdge: { value: cfg.wet ? 1 : 0 },
+        uFlat: { value: cfg.flat ? 1 : 0 },
       },
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
@@ -1515,7 +2044,7 @@ function buildLayer(
     points = new THREE.Points(geometry, material);
     points.frustumCulled = false;
   }
-  return { cfg, particles, geometry, material, points, inst, positions, ages, sizes, seeds, rots, stretches, params };
+  return { cfg, particles, geometry, material, points, inst, stains, positions, ages, sizes, seeds, rots, stretches, params };
 }
 
 type Ribbon = {
@@ -1545,12 +2074,12 @@ const _dirV = new THREE.Vector3();
 const _Y3 = new THREE.Vector3(0, 1, 0);
 const _qSpin = new THREE.Quaternion();
 
-function buildRibbon(strand: number): Ribbon {
-  const size = (RIBBON_NODES + 1) * 2 * 3;
+function buildRibbon(strand: number, segs: number = RIBBON_NODES): Ribbon {
+  const size = (segs + 1) * 2 * 3;
   const positions = new Float32Array(size);
   const glowPositions = new Float32Array(size);
   const indices: number[] = [];
-  for (let i = 0; i < RIBBON_NODES; i++) {
+  for (let i = 0; i < segs; i++) {
     const a = i * 2;
     indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
   }
@@ -1575,6 +2104,107 @@ function buildRibbon(strand: number): Ribbon {
   glowMesh.renderOrder = 10;
   coreMesh.renderOrder = 11;
   return { geometry, positions, glowGeometry, glowPositions, core, glow, coreMesh, glowMesh, strand };
+}
+
+// ── Rayos (midpoint displacement) ──────────────────────────────────────────
+const BOLT_SEG = 32;      // segmentos del rayo principal (20-40 pedido)
+const BOLT_BRANCH_SEG = 14;
+const _boltA = new THREE.Vector3();
+const _boltB = new THREE.Vector3();
+const _boltP1 = new THREE.Vector3();
+const _boltP2 = new THREE.Vector3();
+const _boltDir = new THREE.Vector3();
+const _bloodVel = new THREE.Vector3();
+
+/** Desplazamiento de punto medio: señal 1D con offsets que decrecen. */
+function boltOffsets(seed: number, out: Float64Array): void {
+  const rnd = seededRandom(seed);
+  out[0] = 0;
+  out[BOLT_SEG] = (rnd() * 2 - 1) * 0.6;
+  let step = BOLT_SEG;
+  let amp = 1;
+  while (step > 1) {
+    step >>= 1;
+    for (let i = step; i < BOLT_SEG; i += step * 2) {
+      out[i] = (out[i - step] + out[i + step]) * 0.5 + (rnd() * 2 - 1) * amp * 0.85;
+    }
+    amp *= 0.5;
+  }
+}
+
+/**
+ * Genera una polilínea quebrada entre a y b (en coords locales del efecto).
+ * Escribe en `out` (Vector3[] prealocado, se reusa entre regeneraciones).
+ */
+function genBoltPath(
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+  seed: number, jag: number, out: THREE.Vector3[],
+): THREE.Vector3[] {
+  _boltA.set(ax, ay, az);
+  _boltB.set(bx, by, bz);
+  _boltDir.subVectors(_boltB, _boltA);
+  const len = _boltDir.length() || 1;
+  _boltDir.divideScalar(len);
+  const up = Math.abs(_boltDir.y) > 0.92 ? _boltP2.set(1, 0, 0) : _boltP2.set(0, 1, 0);
+  _boltP1.crossVectors(_boltDir, up).normalize();
+  _boltP2.crossVectors(_boltDir, _boltP1).normalize();
+  const o1 = new Float64Array(BOLT_SEG + 1);
+  const o2 = new Float64Array(BOLT_SEG + 1);
+  boltOffsets(seed, o1);
+  boltOffsets(seed ^ 0x9e3779b9, o2);
+  const amp = len * jag;
+  for (let i = 0; i <= BOLT_SEG; i++) {
+    const s = i / BOLT_SEG;
+    const v = out[i];
+    v.set(
+      ax + (bx - ax) * s + (_boltP1.x * o1[i] + _boltP2.x * o2[i] * 0.7) * amp,
+      ay + (by - ay) * s + (_boltP1.y * o1[i] + _boltP2.y * o2[i] * 0.7) * amp,
+      az + (bz - az) * s + (_boltP1.z * o1[i] + _boltP2.z * o2[i] * 0.7) * amp,
+    );
+  }
+  out[0].set(ax, ay, az);
+  out[BOLT_SEG].set(bx, by, bz);
+  return out;
+}
+
+type BoltRt = {
+  delay: number;   // segundos desde el inicio del efecto
+  life: number;    // segundos que vive el rayo
+  width: number;
+  dim: number;
+  paths: THREE.Vector3[][];  // [0]=principal, [1..]=ramas
+  ribbons: Ribbon[];        // mismo orden que paths
+  lastGen: number;
+};
+
+type ShockRingRt = {
+  group: THREE.Group;
+  rim: THREE.MeshBasicMaterial;
+  fill: THREE.MeshBasicMaterial;
+  at: number;   // fracción de la duración
+  dur: number;  // fracción de la duración
+  stagger: number; // segundos entre anillos
+  radius: number;
+};
+
+/** Textura radial para el relleno de los anillos de choque: brillante al borde, se apaga hacia el centro. */
+let _ringFillTex: THREE.CanvasTexture | null = null;
+function getRingFillTexture(): THREE.CanvasTexture {
+  if (_ringFillTex) return _ringFillTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.45, 'rgba(255,255,255,0.10)');
+  g.addColorStop(0.72, 'rgba(255,255,255,0.45)');
+  g.addColorStop(0.9, 'rgba(255,255,255,0.9)');
+  g.addColorStop(1, 'rgba(255,255,255,1)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  _ringFillTex = new THREE.CanvasTexture(c);
+  return _ringFillTex;
 }
 
 export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEffect; offsetY?: number; sizeScale?: number }) {
@@ -1602,9 +2232,81 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
     const layers = look.layers.map((cfg, i) =>
       buildLayer(cfg, (seed ^ Math.imul(i + 1, 40503)) >>> 0, durationSec, effect.type, effect.from, effect.to, offsetY, arrivalT, effect.areaPoints),
     );
-    const ribbons = look.ribbon
-      ? [buildRibbon(0), buildRibbon(1), buildRibbon(2), buildRibbon(3), buildRibbon(4)]
-      : [];
+    // ── Rayos: saltos encadenados (from→to→areaPoints) o caída del cielo ──
+    const boltEnds: Array<{ ax: number; ay: number; az: number; bx: number; by: number; bz: number }> = [];
+    if (look.bolts) {
+      const bc = look.bolts;
+      const hops = Math.max(1, bc.hops ?? 1);
+      // puntos del recorrido: from → to → targets cercanos (areaPoints [x,z] locales)
+      const pts: Array<[number, number, number]> = [
+        [effect.from[0], effect.from[1] + offsetY, effect.from[2]],
+        [effect.to[0], effect.to[1] + offsetY, effect.to[2]],
+      ];
+      if (hops > 1 && effect.areaPoints?.length) {
+        const extra = [...effect.areaPoints]
+          .sort((p, q) =>
+            ((p[0] - effect.to[0]) ** 2 + (p[1] - effect.to[2]) ** 2) -
+            ((q[0] - effect.to[0]) ** 2 + (q[1] - effect.to[2]) ** 2))
+          .slice(0, hops - 1);
+        for (const [x, z] of extra) pts.push([x, effect.to[1] + offsetY, z]);
+      }
+      const nBolts = Math.min(hops, pts.length - 1);
+      for (let i = 0; i < nBolts; i++) {
+        let ax = pts[i][0], ay = pts[i][1], az = pts[i][2];
+        const bx = pts[i + 1][0], by = pts[i + 1][1], bz = pts[i + 1][2];
+        if (bc.sky) { ay = by + 5.2; ax = bx; az = bz; }
+        boltEnds.push({ ax, ay, az, bx, by, bz });
+      }
+    }
+    const bolts: BoltRt[] = [];
+    if (look.bolts) {
+      const bc = look.bolts;
+      const width0 = bc.width ?? 0.055;
+      const life = (bc.dur ?? 0.3) * durationSec;
+      boltEnds.forEach((_e, i) => {
+        const nRibbons = 1 + (bc.branches ?? 2);
+        const paths: THREE.Vector3[][] = [];
+        const ribbons: Ribbon[] = [];
+        for (let r = 0; r < nRibbons; r++) {
+          const segs = r === 0 ? BOLT_SEG : BOLT_BRANCH_SEG;
+          paths.push(Array.from({ length: segs + 1 }, () => new THREE.Vector3()));
+          ribbons.push(buildRibbon(bolts.length * 8 + r, segs));
+        }
+        const dim = Math.max(0.25, 1 - i * (bc.dimStep ?? 0.25));
+        bolts.push({
+          delay: i * (bc.delayStep ?? 0.075),
+          life,
+          width: width0 * dim,
+          dim,
+          paths,
+          ribbons,
+          lastGen: -1,
+        });
+      });
+    }
+    // anillos de choque (borde brillante + relleno que se apaga hacia adentro)
+    const shockRings: ShockRingRt[] = [];
+    if (look.shockRings) {
+      const sc = look.shockRings;
+      const fillTex = getRingFillTexture();
+      for (let i = 0; i < sc.count; i++) {
+        const group = new THREE.Group();
+        group.position.set(effect.to[0], offsetY + 0.05, effect.to[2]);
+        const rim = new THREE.Mesh(
+          new THREE.RingGeometry(0.9, 1, 80),
+          new THREE.MeshBasicMaterial({ color: sc.color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+        );
+        rim.rotation.x = -Math.PI / 2;
+        const fill = new THREE.Mesh(
+          new THREE.CircleGeometry(1, 64),
+          new THREE.MeshBasicMaterial({ color: sc.color, map: fillTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+        );
+        fill.rotation.x = -Math.PI / 2;
+        fill.position.y = 0.005;
+        group.add(rim, fill);
+        shockRings.push({ group, rim: rim.material as THREE.MeshBasicMaterial, fill: fill.material as THREE.MeshBasicMaterial, at: sc.at ?? 0.02, dur: sc.dur ?? 0.3, stagger: sc.stagger, radius: sc.radius });
+      }
+    }
     const ring = look.ring
       ? new THREE.Mesh(
           new THREE.RingGeometry(0.82, 1, 64),
@@ -1637,7 +2339,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       ? new THREE.Mesh(
           new THREE.CircleGeometry(look.decal.radius, 48),
           new THREE.MeshBasicMaterial({
-            color: look.decal.color, transparent: true, opacity: 0,
+            color: look.decal.fillColor ?? look.decal.color, transparent: true, opacity: 0,
             depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
           }),
         )
@@ -1646,7 +2348,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       ? new THREE.Mesh(
           new THREE.RingGeometry(look.decal.radius * 0.94, look.decal.radius, 64),
           new THREE.MeshBasicMaterial({
-            color: look.decal.color, transparent: true, opacity: 0,
+            color: look.decal.rimColor ?? look.decal.color, transparent: true, opacity: 0,
             blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
           }),
         )
@@ -1675,13 +2377,14 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       shadowMesh.frustumCulled = false;
       shadowMesh.count = 0;
     }
-    // decal de escarcha texturizada (copo procedural): crece desde el centro y se apaga al final
-    let frost: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial } | null = null;
+    // decal de escarcha/mancha texturizada: crece desde el centro y se apaga al final
+    let frost: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; baseColor: THREE.Color } | null = null;
     if (look.frost) {
       const mesh = new THREE.Mesh(
         new THREE.CircleGeometry(look.frost.radius, 48),
         new THREE.MeshBasicMaterial({
-          map: getFrostTexture(), color: look.frost.color ?? 0xdff4ff,
+          map: look.frost.tex === 'stain' ? getStainTexture() : getFrostTexture(),
+          color: look.frost.color ?? 0xdff4ff,
           transparent: true, opacity: 0, depthWrite: false,
           side: THREE.DoubleSide, toneMapped: false,
         }),
@@ -1689,10 +2392,10 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       mesh.rotation.x = -Math.PI / 2;
       mesh.position.set(effect.to[0], offsetY + 0.05, effect.to[2]);
       mesh.frustumCulled = false;
-      frost = { mesh, mat: mesh.material as THREE.MeshBasicMaterial };
+      frost = { mesh, mat: mesh.material as THREE.MeshBasicMaterial, baseColor: (mesh.material as THREE.MeshBasicMaterial).color.clone() };
     }
     // parches de escarcha en puntos de impacto (granizo/lanza)
-    let frostPatches: { mesh: THREE.InstancedMesh; mat: THREE.MeshBasicMaterial; births: Float32Array; scales: Float32Array; pos: Float32Array } | null = null;
+    let frostPatches: { mesh: THREE.InstancedMesh; mat: THREE.MeshBasicMaterial; births: Float32Array; scales: Float32Array; pos: Float32Array; baseColor: THREE.Color } | null = null;
     if (look.frostPatches) {
       const fp = look.frostPatches;
       const rnd = seededRandom((seed ^ 0x5f3a) >>> 0);
@@ -1703,7 +2406,8 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       const mesh = new THREE.InstancedMesh(
         new THREE.PlaneGeometry(1, 1),
         new THREE.MeshBasicMaterial({
-          map: getFrostTexture(), color: 0xe8f8ff,
+          map: fp.tex === 'stain' ? getStainTexture() : getFrostTexture(),
+          color: fp.color ?? 0xe8f8ff,
           transparent: true, opacity: 0, depthWrite: false,
           side: THREE.DoubleSide, toneMapped: false,
         }),
@@ -1726,7 +2430,123 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
         scales[i * 3] = s;
       }
       mesh.instanceMatrix.needsUpdate = true;
-      frostPatches = { mesh, mat: mesh.material as THREE.MeshBasicMaterial, births, scales, pos };
+      frostPatches = { mesh, mat: mesh.material as THREE.MeshBasicMaterial, births, scales, pos, baseColor: (mesh.material as THREE.MeshBasicMaterial).color.clone() };
+    }
+    // columna de luz vertical (sagrado): cilindro aditivo + núcleo más brillante
+    let column: { group: THREE.Group; mats: THREE.ShaderMaterial[] } | null = null;
+    if (look.column) {
+      const cl = look.column;
+      const group = new THREE.Group();
+      group.position.set(effect.to[0], offsetY, effect.to[2]);
+      const mats: THREE.ShaderMaterial[] = [];
+      // haz sin "tapa": alpha con degradado vertical (fade arriba/abajo) + borde suave (fresnel)
+      const columnMat = (color: THREE.ColorRepresentation, opacity: number) => new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+        uniforms: {
+          uColor: { value: new THREE.Color(color) },
+          uOpacity: { value: opacity },
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          varying vec3 vN;
+          varying vec3 vV;
+          void main() {
+            vUv = uv;
+            vN = normalize(normalMatrix * normal);
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            vV = normalize(-mv.xyz);
+            gl_Position = projectionMatrix * mv;
+          }`,
+        fragmentShader: `
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          varying vec3 vN;
+          varying vec3 vV;
+          void main() {
+            // fade vertical: nace del piso y se disipa hacia arriba
+            float vert = smoothstep(0.0, 0.22, vUv.y) * (1.0 - smoothstep(0.55, 1.0, vUv.y));
+            // borde suave: el centro del haz brilla, la silueta se desvanece
+            float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.4);
+            float a = uOpacity * vert * (0.35 + 0.65 * rim);
+            gl_FragColor = vec4(uColor, a);
+          }`,
+      });
+      const outer = new THREE.Mesh(
+        new THREE.CylinderGeometry(cl.radius * 1.35, cl.radius * 1.6, cl.height, 24, 1, true),
+        columnMat(cl.color, 0.16),
+      );
+      outer.position.y = cl.height / 2;
+      const core = new THREE.Mesh(
+        new THREE.CylinderGeometry(cl.radius * 0.45, cl.radius * 0.6, cl.height, 16, 1, true),
+        columnMat(0xfff6d8, 0.3),
+      );
+      core.position.y = cl.height / 2;
+      group.add(outer, core);
+      group.frustumCulled = false;
+      mats.push(outer.material as THREE.ShaderMaterial, core.material as THREE.ShaderMaterial);
+      // god rays: láminas finas aditivas que cruzan el haz
+      for (let ri = 0; ri < 4; ri++) {
+        const ray = new THREE.Mesh(
+          new THREE.PlaneGeometry(cl.radius * 0.5, cl.height),
+          columnMat(cl.color, 0.05),
+        );
+        ray.position.y = cl.height / 2;
+        ray.rotation.y = (ri / 4) * Math.PI + 0.4;
+        ray.rotation.z = 0.12 * (ri - 1.5);
+        group.add(ray);
+        mats.push(ray.material as THREE.ShaderMaterial);
+      }
+      column = { group, mats };
+    }
+    // círculos rúnicos en el piso (sagrado/arcano): decals que giran lento en sentidos opuestos
+    const glyphs = (look.glyphs ?? []).map((g, gi) => {
+      const mesh = new THREE.Mesh(
+        new THREE.CircleGeometry(g.radius, 64),
+        new THREE.MeshBasicMaterial({
+          map: getGlyphTexture(g.tex), color: g.color,
+          transparent: true, opacity: 0, depthWrite: false,
+          blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false,
+        }),
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(effect.to[0], offsetY + 0.055 + gi * 0.002, effect.to[2]);
+      mesh.frustumCulled = false;
+      return { mesh, mat: mesh.material as THREE.MeshBasicMaterial, spec: g };
+    });
+    // anillos que se contraen hacia el centro (vacío)
+    const contractRings = (look.contractRings ? Array.from({ length: look.contractRings.count }, (_, i) => {
+      const mesh = new THREE.Mesh(
+        new THREE.RingGeometry(0.86, 1, 64),
+        new THREE.MeshBasicMaterial({
+          color: look.contractRings!.color, transparent: true, opacity: 0,
+          blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+        }),
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(effect.to[0], offsetY + 0.06 + i * 0.004, effect.to[2]);
+      mesh.frustumCulled = false;
+      return { mesh, mat: mesh.material as THREE.MeshBasicMaterial, idx: i };
+    }) : []);
+    // halo pulsante sobre el token (sagrado)
+    let halo: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial } | null = null;
+    if (look.halo) {
+      const h = look.halo;
+      const mesh = new THREE.Mesh(
+        new THREE.RingGeometry(h.radius * 0.78, h.radius, 48),
+        new THREE.MeshBasicMaterial({
+          color: h.color, transparent: true, opacity: 0,
+          blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+        }),
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(effect.to[0], effect.to[1] + offsetY + h.height, effect.to[2]);
+      mesh.frustumCulled = false;
+      halo = { mesh, mat: mesh.material as THREE.MeshBasicMaterial };
     }
     const rock = look.rock
       ? new THREE.Mesh(
@@ -1739,7 +2559,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       : null;
     const light = look.light ? new THREE.PointLight(look.light.color, look.light.intensity, 7, 2) : null;
     if (light) light.position.set(effect.to[0], effect.to[1] + offsetY + 0.45, effect.to[2]);
-    return { layers, ribbons, ring, impactFrom, decalFill, decalRim, shadowMesh, shadowLayers, rock, light, arrivalT, frost, frostPatches };
+    return { layers, bolts, boltEnds, shockRings, ring, impactFrom, decalFill, decalRim, shadowMesh, shadowLayers, rock, light, arrivalT, frost, frostPatches, column, glyphs, contractRings, halo };
   }, [effect.id, effect.type, effect.from, effect.to, effect.areaPoints, durationSec, look, offsetY]);
 
   useEffect(
@@ -1748,12 +2568,24 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
         layer.geometry.dispose();
         layer.material.dispose();
         layer.inst?.dispose();
+        layer.stains?.mesh.dispose();
+        layer.stains?.mat.dispose();
       }
-      for (const ribbon of engine.ribbons) {
-        ribbon.geometry.dispose();
-        ribbon.glowGeometry.dispose();
-        ribbon.core.dispose();
-        ribbon.glow.dispose();
+      for (const bolt of engine.bolts) {
+        for (const ribbon of bolt.ribbons) {
+          ribbon.geometry.dispose();
+          ribbon.glowGeometry.dispose();
+          ribbon.core.dispose();
+          ribbon.glow.dispose();
+        }
+      }
+      for (const sr of engine.shockRings) {
+        sr.group.traverse((o) => {
+          if (o instanceof THREE.Mesh) {
+            o.geometry.dispose();
+            (o.material as THREE.Material).dispose();
+          }
+        });
       }
       engine.ring?.geometry.dispose();
       (engine.ring?.material as THREE.Material | undefined)?.dispose();
@@ -1771,6 +2603,22 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       (engine.frost?.mat as THREE.Material | undefined)?.dispose();
       engine.frostPatches?.mesh.geometry.dispose();
       (engine.frostPatches?.mat as THREE.Material | undefined)?.dispose();
+      engine.column?.group.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.geometry.dispose();
+          (o.material as THREE.Material).dispose();
+        }
+      });
+      for (const g of engine.glyphs) {
+        g.mesh.geometry.dispose();
+        g.mat.dispose();
+      }
+      for (const cr of engine.contractRings) {
+        cr.mesh.geometry.dispose();
+        cr.mat.dispose();
+      }
+      engine.halo?.mesh.geometry.dispose();
+      (engine.halo?.mat as THREE.Material | undefined)?.dispose();
     },
     [engine],
   );
@@ -1902,11 +2750,40 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
           x = effect.to[0] + vx * cs - vz * sn + p.rx * wob;
           z = effect.to[2] + vx * sn + vz * cs + p.rz * wob;
           y = effect.to[1] + offsetY + (p.oy - effect.to[1] - offsetY) * k;
+        } else if (cfg.mode === 'spiralIn') {
+          // absorción: espiral hacia el centro, acelera y se achica
+          const u = Math.min(1, a);
+          const r0 = cfg.radius * (0.55 + p.seed * 0.5);
+          const r = r0 * Math.pow(1 - u, 1.55);
+          const th = p.seed * Math.PI * 2 + u * cfg.spin * (1.5 + u * 7);
+          const bob = Math.sin(u * 12 + p.seed * 20) * 0.06 * (1 - u);
+          x = effect.to[0] + Math.cos(th) * r;
+          z = effect.to[2] + Math.sin(th) * r;
+          y = effect.to[1] + offsetY + (p.oy - effect.to[1] - offsetY) * (1 - u) * 0.4 + bob;
+        } else if (cfg.mode === 'blood') {
+          // balística: params = [vx0, vy0, vz0]; drag solo horizontal, gravedad en y.
+          // Cerca del origen el estiramiento es máximo (hilo) y decrece → gotas separadas.
+          const pi = i * 4;
+          const vx0 = params[pi];
+          const vy0 = params[pi + 1];
+          const vz0 = params[pi + 2];
+          const g = Math.abs(BLD.gravity);
+          const k = BLD.drag;
+          const ek = (1 - Math.exp(-k * ageSec)) / k;
+          x = p.ox + vx0 * ek;
+          z = p.oz + vz0 * ek;
+          y = p.oy + vy0 * ageSec - 0.5 * g * ageSec * ageSec;
+          if (y < p.ey) y = p.ey;
+          _bloodVel.set(vx0 * Math.exp(-k * ageSec), vy0 - g * ageSec, vz0 * Math.exp(-k * ageSec));
+          layer.stretches[i] = 1 + (BLD.stretchMax - 1) * Math.exp(-ageSec * 5.5);
+          pa.set(x, y, z).project(camera);
+          pb.set(x + _bloodVel.x * 0.05, y + _bloodVel.y * 0.05, z + _bloodVel.z * 0.05).project(camera);
+          rots[i] = Math.atan2(-(pb.x - pa.x), pb.y - pa.y);
         } else {
           const ang = p.seed * Math.PI * 2 + ageSec * cfg.spin;
           x = effect.to[0] + Math.cos(ang) * cfg.radius;
           z = effect.to[2] + Math.sin(ang) * cfg.radius;
-          y = effect.to[1] + offsetY + cfg.rise * ageSec + Math.sin(ageSec * 4 + p.seed * 9) * 0.1;
+          y = effect.to[1] + offsetY + (cfg.lift ?? 0) + cfg.rise * ageSec + Math.sin(ageSec * 4 + p.seed * 9) * 0.1;
         }
         if (cfg.gravity) y += cfg.gravity * ageSec * ageSec * 0.5;
         if (cfg.mode === 'rain' && y < effect.to[1] + offsetY) y = effect.to[1] + offsetY;
@@ -1948,9 +2825,28 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
             const crack = Math.max(0, Math.min(1, (ageSec - (p.life - 0.16)) / 0.16));
             const s = p.size * Math.max(0.001, g * (1 - crack * 0.9));
             const jit = crack * 0.12;
-            _e3.set(p0 + Math.sin(ageSec * 31 + p3) * jit, p3 + ageSec * 0.5, p1 + Math.cos(ageSec * 27 + p3) * jit);
-            _q4.setFromEuler(_e3);
-            _s3.set(s * 0.85, s * 1.3, s * 0.85);
+            if (cfg.mesh === 'tendril') {
+              // zarcillo: nace del piso, se balancea y se enrosca hacia el token
+              const sway = Math.sin(ageSec * 1.9 + p3 * 6.28) * 0.34 * growU;
+              const curl = ageSec * 1.4 + p3 * 6.28;
+              const dx = effect.to[0] - p.ox;
+              const dz = effect.to[2] - p.oz;
+              const dl = Math.hypot(dx, dz) || 1;
+              // leve órbita hacia el centro mientras crece
+              _v3m.set(
+                x + (dx / dl) * Math.sin(growU * Math.PI) * 0.18,
+                y,
+                z + (dz / dl) * Math.sin(growU * Math.PI) * 0.18,
+              );
+              _e3.set(p0 + sway * 0.5, curl, p1 + sway);
+              _q4.setFromEuler(_e3);
+              const ts = s * 1.9;
+              _s3.set(ts, ts * 1.15, ts);
+            } else {
+              _e3.set(p0 + Math.sin(ageSec * 31 + p3) * jit, p3 + ageSec * 0.5, p1 + Math.cos(ageSec * 27 + p3) * jit);
+              _q4.setFromEuler(_e3);
+              _s3.set(s * 0.85, s * 1.3, s * 0.85);
+            }
           } else if (cfg.mode === 'bounce') {
             // estirada al caer (estela de movimiento), redonda al botar/reposar
             const falling = ageSec < p0 + p1;
@@ -1983,7 +2879,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
           positions[i * 3 + 1] = y;
           positions[i * 3 + 2] = z;
           ages[i] = a;
-          sizes[i] = p.size;
+          sizes[i] = cfg.mode === 'spiralIn' ? p.size * (1 - a * 0.85) : p.size;
         }
       }
       if (inst) {
@@ -1993,12 +2889,18 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
         layer.geometry.attributes.aAge.needsUpdate = true;
         layer.geometry.attributes.aSize.needsUpdate = true;
         layer.geometry.attributes.aRot.needsUpdate = true;
+        if (cfg.mode === 'blood') layer.geometry.attributes.aStretch.needsUpdate = true;
+        if (layer.stains) layer.stains.mat.uniforms.uTime.value = tSec;
         const sm = layer.material as THREE.ShaderMaterial;
         sm.uniforms.uPixelScale.value = pixelScale * sizeScale;
         if (effect.type === 'flamethrower') {
           const pulse = 1 + Math.sin(tSec * (FLAMETHROWER_VFX_CONFIG.pulso.hz * Math.PI * 2)) * FLAMETHROWER_VFX_CONFIG.pulso.amp;
           if (sm.uniforms.uPulse) sm.uniforms.uPulse.value = pulse;
           if (sm.uniforms.uErodeStart) sm.uniforms.uErodeStart.value = FLAMETHROWER_VFX_CONFIG.erosionInicio;
+        } else if (layer.cfg.pulse) {
+          if (sm.uniforms.uPulse) sm.uniforms.uPulse.value = 1 + Math.sin(tSec * 4.4 + layer.cfg.spin) * layer.cfg.pulse;
+        } else if (sm.uniforms.uPulse) {
+          sm.uniforms.uPulse.value = 1;
         }
       }
     }
@@ -2042,15 +2944,20 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       mat.opacity = 0.34 * Math.min(1, t / 0.25) * Math.max(0, Math.min(1, (1 - t) / 0.2));
     }
 
-    // decal de escarcha: se expande desde el centro y se encoge al final
+    // decal de escarcha/mancha: crece (rápido o lento según growSec) y se apaga al final
     if (engine.frost) {
       const fp = look.frost!;
-      const growK = Math.min(1, tSec / 0.3);
+      const growK = Math.min(1, tSec / Math.max(0.05, fp.growSec ?? 0.3));
       const outK = Math.max(0, Math.min(1, (durationSec - tSec) / Math.max(0.01, fp.fadeSec ?? 0.5)));
       const s = fp.radius * (0.12 + 0.88 * growK * (1 - Math.pow(1 - growK, 2)));
       engine.frost.mesh.scale.setScalar(Math.max(0.001, s));
       engine.frost.mat.opacity = (fp.opacity ?? 0.6) * growK * outK;
       engine.frost.mesh.rotation.z = tSec * 0.05;
+      if (fp.dry) {
+        // la mancha se seca: se oscurece hacia el final
+        const dryK = 1 - 0.45 * Math.min(1, tSec / durationSec);
+        engine.frost.mat.color.copy(engine.frost.baseColor).multiplyScalar(dryK);
+      }
     }
     // parches de escarcha: aparecen escalonados y se desvanecen juntos al final
     if (engine.frostPatches) {
@@ -2069,61 +2976,147 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       }
       engine.frostPatches.mesh.instanceMatrix.needsUpdate = true;
       engine.frostPatches.mat.opacity = 0.85 * outK;
+      if (fp.tex === 'stain') {
+        const dryK = 1 - 0.5 * Math.min(1, tSec / durationSec);
+        engine.frostPatches.mat.color.copy(engine.frostPatches.baseColor).multiplyScalar(dryK);
+      }
     }
 
-    if (engine.ribbons.length) {
-      const strike = look.ribbon === 'strike';
-      const start: [number, number, number] = strike
-        ? [effect.to[0], effect.to[1] + offsetY + 4.5, effect.to[2]]
-        : [effect.from[0], effect.from[1] + offsetY + 0.35, effect.from[2]];
-      const end: [number, number, number] = [effect.to[0], effect.to[1] + offsetY + 0.1, effect.to[2]];
-      const dx = end[0] - start[0], dz = end[2] - start[2];
-      const len = Math.hypot(dx, dz) || 1;
-      const sx = -dz / len, sz = dx / len;
-      const tick = Math.floor(t * 26);
-      const env = t < 0.05 ? t / 0.05 : t < 0.28 ? 1 : Math.max(0, 1 - (t - 0.28) / 0.16);
-      for (const ribbon of engine.ribbons) {
-        const main = ribbon.strand < 3;
-        const rnd = seededRandom((effect.id ^ Math.imul(tick + 1, 2246822519) ^ Math.imul(ribbon.strand + 1, 3266489917)) >>> 0);
-        const fromT = main ? 0 : 0.25 + rnd() * 0.4;
-        const toT = main ? 1 : Math.min(1, fromT + 0.18 + rnd() * 0.2);
-        const branch = (rnd() - 0.5) * 1.6;
-        const phase = rnd() * 12;
-        const width = (main ? 0.16 : 0.07) * (strike ? 1.25 : 1);
-        for (let i = 0; i <= RIBBON_NODES; i++) {
-          const s = fromT + (toT - fromT) * (i / RIBBON_NODES);
-          const envNode = Math.sin(Math.PI * (i / RIBBON_NODES));
-          const kink = Math.sin(s * 41 + phase + tick * 2.1) * 0.16 + Math.sin(s * 97 + phase) * 0.07;
-          const bx = start[0] + dx * s + sx * (kink + branch * s);
-          const bz = start[2] + dz * s + sz * (kink + branch * s);
-          const by = start[1] + (end[1] - start[1]) * s + Math.sin(s * Math.PI) * (strike ? 0 : 0.25);
-          const tx = dx, ty = end[1] - start[1], tz = dz;
-          const vx = camera.position.x - bx, vy = camera.position.y - by, vz = camera.position.z - bz;
-          let px = ty * vz - tz * vy, py = tz * vx - tx * vz, pz = tx * vy - ty * vx;
-          const pl = Math.hypot(px, py, pz) || 1;
-          px /= pl; py /= pl; pz /= pl;
-          const taper = 0.2 + 0.8 * envNode;
-          const w = width * taper;
-          const gw = w * 3.4;
-          const o = i * 6;
-          ribbon.positions[o] = bx - px * w;
-          ribbon.positions[o + 1] = by - py * w;
-          ribbon.positions[o + 2] = bz - pz * w;
-          ribbon.positions[o + 3] = bx + px * w;
-          ribbon.positions[o + 4] = by + py * w;
-          ribbon.positions[o + 5] = bz + pz * w;
-          ribbon.glowPositions[o] = bx - px * gw;
-          ribbon.glowPositions[o + 1] = by - py * gw;
-          ribbon.glowPositions[o + 2] = bz - pz * gw;
-          ribbon.glowPositions[o + 3] = bx + px * gw;
-          ribbon.glowPositions[o + 4] = by + py * gw;
-          ribbon.glowPositions[o + 5] = bz + pz * gw;
+    // columna de luz: aparece en ~150ms, se sostiene y se disipa al final
+    if (engine.column && look.column) {
+      const cl = look.column;
+      const inK = Math.min(1, tSec / 0.15);
+      const outK = Math.max(0, Math.min(1, (durationSec - tSec) / Math.max(0.01, durationSec * 0.22)));
+      const flick = 0.85 + 0.15 * Math.sin(tSec * 23) * Math.sin(tSec * 7.7);
+      const baseOp = [0.16, 0.3, 0.05, 0.05, 0.05, 0.05];
+      for (let mi = 0; mi < engine.column.mats.length; mi++) {
+        engine.column.mats[mi].uniforms.uOpacity.value = cl.intensity * (baseOp[mi] ?? 0.05) * inK * outK * flick;
+      }
+    }
+    // círculos rúnicos: aparecen con "dibujado" rápido (escala+fade) y giran lento
+    for (const g of engine.glyphs) {
+      const drawK = Math.min(1, tSec / 0.3);
+      const outK = Math.max(0, Math.min(1, (durationSec - tSec) / Math.max(0.01, durationSec * 0.25)));
+      const s = g.spec.radius * (0.55 + 0.45 * drawK);
+      g.mesh.scale.setScalar(Math.max(0.001, s));
+      g.mesh.rotation.z = tSec * g.spec.spin;
+      g.mat.opacity = (g.spec.opacity ?? 0.8) * drawK * outK;
+    }
+    // anillos que se contraen hacia el centro y pulsan al final
+    for (const cr of engine.contractRings) {
+      const u = Math.min(1, Math.max(0, (tSec - cr.idx * 0.12) / Math.max(0.01, durationSec * 0.7)));
+      const r = look.contractRings!.radius * (1 - u * 0.88);
+      cr.mesh.scale.setScalar(Math.max(0.001, r));
+      const fade = Math.min(1, tSec / 0.2) * Math.max(0, Math.min(1, (durationSec - tSec) / Math.max(0.01, durationSec * 0.3)));
+      cr.mat.opacity = 0.75 * fade * (1 - u * 0.4);
+    }
+    // halo: aparece rápido, pulsa suave y se apaga al final
+    if (engine.halo && look.halo) {
+      const inK = Math.min(1, tSec / 0.2);
+      const outK = Math.max(0, Math.min(1, (durationSec - tSec) / Math.max(0.01, durationSec * 0.3)));
+      const pulse = 0.72 + 0.28 * Math.sin(tSec * 5.2);
+      const breathe = 1 + Math.sin(tSec * 2.6) * 0.05;
+      engine.halo.mesh.scale.setScalar(breathe);
+      engine.halo.mat.opacity = look.halo.intensity * inK * outK * pulse;
+    }
+
+    // ── Rayos: regenerar forma cada ~50ms, flicker, ramas más tenues ──
+    if (engine.bolts.length) {
+      const bc = look.bolts;
+      const boltJitter = bc?.sky ? 0.22 : 0.13;
+      for (let bi = 0; bi < engine.bolts.length; bi++) {
+        const bolt = engine.bolts[bi];
+        const ends = engine.boltEnds[bi];
+        const age = tSec - bolt.delay;
+        const u = age / bolt.life;
+        const active = age >= 0 && u <= 1;
+        // regenerar la forma cada ~50ms con nueva semilla
+        const gen = Math.floor(age * 20);
+        if (active && gen !== bolt.lastGen) {
+          bolt.lastGen = gen;
+          const baseSeed = (effect.id ^ Math.imul(bi + 1, 747796405) ^ Math.imul(gen + 1, 2891336453)) >>> 0;
+          // principal
+          genBoltPath(ends.ax, ends.ay, ends.az, ends.bx, ends.by, ends.bz, baseSeed, boltJitter, bolt.paths[0]);
+          // ramas: sub-rayos desde puntos medios del principal
+          const main = bolt.paths[0];
+          for (let r = 1; r < bolt.paths.length; r++) {
+            const rnd = seededRandom((baseSeed ^ Math.imul(r, 2246822519)) >>> 0);
+            const k = Math.floor(main.length * (0.3 + rnd() * 0.45));
+            const p = main[k];
+            const q = main[Math.min(main.length - 1, k + 1)];
+            _boltDir.subVectors(q, p).normalize();
+            _boltP1.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize();
+            const bl = Math.hypot(ends.bx - ends.ax, ends.by - ends.ay, ends.bz - ends.az) * (0.16 + rnd() * 0.16);
+            const ex = p.x + (_boltDir.x + _boltP1.x * 0.9) * bl;
+            const ey = p.y + (_boltDir.y + _boltP1.y * 0.9) * bl;
+            const ez = p.z + (_boltDir.z + _boltP1.z * 0.9) * bl;
+            genBoltPath(p.x, p.y, p.z, ex, ey, ez, (baseSeed ^ (r * 3266489917)) >>> 0, 0.3, bolt.paths[r]);
+          }
         }
-        ribbon.geometry.attributes.position.needsUpdate = true;
-        ribbon.glowGeometry.attributes.position.needsUpdate = true;
-        const flicker = 0.72 + 0.28 * Math.abs(Math.sin(tick * 2.7 + ribbon.strand));
-        ribbon.core.opacity = env * flicker * (main ? 1 : 0.7);
-        ribbon.glow.opacity = env * flicker * (main ? 0.34 : 0.2);
+        for (let r = 0; r < bolt.ribbons.length; r++) {
+          const ribbon = bolt.ribbons[r];
+          const isBranch = r > 0;
+          const path = bolt.paths[r];
+          const segs = path.length - 1;
+          for (let i = 0; i <= segs; i++) {
+            const p = path[i];
+            const pPrev = path[Math.max(0, i - 1)];
+            const pNext = path[Math.min(segs, i + 1)];
+            _boltDir.subVectors(pNext, pPrev);
+            _boltDir.normalize();
+            _v3m.set(camera.position.x - p.x, camera.position.y - p.y, camera.position.z - p.z).normalize();
+            // lado = tangente × vista (cinta orientada a cámara)
+            _boltP1.crossVectors(_boltDir, _v3m).normalize();
+            const s = i / segs;
+            const taper = 0.12 + 0.88 * Math.sin(Math.PI * s);
+            const w = bolt.width * (isBranch ? 0.55 : 1) * taper;
+            const gw = w * (isBranch ? 3.2 : 4.2);
+            const o = i * 6;
+            ribbon.positions[o] = p.x - _boltP1.x * w;
+            ribbon.positions[o + 1] = p.y - _boltP1.y * w;
+            ribbon.positions[o + 2] = p.z - _boltP1.z * w;
+            ribbon.positions[o + 3] = p.x + _boltP1.x * w;
+            ribbon.positions[o + 4] = p.y + _boltP1.y * w;
+            ribbon.positions[o + 5] = p.z + _boltP1.z * w;
+            ribbon.glowPositions[o] = p.x - _boltP1.x * gw;
+            ribbon.glowPositions[o + 1] = p.y - _boltP1.y * gw;
+            ribbon.glowPositions[o + 2] = p.z - _boltP1.z * gw;
+            ribbon.glowPositions[o + 3] = p.x + _boltP1.x * gw;
+            ribbon.glowPositions[o + 4] = p.y + _boltP1.y * gw;
+            ribbon.glowPositions[o + 5] = p.z + _boltP1.z * gw;
+          }
+          ribbon.geometry.attributes.position.needsUpdate = true;
+          ribbon.glowGeometry.attributes.position.needsUpdate = true;
+          ribbon.geometry.setDrawRange(0, segs * 6);
+          ribbon.glowGeometry.setDrawRange(0, segs * 6);
+          // opacidad: entrada rápida, sostenida con flicker, salida en el último 25%
+          const env = active
+            ? Math.min(1, age / 0.015) * (u > 0.72 ? Math.max(0, (1 - u) / 0.28) : 1)
+            : 0;
+          const flicker = 0.55 + 0.45 * Math.abs(Math.sin(tSec * 43 + r * 2.3 + bi));
+          const drop = ((Math.sin(tSec * 97 + bi * 31 + r * 7) * 43758.5453) % 1 + 1) % 1 < 0.1 ? 0.3 : 1;
+          ribbon.core.opacity = env * flicker * drop * bolt.dim * (isBranch ? 0.65 : 0.95);
+          ribbon.glow.opacity = env * flicker * drop * bolt.dim * (isBranch ? 0.22 : 0.4);
+        }
+      }
+    }
+
+    // ── Anillos de choque: borde brillante + relleno interior, expansión rápida ──
+    if (engine.shockRings.length) {
+      for (let i = 0; i < engine.shockRings.length; i++) {
+        const sr = engine.shockRings[i];
+        const ringDur = sr.dur * durationSec;
+        const u = (tSec - sr.at * durationSec - i * sr.stagger) / ringDur;
+        if (u <= 0 || u >= 1) {
+          sr.rim.opacity = 0;
+          sr.fill.opacity = 0;
+          continue;
+        }
+        const s = 0.25 + sr.radius * u;
+        sr.group.scale.set(s, s, s);
+        sr.group.visible = true;
+        sr.rim.opacity = 0.9 * (1 - u);
+        sr.fill.opacity = 0.4 * (1 - u);
       }
     }
 
@@ -2174,15 +3167,23 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
   return (
     <>
       {engine.layers.map((layer, i) => (
-        layer.inst
-          ? <primitive key={i} object={layer.inst} />
-          : layer.points ? <primitive key={i} object={layer.points} /> : null
-      ))}
-      {engine.ribbons.map((ribbon, i) => (
         <group key={i}>
-          <primitive object={ribbon.glowMesh} />
-          <primitive object={ribbon.coreMesh} />
+          {layer.inst
+            ? <primitive object={layer.inst} />
+            : layer.points ? <primitive object={layer.points} /> : null}
+          {layer.stains && <primitive object={layer.stains.mesh} />}
         </group>
+      ))}
+      {engine.bolts.map((bolt, i) =>
+        bolt.ribbons.map((ribbon, j) => (
+          <group key={`${i}-${j}`}>
+            <primitive object={ribbon.glowMesh} />
+            <primitive object={ribbon.coreMesh} />
+          </group>
+        )),
+      )}
+      {engine.shockRings.map((sr, i) => (
+        <primitive key={`sr${i}`} object={sr.group} />
       ))}
       {engine.ring && <primitive object={engine.ring} />}
       {engine.impactFrom && <primitive object={engine.impactFrom} />}
@@ -2191,6 +3192,9 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       {engine.shadowMesh && <primitive object={engine.shadowMesh} />}
       {engine.frost && <primitive object={engine.frost.mesh} />}
       {engine.frostPatches && <primitive object={engine.frostPatches.mesh} />}
+      {engine.column && <primitive object={engine.column.group} />}
+      {engine.glyphs.map((g, i) => <primitive key={`g${i}`} object={g.mesh} />)}
+      {engine.contractRings.map((cr, i) => <primitive key={`c${i}`} object={cr.mesh} />)}
       {engine.rock && <primitive object={engine.rock} />}
       {engine.light && <primitive object={engine.light} />}
     </>
