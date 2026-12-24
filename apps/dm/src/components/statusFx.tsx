@@ -1371,7 +1371,13 @@ export function graniteTextures(): { map: THREE.Texture; bump: THREE.Texture } {
 /** Aturdido: anillos de energía orbitales + núcleos cristalinos + pulso de confusión. */
 export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
   const headY = bounds.headY;
-  const R = Math.max(0.4, bounds.radius * 1.35);
+  // Esfera: el grupo orbital se centra sobre el polo superior de la bola
+  // (centerY + radius*1.12) con anillos ajustados (radius*0.85) para no
+  // cruzarla; modelo 3D mantiene las órbitas alrededor de la cabeza.
+  const isSphere = !bounds.isModel;
+  const orbitY = isSphere ? bounds.centerY + bounds.radius * 1.12 : headY + 0.1 * scale;
+  const nucY = isSphere ? bounds.centerY + bounds.radius * 1.02 : headY - 0.12 * scale;
+  const R = isSphere ? Math.max(0.3, bounds.radius * 0.85) : Math.max(0.4, bounds.radius * 1.35);
   const ringSpinA = useRef<THREE.Mesh>(null);
   const ringSpinB = useRef<THREE.Mesh>(null);
   const nucleiRef = useRef<(THREE.Mesh | null)[]>([]);
@@ -1414,7 +1420,7 @@ export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBound
       const a = t * o.speed + o.phase;
       m.position.set(
         Math.cos(a) * o.rr,
-        headY - 0.12 * scale + Math.sin(a) * o.rr * Math.sin(o.incl) * 0.5,
+        nucY + Math.sin(a) * o.rr * Math.sin(o.incl) * 0.5,
         Math.sin(a) * o.rr * Math.cos(o.incl),
       );
       m.rotation.y = a * 2;
@@ -1435,7 +1441,7 @@ export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBound
   return (
     <group>
       {/* anillos orbitales inclinados con estelas de energía alrededor de la cabeza */}
-      <group position={[0, headY + 0.1 * scale, 0]}>
+      <group position={[0, orbitY, 0]}>
         <group rotation={[Math.PI / 2.6, 0, 0.4]}>
           <mesh ref={ringSpinA} geometry={ringGeoA} material={ringMat} renderOrder={56} />
         </group>
@@ -1451,7 +1457,7 @@ export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBound
           count={18}
           scale={scale}
           radius={0.35}
-          baseY={headY - 0.05 * scale}
+          baseY={nucY - 0.05 * scale}
           height={0.3 * scale}
           dir={1}
           rate={0.5}
@@ -2396,6 +2402,390 @@ export function CharmedFx({ scale, bounds }: { scale: number; bounds: TokenBound
         twinkle={0.5}
       />
       <pointLight ref={lightRef} color="#ff8ecf" position={[0, bounds.headY + 0.1 * scale, 0]} distance={2.2 * scale} decay={2} intensity={0.7} />
+    </group>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Maldito / Bendecido: estados sobrenaturales con geometría propia.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Geometría de espectro: cuerpo lathe alargado + ojos/boca como esferas
+// emisivas (núcleo blanco-rosa brillante dentro del rostro).
+const SPECTER_HEAD_GEO = new THREE.LatheGeometry(
+  [
+    new THREE.Vector2(0.0, 0.62),
+    new THREE.Vector2(0.12, 0.57),
+    new THREE.Vector2(0.21, 0.44),
+    new THREE.Vector2(0.24, 0.22),
+    new THREE.Vector2(0.23, 0.02),
+    new THREE.Vector2(0.19, -0.16),
+    new THREE.Vector2(0.12, -0.3),
+    new THREE.Vector2(0.0, -0.38),
+  ],
+  36
+);
+const SPECTER_EYE_GEO = new THREE.SphereGeometry(0.05, 12, 10);
+const SPECTER_MOUTH_GEO = new THREE.SphereGeometry(0.075, 12, 10);
+
+function specterBodyMaterial(seed: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: { value: 0 }, uSeed: { value: seed }, uFade: { value: 1 } },
+    vertexShader: `
+      uniform float uTime;
+      uniform float uSeed;
+      varying vec3 vNormal;
+      varying float vY;
+      varying vec3 vPos;
+      void main() {
+        vY = position.y;
+        vPos = position;
+        float tail = smoothstep(0.12, -0.28, position.y);
+        float body = 0.25 + 0.75 * tail;
+        vec3 p = position;
+        p.x += sin(uTime * 3.0 + uSeed + position.y * 10.0) * 0.035 * body;
+        p.z += cos(uTime * 2.6 + uSeed * 1.3 + position.y * 8.0) * 0.03 * body;
+        p.y += sin(uTime * 3.4 + uSeed * 0.7 + position.y * 7.0) * 0.01 * body;
+        vNormal = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uFade;
+      varying vec3 vNormal;
+      varying float vY;
+      varying vec3 vPos;
+      void main() {
+        float fres = pow(1.0 - abs(vNormal.z), 2.0);
+        // degradado espectral: violeta profundo en la base → magenta neón en
+        // los bordes → velo blanco-rosado en la cabeza
+        float grad = smoothstep(-0.38, 0.62, vY);
+        vec3 deep = vec3(0.16, 0.03, 0.34);
+        vec3 neon = vec3(0.95, 0.18, 0.85);
+        vec3 pale = vec3(1.0, 0.82, 0.95);
+        vec3 col = mix(deep, neon, fres * 0.8 + grad * 0.35);
+        col = mix(col, pale, smoothstep(0.45, 0.62, vY) * 0.55);
+        // bordes más translúcidos: halo violeta que se disuelve
+        float edge = smoothstep(1.0, 0.55, fres + abs(vPos.x) * 0.4);
+        float alpha = (0.9 - 0.35 * fres) * uFade * edge;
+        gl_FragColor = vec4(col * (0.8 + 0.5 * fres), alpha);
+      }
+    `,
+  });
+}
+
+const SPECTER_GLOW_MAT = new THREE.MeshBasicMaterial({
+  color: '#ffd9f2', transparent: true, opacity: 0.95,
+  blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+});
+
+/** Estela filamentosa: tubo a lo largo del arco orbital, brillante en la
+ *  cabeza del espectro y desvaneciéndose hacia la cola. */
+function specterTrailMaterial(bright: boolean): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: bright ? THREE.AdditiveBlending : THREE.NormalBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: bright ? `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        // uv.x: 0 = cola lejana, 1 = cabeza del espectro
+        float head = smoothstep(0.0, 0.85, vUv.x);
+        float flow = 0.6 + 0.4 * sin(vUv.x * 30.0 - uTime * 3.0);
+        float across = sin(vUv.y * 3.14159);
+        vec3 col = mix(vec3(0.5, 0.1, 0.8), vec3(1.0, 0.75, 0.95), vUv.x);
+        gl_FragColor = vec4(col * (0.6 + 0.9 * head) * flow, across * head * head * 0.75);
+      }
+    ` : `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        // humo ectoplásmico oscuro: solo cerca de la cabeza, púrpura profundo
+        float head = smoothstep(0.0, 0.7, vUv.x);
+        float across = sin(vUv.y * 3.14159);
+        float a = across * head * head * 0.16;
+        gl_FragColor = vec4(vec3(0.18, 0.05, 0.3), a);
+      }
+    `,
+  });
+}
+
+/** Maldito: 5 espectros en órbita inclinada con estelas + luz maldita. */
+export function CursedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const spinRefs = useRef<(THREE.Group | null)[]>([]);
+  const bodyMats = useMemo(() => [0, 1, 2, 3, 4].map((i) => specterBodyMaterial(i * 1.7)), []);
+  useEffect(() => () => bodyMats.forEach((m) => m.dispose()), [bodyMats]);
+  const lightRef = useRef<THREE.PointLight>(null);
+
+  const isModel = bounds.isModel;
+  const orbitR = bounds.radius * (isModel ? 1.15 : 1.25);
+  const yBase = isModel ? bounds.centerY + (bounds.headY - bounds.centerY) * 0.55 : bounds.centerY;
+
+  // por espectro: radio, altura, velocidad y fase orbital
+  const specs = useMemo(() => Array.from({ length: 5 }, (_, i) => ({
+    r: orbitR * (0.92 + (i % 3) * 0.08),
+    y: yBase + Math.sin(i * 2.4) * 0.12 * scale + (i - 2) * 0.05 * scale,
+    speed: (0.55 + (i % 3) * 0.18) * (i % 2 === 0 ? 1 : -1),
+    phase: i * 1.31,
+    tiltX: 0.45 + (i % 3) * 0.22,
+    tiltZ: (i - 2) * 0.18,
+    size: 0.42 + (i % 2) * 0.1,
+  })), [orbitR, yBase, scale]);
+
+  // estelas: tubo a lo largo del arco detrás del espectro (ángulo 0 = cabeza)
+  const trails = useMemo(() => specs.map((sp) => {
+    const arc = 1.5 + (sp.speed > 0 ? 0 : -1) * 0; // largo fijo ~86°
+    const pts: THREE.Vector3[] = [];
+    const n = 28;
+    for (let i = 0; i <= n; i++) {
+      const a = -arc + (i / n) * arc;
+      pts.push(new THREE.Vector3(Math.cos(a) * sp.r, 0, Math.sin(a) * sp.r));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const core = new THREE.TubeGeometry(curve, 40, 0.007 * scale, 5, false);
+    const smoke = new THREE.TubeGeometry(curve, 40, 0.028 * scale, 6, false);
+    return { core, smoke };
+  }), [specs, scale]);
+  const trailCoreMats = useMemo(() => specs.map(() => specterTrailMaterial(true)), [specs]);
+  const trailSmokeMats = useMemo(() => specs.map(() => specterTrailMaterial(false)), [specs]);
+  useEffect(() => () => {
+    trails.forEach((tr) => { tr.core.dispose(); tr.smoke.dispose(); });
+    trailCoreMats.forEach((m) => m.dispose());
+    trailSmokeMats.forEach((m) => m.dispose());
+  }, [trails, trailCoreMats, trailSmokeMats]);
+
+  const ghostScale = 0.5 * scale;
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    bodyMats.forEach((m) => { m.uniforms.uTime.value = t; });
+    trailCoreMats.forEach((m) => { m.uniforms.uTime.value = t; });
+    trailSmokeMats.forEach((m) => { m.uniforms.uTime.value = t; });
+    specs.forEach((sp, i) => {
+      const g = spinRefs.current[i];
+      if (!g) return;
+      // el espectro queda en ángulo 0 dentro del grupo que gira; la estela
+      // (tubo estático) lo sigue porque es hijo del mismo grupo
+      g.rotation.y = t * sp.speed + sp.phase;
+      const breathe = 1 + 0.06 * Math.sin(t * 1.8 + i * 2.2);
+      const s = sp.size * ghostScale * breathe;
+      g.scale.set(s, s, s);
+      g.rotation.z = Math.sin(t * 1.1 + i * 1.4) * 0.15;
+    });
+    if (lightRef.current) {
+      lightRef.current.intensity = 0.8 + Math.sin(t * 2.2) * 0.3 + Math.sin(t * 5.1 + 1) * 0.15;
+    }
+  });
+
+  return (
+    <group>
+      {specs.map((sp, i) => (
+        <group key={i} rotation={[sp.tiltX, 0, sp.tiltZ]}>
+          <group ref={(el) => { spinRefs.current[i] = el; }}>
+            {/* espectro en el extremo "cabeza" del arco */}
+            <group position={[sp.r, sp.y, 0]}>
+              <group scale={ghostScale}>
+                <mesh geometry={SPECTER_HEAD_GEO} material={bodyMats[i]} renderOrder={56} />
+                <mesh geometry={SPECTER_EYE_GEO} position={[-0.11, 0.26, 0.19]} material={SPECTER_GLOW_MAT} renderOrder={57} />
+                <mesh geometry={SPECTER_EYE_GEO} position={[0.11, 0.26, 0.19]} material={SPECTER_GLOW_MAT} renderOrder={57} />
+                <mesh geometry={SPECTER_MOUTH_GEO} position={[0, 0.02, 0.18]} scale={[1.15, 1.5, 0.55]} material={SPECTER_GLOW_MAT} renderOrder={57} />
+              </group>
+              {/* estelas: núcleo brillante + humo oscuro, detrás del espectro */}
+              <mesh geometry={trails[i].smoke} material={trailSmokeMats[i]} renderOrder={55} />
+              <mesh geometry={trails[i].core} material={trailCoreMats[i]} renderOrder={56} />
+            </group>
+          </group>
+        </group>
+      ))}
+      {/* niebla maldita en la base */}
+      <AmbientPoints
+        count={14}
+        scale={scale}
+        radius={bounds.radius * 1.3}
+        baseY={0.03}
+        height={0.25 * scale}
+        dir={1}
+        rate={0.1}
+        sway={0.25}
+        turb={2}
+        orbit={0.4}
+        size={0.4}
+        colors={[0x2a0a45, 0x4a1080, 0x1a051f]}
+        opacity={0.4}
+        map="smoke"
+        renderOrder={53}
+      />
+      {/* chispas de alma ascendiendo */}
+      <AmbientPoints
+        count={22}
+        scale={scale}
+        radius={orbitR}
+        baseY={bounds.centerY}
+        height={(bounds.headY - bounds.centerY) * 1.1}
+        dir={1}
+        rate={0.3}
+        sway={0.2}
+        turb={2.5}
+        orbit={1.2}
+        size={0.035}
+        colors={[0xd946ef, 0xf0abfc, 0x8b5cf6]}
+        opacity={0.7}
+        additive
+        twinkle={0.5}
+      />
+      <pointLight ref={lightRef} color="#a855f7" position={[0, yBase, 0]} distance={2.6 * scale} decay={2} intensity={0.8} />
+    </group>
+  );
+}
+
+/** Bendecido: haces de luz divina + anillo rúnico dorado + halo + motas. */
+function LightShaft({ scale, bounds, tilt, delay }: { scale: number; bounds: TokenBounds; tilt: number; delay: number }) {
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: { value: 0 }, uSeed: { value: delay } },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        vUv = uv;
+        vN = normalize(normalMatrix * normal);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uSeed;
+      varying vec2 vUv;
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        // borde suave (fresnel invertido: brillante al centro del haz)
+        float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.6);
+        // fade vertical: intenso arriba, se disuelve hacia el suelo
+        float vfade = smoothstep(0.0, 0.55, vUv.y) * (0.25 + 0.75 * vUv.y);
+        float shimmer = 0.8 + 0.2 * sin(uTime * 0.9 + uSeed + vUv.y * 6.0);
+        float a = edge * vfade * shimmer * 0.16;
+        vec3 col = mix(vec3(1.0, 0.85, 0.45), vec3(1.0, 0.97, 0.85), vUv.y);
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+  }), [delay]);
+  useEffect(() => () => mat.dispose(), [mat]);
+  const h = bounds.headY + 0.55 * scale;
+  useFrame(({ clock }) => { mat.uniforms.uTime.value = clock.elapsedTime; });
+  return (
+    <mesh material={mat} position={[0, h * 0.55, 0]} rotation={[tilt, 0, tilt * 0.6]} renderOrder={55}>
+      <cylinderGeometry args={[0.07 * scale, 0.42 * scale, h, 20, 1, true]} />
+    </mesh>
+  );
+}
+
+function BlessedRuneCircle({ bounds }: { bounds: TokenBounds }) {
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vec2 c = vUv - 0.5;
+        float r = length(c) * 2.0;
+        float ang = atan(c.y, c.x);
+        if (r > 1.0) discard;
+        float rot = uTime * 0.1;
+        float rings = 0.0;
+        rings += smoothstep(0.03, 0.0, abs(r - 0.96));
+        rings += smoothstep(0.025, 0.0, abs(r - 0.8)) * 0.8;
+        rings += smoothstep(0.018, 0.0, abs(r - 0.58)) * 0.6;
+        rings += smoothstep(0.014, 0.0, abs(r - 0.34)) * 0.5;
+        // destellos geométricos: cruz/diana central + ticks lentos
+        float cross = smoothstep(0.05, 0.0, abs(c.x)) * smoothstep(0.5, 0.1, abs(c.y))
+                    + smoothstep(0.05, 0.0, abs(c.y)) * smoothstep(0.5, 0.1, abs(c.x));
+        float ticks = step(0.86, fract(ang / 6.2831 * 24.0 + rot * 3.0)) * step(fract(ang / 6.2831 * 24.0 + rot * 3.0), 0.9);
+        float tickR = smoothstep(0.12, 0.0, abs(r - 0.68));
+        float breathe = 0.8 + 0.2 * sin(uTime * 1.3);
+        float a = (rings + cross * 0.7 + ticks * tickR * 0.8) * breathe;
+        vec3 col = mix(vec3(1.0, 0.75, 0.25), vec3(1.0, 0.98, 0.88), rings * 0.5 + cross * 0.5);
+        gl_FragColor = vec4(col * (0.7 + 0.9 * a), a * 0.5);
+      }
+    `,
+  }), []);
+  useEffect(() => () => mat.dispose(), [mat]);
+  useFrame(({ clock }) => { mat.uniforms.uTime.value = clock.elapsedTime; });
+  return (
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.015, 0]} scale={bounds.radius * 1.15} renderOrder={54}>
+      <circleGeometry args={[1, 64]} />
+      <primitive object={mat} attach="material" />
+    </mesh>
+  );
+}
+
+export function BlessedFx({ scale, bounds, topY }: { scale: number; bounds: TokenBounds; topY: number }) {
+  const haloRef = useRef<THREE.Mesh>(null);
+  const haloMat = useRef<THREE.MeshBasicMaterial>(null);
+  const lightRef = useRef<THREE.PointLight>(null);
+  const haloGeo = useMemo(() => new THREE.TorusGeometry(bounds.radius * 1.0, 0.005 * scale, 6, 48), [bounds.radius, scale]);
+  useEffect(() => () => haloGeo.dispose(), [haloGeo]);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    const b = 0.75 + 0.25 * Math.sin(t * 0.9);
+    if (haloMat.current) haloMat.current.opacity = 0.28 * b + 0.08;
+    if (haloRef.current) haloRef.current.rotation.z = t * 0.3;
+    if (lightRef.current) lightRef.current.intensity = 1.0 * b;
+  });
+  const haloY = bounds.headY + 0.15 * scale;
+  return (
+    <group>
+      <LightShaft scale={scale} bounds={bounds} tilt={0.06} delay={0} />
+      <LightShaft scale={scale} bounds={bounds} tilt={-0.09} delay={2.1} />
+      <LightShaft scale={scale} bounds={bounds} tilt={0.12} delay={4.2} />
+      <BlessedRuneCircle bounds={bounds} />
+      {/* halo fino sobre la cabeza */}
+      <mesh ref={haloRef} geometry={haloGeo} position={[0, haloY, 0]} rotation={[Math.PI / 2.3, 0, 0]} renderOrder={56}>
+        <meshBasicMaterial ref={haloMat} color="#ffe9b0" transparent opacity={0.3} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+      {/* motas de luz ascendiendo */}
+      <AmbientPoints
+        count={26}
+        scale={scale}
+        radius={bounds.radius * 1.1}
+        baseY={0.05 * scale}
+        height={topY * 1.05}
+        dir={1}
+        rate={0.16}
+        sway={0.12}
+        turb={1.4}
+        size={0.04}
+        colors={[0xffd76a, 0xfff3c4, 0xffffff]}
+        opacity={0.9}
+        additive
+        twinkle={0.6}
+      />
+      <pointLight ref={lightRef} color="#ffd98a" position={[0, haloY, 0]} distance={2.6 * scale} decay={2} intensity={1.0} />
     </group>
   );
 }
