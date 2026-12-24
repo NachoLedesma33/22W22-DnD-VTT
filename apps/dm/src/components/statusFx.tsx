@@ -1,0 +1,1901 @@
+import { useEffect, useMemo, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Efectos persistentes de estado ("marcas físicas") sobre tokens.
+// Vive aparte de SceneRenderer: cada status es un componente con su propio
+// sistema de partículas/geometría y dispose explícito al desmontar.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface Particle {
+  age: number;
+  maxLife: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  phase: number;
+  sizeMul: number;
+}
+
+export type ParticleSpawn = (p: Particle, t: number, scale: number) => void;
+export type ParticleStep = (p: Particle, dt: number, t: number, scale: number) => {
+  x: number;
+  y: number;
+  z: number;
+  s: number;
+};
+
+export function ParticleField({
+  count,
+  color,
+  size,
+  scale,
+  spawn,
+  step,
+  additive = false,
+}: {
+  count: number;
+  color: string;
+  size: number;
+  scale: number;
+  spawn: ParticleSpawn;
+  step: ParticleStep;
+  additive?: boolean;
+}) {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const parts = useRef<Particle[]>([]);
+  if (parts.current.length === 0) {
+    for (let i = 0; i < count; i++) {
+      const p: Particle = {
+        age: 0,
+        maxLife: 1,
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        phase: Math.random() * Math.PI * 2,
+        sizeMul: 1,
+      };
+      spawn(p, 0, scale);
+      p.age = Math.random() * p.maxLife;
+      parts.current.push(p);
+    }
+  }
+  const lastT = useRef(0);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    const dt = Math.min(t - lastT.current, 0.05) || 0.016;
+    lastT.current = t;
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    parts.current.forEach((p, i) => {
+      p.age += dt;
+      if (p.age >= p.maxLife) {
+        spawn(p, t, scale);
+        p.age = 0;
+      }
+      const r = step(p, dt, t, scale);
+      dummy.position.set(r.x, r.y, r.z);
+      dummy.scale.setScalar(Math.max(size * scale * p.sizeMul * r.s, 0.0001));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[undefined as unknown as THREE.BufferGeometry, undefined as unknown as THREE.Material, count]}
+      frustumCulled={false}
+      renderOrder={58}
+    >
+      <sphereGeometry args={[1, 6, 4]} />
+      <meshBasicMaterial
+        color={color}
+        transparent
+        opacity={0.85}
+        depthWrite={false}
+        toneMapped={false}
+        blending={additive ? THREE.AdditiveBlending : THREE.NormalBlending}
+      />
+    </instancedMesh>
+  );
+}
+
+// ── Texturas procedurales (canvas, cache a nivel módulo — no se disponen) ──
+
+function canvasTexture(size: number, draw: (g: CanvasRenderingContext2D) => void): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d');
+  if (!g) return new THREE.Texture();
+  draw(g);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const texCache = new Map<string, THREE.Texture>();
+function cachedTex(key: string, make: () => THREE.Texture): THREE.Texture {
+  let t = texCache.get(key);
+  if (!t) { t = make(); texCache.set(key, t); }
+  return t;
+}
+
+/** Punto suave radial blanco — partículas genéricas. */
+export function softDotTexture(): THREE.Texture {
+  return cachedTex('softdot', () => canvasTexture(64, (g) => {
+    const grad = g.createRadialGradient(32, 32, 1, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.5)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+  }));
+}
+
+/** Mancha de humo: radial con ruido irregular. */
+function smokeTexture(): THREE.Texture {
+  return cachedTex('smoke', () => canvasTexture(128, (g) => {
+    const img = g.createImageData(128, 128);
+    for (let y = 0; y < 128; y++) {
+      for (let x = 0; x < 128; x++) {
+        const dx = (x - 64) / 64, dy = (y - 64) / 64;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        const n = Math.sin(x * 0.35) * Math.cos(y * 0.31) * 0.5 + Math.sin(x * 0.11 + y * 0.17) * 0.5;
+        const a = Math.max(0, 1 - d * (1.05 + n * 0.25)) * (0.55 + n * 0.2);
+        const i = (y * 128 + x) * 4;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+        img.data[i + 3] = Math.max(0, Math.min(255, a * 255));
+      }
+    }
+    g.putImageData(img, 0, 0);
+  }));
+}
+
+/** Sombra/mancha orgánica para decals de suelo (alpha irregular). */
+function blobAlphaTexture(): THREE.Texture {
+  return cachedTex('blobalpha', () => canvasTexture(128, (g) => {
+    const img = g.createImageData(128, 128);
+    for (let y = 0; y < 128; y++) {
+      for (let x = 0; x < 128; x++) {
+        const dx = (x - 64) / 64, dy = (y - 64) / 64;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        const n = Math.sin(x * 0.5 + 1.7) * Math.cos(y * 0.43 - 0.6) * 0.5
+          + Math.sin(x * 0.13 - y * 0.21 + 2.0) * 0.5;
+        const edge = 0.78 + n * 0.16;
+        const a = d < edge ? Math.min(1, (edge - d) * 6) : 0;
+        const i = (y * 128 + x) * 4;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+        img.data[i + 3] = Math.max(0, Math.min(255, a * 235));
+      }
+    }
+    g.putImageData(img, 0, 0);
+  }));
+}
+
+/** Parche de escarcha: radial con líneas de cristal. */
+function frostPatchTexture(): THREE.Texture {
+  return cachedTex('frostpatch', () => canvasTexture(128, (g) => {
+    g.clearRect(0, 0, 128, 128);
+    const grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(220,245,255,0.85)');
+    grad.addColorStop(0.55, 'rgba(160,215,245,0.45)');
+    grad.addColorStop(1, 'rgba(140,200,240,0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(64, 64, 62, 0, Math.PI * 2);
+    g.fill();
+    // fracturas radiales tipo escarcha
+    g.strokeStyle = 'rgba(235,250,255,0.7)';
+    g.lineWidth = 1.4;
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + Math.sin(i * 7.3) * 0.2;
+      const len = 26 + ((i * 37) % 30);
+      g.beginPath();
+      g.moveTo(64 + Math.cos(a) * 8, 64 + Math.sin(a) * 8);
+      g.lineTo(64 + Math.cos(a) * len, 64 + Math.sin(a) * len);
+      g.stroke();
+    }
+  }));
+}
+
+/** Moho/mancha orgánica oliva para "enfermo". */
+function moldTexture(): THREE.Texture {
+  return cachedTex('mold', () => canvasTexture(128, (g) => {
+    const img = g.createImageData(128, 128);
+    for (let y = 0; y < 128; y++) {
+      for (let x = 0; x < 128; x++) {
+        const dx = (x - 64) / 64, dy = (y - 64) / 64;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        const n = Math.sin(x * 0.22 + 0.8) * Math.cos(y * 0.19 - 1.1) * 0.6
+          + Math.sin(x * 0.07 - y * 0.11 + 3.1) * 0.4;
+        const a = Math.max(0, 1 - d * (1.15 + n * 0.3)) * (0.4 + n * 0.25);
+        const i = (y * 128 + x) * 4;
+        img.data[i] = 96; img.data[i + 1] = 104; img.data[i + 2] = 52;
+        img.data[i + 3] = Math.max(0, Math.min(255, a * 200));
+      }
+    }
+    g.putImageData(img, 0, 0);
+  }));
+}
+
+// ── Llama de fuego (movida desde SceneRenderer; misma animación que FireSpot) ──
+
+function makeFlameTexture(): THREE.Texture {
+  return cachedTex('flame', () => canvasTexture(64, (g) => {
+    // Silueta de llama (lágrima): base ancha abajo → punta fina arriba.
+    // El gradiente va blanco-caliente abajo → naranja → transparente en la punta.
+    g.beginPath();
+    g.moveTo(32, 62);
+    g.bezierCurveTo(6, 50, 12, 22, 30, 8);
+    g.bezierCurveTo(34, 4, 40, 6, 42, 12);
+    g.bezierCurveTo(58, 22, 60, 48, 32, 62);
+    g.closePath();
+    const grad = g.createLinearGradient(0, 64, 0, 0);
+    grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+    grad.addColorStop(0.3, 'rgba(255,226,140,0.85)');
+    grad.addColorStop(0.65, 'rgba(255,150,60,0.5)');
+    grad.addColorStop(1, 'rgba(255,90,20,0)');
+    g.fillStyle = grad;
+    g.fill();
+    // núcleo incandescente en la base
+    const core = g.createRadialGradient(32, 56, 1, 32, 56, 14);
+    core.addColorStop(0, 'rgba(255,255,240,0.9)');
+    core.addColorStop(1, 'rgba(255,255,240,0)');
+    g.fillStyle = core;
+    g.fillRect(0, 40, 64, 24);
+  }));
+}
+
+// `sway` mide cuanto se abre la llama para los lados y `thickness` el ancho del
+// punto. Los dos default 1 dejan la llama como estaba (el personaje ardiendo
+// los usa asi); el fuego colocable los sube porque con muchos pilares finos y
+// chicos la llama se lee como un sacito de chispas y no como fuego.
+//
+// Cada uno tiene su uniform a proposito: `uScale` arrastra alto, ancho y grosor
+// a la vez, asi que con el no se puede ensanchar sin estirar.
+export function FireParticles({ scale, sway = 1, thickness = 1, withLight = true }: { scale: number; sway?: number; thickness?: number; withLight?: boolean }) {
+  const lightRef = useRef<THREE.PointLight>(null);
+  const noiseRef = useRef(0.5);
+  const geo = useMemo(() => {
+    const N = 110;
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array(N * 3);
+    const off = new Float32Array(N);
+    const seed = new Float32Array(N);
+    const size = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      off[i] = i / N;
+      seed[i] = Math.random() * Math.PI * 2;
+      size[i] = 0.7 + Math.random() * 0.7;
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('aOffset', new THREE.BufferAttribute(off, 1));
+    g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+    g.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    return g;
+  }, []);
+  const mat = useMemo(() => {
+    return new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uScale: { value: scale },
+        uSway: { value: sway },
+        uThickness: { value: thickness },
+        uPixelRatio: { value: window.devicePixelRatio || 1 },
+        uMap: { value: makeFlameTexture() },
+      },
+      vertexShader: `
+        attribute float aOffset;
+        attribute float aSeed;
+        attribute float aSize;
+        uniform float uTime;
+        uniform float uScale;
+        uniform float uSway;
+        uniform float uThickness;
+        uniform float uPixelRatio;
+        varying float vP;
+        varying float vTw;
+        void main() {
+          float p = fract(uTime * 0.42 + aOffset);
+          vP = p;
+          // nace pegado a la base y sube: vaivén de viento creciente con la altura
+          float h = mix(0.02 * uScale, 1.55 * uScale, p);
+          float w1 = sin(uTime * 7.0 + aSeed * 6.28) + sin(uTime * 13.0 + aSeed * 3.7);
+          float w2 = cos(uTime * 6.0 + aSeed * 4.2) + sin(uTime * 11.0 + aSeed * 9.3);
+          // El alto no se toca: una llama baja es una brasa. Lo que se aprieta
+          // es lo lateral, y por eso va aparte de uScale.
+          float sway = (0.07 + 0.06 * p) * uScale * uSway;
+          // Base ancha que se afina hacia la punta: cada partícula nace en un
+          // radio propio y converge al centro — la llama tiene cuerpo, no columna.
+          float ba = aSeed * 6.2831;
+          float br = (0.09 + 0.13 * fract(aSeed * 7.31)) * uScale * uThickness;
+          vec3 posH = vec3(cos(ba) * br * (1.0 - p * 0.75) + w1 * sway, h, sin(ba) * br * (1.0 - p * 0.75) + w2 * sway);
+          posH.x += sin(p * 20.0 + aSeed) * 0.03 * uScale * uSway;
+          posH.z += cos(p * 17.0 + aSeed) * 0.03 * uScale * uSway;
+          vec4 mv = modelViewMatrix * vec4(posH, 1.0);
+          gl_Position = projectionMatrix * mv;
+          float tw = 0.65 + 0.35 * sin(uTime * 22.0 + aSeed * 9.0);
+          vTw = tw;
+          float shrink = 1.0 - 0.42 * p; // encoger al subir
+          gl_PointSize = clamp(aSize * 0.5 * uThickness * uScale * shrink * tw * uPixelRatio * (170.0 / -mv.z), 0.5, 90.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uMap;
+        varying float vP;
+        varying float vTw;
+        void main() {
+          vec4 tex = texture2D(uMap, gl_PointCoord);
+          float a = tex.a;
+          if (a < 0.02) discard;
+          // ramp de vida: blanco → amarillo → naranja → rojo → humo gris
+          vec3 col;
+          col = mix(vec3(2.6, 2.4, 1.9), vec3(2.2, 1.9, 0.4), smoothstep(0.0, 0.18, vP));
+          col = mix(col, vec3(1.8, 0.75, 0.12), smoothstep(0.14, 0.4, vP));
+          col = mix(col, vec3(0.95, 0.28, 0.05), smoothstep(0.4, 0.72, vP));
+          col = mix(col, vec3(0.35, 0.3, 0.32), smoothstep(0.72, 0.95, vP));
+          // fade-in breve al nacer + fade-out antes de morir
+          float fin = smoothstep(0.0, 0.06, vP);
+          float fout = 1.0 - smoothstep(0.72, 0.98, vP);
+          gl_FragColor = vec4(col * tex.rgb, a * vTw * fin * fout);
+        }
+      `,
+    });
+  }, [scale, sway, thickness]);
+  useEffect(() => () => {
+    geo.dispose();
+    mat.dispose();
+  }, [geo, mat]);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    if (mat) mat.uniforms.uTime.value = t;
+    // parpadeo de luz: senos + ruido suavizado (low-pass)
+    noiseRef.current = THREE.MathUtils.lerp(noiseRef.current, Math.random(), 0.12);
+    if (lightRef.current) {
+      lightRef.current.intensity = 2.2 + Math.sin(t * 7.3) * 0.7 + Math.sin(t * 13.7) * 0.35 + noiseRef.current * 1.1;
+    }
+  });
+  return (
+    <group>
+      <points geometry={geo} material={mat} renderOrder={56} frustumCulled={false} />
+      {withLight && (
+        <pointLight ref={lightRef} color="#ff8c00" position={[0, 0.05 * scale, 0]} distance={4.5} decay={2} intensity={2.2} />
+      )}
+    </group>
+  );
+}
+
+// ── AmbientPoints: campo de puntos shader-driven (humo, miasma, brasas,
+//    esporas, polvo de diamante). Un solo sistema parametrizado cubre la
+//    mayoría de los estados; todo el movimiento vive en el vertex shader.
+// ──
+
+type AmbientPointsProps = {
+  count: number;
+  scale: number;               // tokenScale
+  /** Radio de nacimiento alrededor del eje del token (unidades × scale). */
+  radius: number;
+  /** Altura base del nacimiento (unidades × scale). */
+  baseY?: number;
+  /** Altura del recorrido vertical (unidades × scale). */
+  height: number;
+  /** +1 sube, -1 cae (escarcha/vaho descendente). */
+  dir: 1 | -1;
+  /** Ciclos por segundo del loop de vida de cada partícula. */
+  rate: number;
+  /** Amplitud del vaivén lateral. */
+  sway?: number;
+  /** Frecuencia del vaivén (0 = quieto). */
+  turb?: number;
+  /** Velocidad angular de órbita (rad/s); >0 = órbita caótica. */
+  orbit?: number;
+  /** Escala base del punto (antes de × scale). */
+  size: number;
+  sizeJitter?: number;
+  colors: [number, number, number]; // paradas de la rampa por fase de vida
+  opacity?: number;
+  additive?: boolean;
+  /** Parpadeo (diamond dust, chispas). */
+  twinkle?: number;
+  map?: 'dot' | 'smoke';
+  renderOrder?: number;
+};
+
+export function AmbientPoints({
+  count,
+  scale,
+  radius,
+  baseY = 0,
+  height,
+  dir,
+  rate,
+  sway = 0.1,
+  turb = 3,
+  orbit = 0,
+  size,
+  sizeJitter = 0.5,
+  colors,
+  opacity = 0.8,
+  additive = false,
+  twinkle = 0,
+  map = 'dot',
+  renderOrder = 57,
+}: AmbientPointsProps) {
+  // Desestructurar: `colors` llega como array literal nuevo en cada render y
+  // como dependencia de useMemo invalidaría geo+material en cada poll del estado.
+  const [cA, cB, cC] = colors;
+  const geo = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    const off = new Float32Array(count);
+    const seed = new Float32Array(count);
+    const rad = new Float32Array(count);
+    const sz = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      off[i] = Math.random();
+      seed[i] = Math.random();
+      rad[i] = Math.sqrt(Math.random()); // distribución uniforme en disco
+      sz[i] = 1 - sizeJitter / 2 + Math.random() * sizeJitter;
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    g.setAttribute('aOffset', new THREE.BufferAttribute(off, 1));
+    g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+    g.setAttribute('aRad', new THREE.BufferAttribute(rad, 1));
+    g.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
+    return g;
+  }, [count, sizeJitter]);
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: !additive,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uScale: { value: scale },
+      uRadius: { value: radius },
+      uBaseY: { value: baseY },
+      uHeight: { value: height },
+      uDir: { value: dir },
+      uRate: { value: rate },
+      uSway: { value: sway },
+      uTurb: { value: turb },
+      uOrbit: { value: orbit },
+      uSize: { value: size },
+      uOpacity: { value: opacity },
+      uTwinkle: { value: twinkle },
+      uPixelRatio: { value: window.devicePixelRatio || 1 },
+      uMap: { value: map === 'smoke' ? smokeTexture() : softDotTexture() },
+      uColorA: { value: new THREE.Color(cA) },
+      uColorB: { value: new THREE.Color(cB) },
+      uColorC: { value: new THREE.Color(cC) },
+    },
+    vertexShader: `
+      attribute float aOffset;
+      attribute float aSeed;
+      attribute float aRad;
+      attribute float aSize;
+      uniform float uTime;
+      uniform float uScale;
+      uniform float uRadius;
+      uniform float uBaseY;
+      uniform float uHeight;
+      uniform float uDir;
+      uniform float uRate;
+      uniform float uSway;
+      uniform float uTurb;
+      uniform float uOrbit;
+      uniform float uSize;
+      uniform float uPixelRatio;
+      varying float vP;
+      varying float vSeed;
+      void main() {
+        float p = fract(uTime * uRate + aOffset);
+        vP = p;
+        vSeed = aSeed;
+        float ang = aSeed * 6.2831 + uTime * 0.12 * (aSeed - 0.5);
+        if (uOrbit > 0.0) {
+          ang += uTime * uOrbit * (0.6 + 0.8 * aSeed);
+        }
+        float rr = uRadius * uScale * (0.2 + 0.8 * aRad);
+        if (uOrbit > 0.0) rr *= 0.75 + 0.25 * sin(uTime * 2.7 + aSeed * 11.0);
+        // vertical: sube o cae según uDir; uBaseY/uHeight ya vienen en unidades
+        // de mundo (los callers pasan fracciones de topY). El vaivén crece con p.
+        float y = uBaseY + (uDir > 0.0 ? p : 1.0 - p) * uHeight;
+        float swayAmp = uSway * uScale * (0.25 + p);
+        float w1 = sin(uTime * (2.0 + uTurb * 3.0) + aSeed * 24.0 + p * 9.0);
+        float w2 = cos(uTime * (1.7 + uTurb * 2.6) + aSeed * 17.0 + p * 7.0);
+        vec3 posH = vec3(
+          cos(ang) * rr + w1 * swayAmp,
+          y,
+          sin(ang) * rr + w2 * swayAmp
+        );
+        vec4 mv = modelViewMatrix * vec4(posH, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float env = smoothstep(0.0, 0.12, p) * (1.0 - smoothstep(0.78, 1.0, p));
+        gl_PointSize = clamp(aSize * uSize * uScale * env * uPixelRatio * (160.0 / -mv.z), 0.5, 90.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      uniform vec3 uColorC;
+      uniform float uOpacity;
+      uniform float uTwinkle;
+      varying float vP;
+      varying float vSeed;
+      void main() {
+        vec4 tex = texture2D(uMap, gl_PointCoord);
+        float a = tex.a;
+        if (a < 0.015) discard;
+        vec3 col = mix(uColorA, uColorB, smoothstep(0.0, 0.45, vP));
+        col = mix(col, uColorC, smoothstep(0.5, 1.0, vP));
+        float tw = 1.0 - uTwinkle * 0.5 + uTwinkle * 0.5 * sin(vSeed * 91.0);
+        gl_FragColor = vec4(col * tex.rgb, a * uOpacity * tw);
+      }
+    `,
+  }), [scale, radius, baseY, height, dir, rate, sway, turb, orbit, size, cA, cB, cC, opacity, additive, twinkle, map]);
+  useEffect(() => () => {
+    geo.dispose();
+    mat.dispose();
+  }, [geo, mat]);
+  useFrame(({ clock }) => {
+    mat.uniforms.uTime.value = clock.elapsedTime;
+  });
+  return <points geometry={geo} material={mat} renderOrder={renderOrder} frustumCulled={false} />;
+}
+
+// ── Decal de suelo orgánico (charco/mancha/parche) ──
+
+type GroundDecalProps = {
+  /** Radio en unidades de mundo (ya escalado por quien lo usa). */
+  radius: number;
+  color: string;
+  /** Textura de alpha (borde orgánico). */
+  alphaMap?: THREE.Texture;
+  /** Si se da, tinte multiplicado por la textura (manchas de color). */
+  map?: THREE.Texture;
+  opacity?: number;
+  roughness?: number;
+  metalness?: number;
+  emissive?: string;
+  emissiveIntensity?: number;
+  /** Pulso lento de opacidad/emisivo (respiración). */
+  pulse?: number;
+  y?: number;
+};
+
+export function GroundDecal({ radius, color, alphaMap, map, opacity = 0.9, roughness = 0.9, metalness = 0, emissive, emissiveIntensity = 0, pulse = 0, y = 0.02 }: GroundDecalProps) {
+  const matRef = useRef<THREE.MeshStandardMaterial>(null);
+  useFrame(({ clock }) => {
+    const m = matRef.current;
+    if (!m || pulse <= 0) return;
+    const k = 0.5 + 0.5 * Math.sin(clock.elapsedTime * 1.8);
+    m.opacity = opacity * (1 - pulse * 0.5 + pulse * 0.5 * k);
+    if (emissiveIntensity > 0) m.emissiveIntensity = emissiveIntensity * (0.6 + 0.4 * k);
+  });
+  return (
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, y, 0]} scale={[radius, radius, 1]} renderOrder={5}>
+      <circleGeometry args={[1, 40]} />
+      <meshStandardMaterial
+        ref={matRef}
+        color={color}
+        map={map}
+        alphaMap={alphaMap}
+        transparent
+        opacity={opacity}
+        roughness={roughness}
+        metalness={metalness}
+        emissive={emissive}
+        emissiveIntensity={emissiveIntensity}
+        depthWrite={false}
+      />
+    </mesh>
+  );
+}
+
+// ── Gotas de sangre balísticas (CPU, instanced, estiradas por velocidad) ──
+
+type Drop = {
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  age: number; maxLife: number;
+  spurt: boolean;
+};
+
+function BloodDrips({ scale, topY }: { scale: number; topY: number }) {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const up = useMemo(() => new THREE.Vector3(0, 1, 0), []);
+  const vel = useMemo(() => new THREE.Vector3(), []);
+  const N = 26;
+  const drops = useRef<Drop[]>([]);
+  const nextSpurt = useRef(1.2);
+  if (drops.current.length === 0) {
+    for (let i = 0; i < N; i++) {
+      drops.current.push({
+        x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0,
+        age: Math.random() * 3, maxLife: 1, spurt: false,
+      });
+    }
+  }
+  const spawnDrop = (d: Drop, t: number, burst: boolean) => {
+    const a = Math.random() * Math.PI * 2;
+    const r = (0.06 + Math.random() * 0.22) * scale;
+    d.x = Math.cos(a) * r;
+    d.z = Math.sin(a) * r;
+    d.y = topY * (0.35 + Math.random() * 0.55);
+    const out = burst ? 1.6 : 0.8;
+    d.vx = Math.cos(a) * (Math.random() - 0.5) * 0.5 * scale * out;
+    d.vz = Math.sin(a) * (Math.random() - 0.5) * 0.5 * scale * out;
+    d.vy = -(0.4 + Math.random() * 0.9) * scale * out;
+    d.age = 0;
+    d.maxLife = 0.9 + Math.random() * 0.5;
+    d.spurt = burst;
+    void t;
+  };
+  const lastT = useRef(0);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    const dt = Math.min(t - lastT.current, 0.05) || 0.016;
+    lastT.current = t;
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    // micro-estallido de gotitas cada ~2.4s (tick de daño)
+    if (t >= nextSpurt.current) {
+      nextSpurt.current = t + 2.2 + Math.random() * 0.9;
+      const k = 5 + Math.floor(Math.random() * 4);
+      for (let i = 0; i < k; i++) spawnDrop(drops.current[(Math.random() * N) | 0], t, true);
+    }
+    const g = -6.5 * scale;
+    drops.current.forEach((d, i) => {
+      d.age += dt;
+      if (d.age >= d.maxLife || d.y <= 0.015) {
+        spawnDrop(d, t, false);
+      }
+      d.vy += g * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.z += d.vz * dt;
+      // estirar a lo largo de la velocidad (gota balística)
+      vel.set(d.vx, d.vy, d.vz);
+      const sp = vel.length();
+      dummy.position.set(d.x, Math.max(d.y, 0.012), d.z);
+      if (sp > 0.01) {
+        dummy.quaternion.setFromUnitVectors(up, vel.normalize());
+      } else {
+        dummy.quaternion.identity();
+      }
+      const stretch = 1 + Math.min(2.2, sp * 0.35);
+      const fade = d.age > d.maxLife - 0.15 ? Math.max(0, (d.maxLife - d.age) / 0.15) : 1;
+      dummy.scale.set(0.016 * scale * fade, 0.03 * scale * stretch * fade, 0.016 * scale * fade);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[undefined as unknown as THREE.BufferGeometry, undefined as unknown as THREE.Material, N]}
+      frustumCulled={false}
+      renderOrder={56}
+    >
+      <sphereGeometry args={[1, 8, 6]} />
+      <meshPhysicalMaterial
+        color="#8a0505"
+        roughness={0.12}
+        metalness={0.05}
+        clearcoat={0.6}
+        clearcoatRoughness={0.25}
+        transparent
+        opacity={0.92}
+        depthWrite={false}
+      />
+    </instancedMesh>
+  );
+}
+
+// ── Burbujas corrosivas (envenenado) ──
+
+function GasBubbles({ scale, topY }: { scale: number; topY: number }) {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const N = 14;
+  const bub = useRef<{ x: number; y: number; z: number; vy: number; life: number; maxLife: number; r: number }[]>([]);
+  if (bub.current.length === 0) {
+    for (let i = 0; i < N; i++) {
+      bub.current.push({ x: 0, y: -1, z: 0, vy: 0, life: Math.random() * 4, maxLife: 2, r: 1 });
+    }
+  }
+  const spawnB = (b: (typeof bub.current)[0]) => {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random() * 0.4 * scale;
+    b.x = Math.cos(a) * r;
+    b.z = Math.sin(a) * r;
+    b.y = 0.02;
+    b.vy = (0.25 + Math.random() * 0.4) * scale;
+    b.life = 0;
+    b.maxLife = 1.2 + Math.random() * 1.4;
+    b.r = (0.015 + Math.random() * 0.035) * scale;
+  };
+  const lastT = useRef(0);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    const dt = Math.min(t - lastT.current, 0.05) || 0.016;
+    lastT.current = t;
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    bub.current.forEach((b, i) => {
+      b.life += dt;
+      if (b.life >= b.maxLife || b.y > topY * 0.8) spawnB(b);
+      const wob = Math.sin(t * 6 + i * 2.4) * 0.02 * scale;
+      b.y += b.vy * dt;
+      b.x += wob * dt;
+      const u = b.life / b.maxLife;
+      const grow = 1 + u * 0.9;                 // se inflan
+      const pop = u > 0.82 ? Math.max(0, (1 - u) / 0.18) : 1; // estallan al final
+      dummy.position.set(b.x, b.y, b.z);
+      dummy.scale.setScalar(Math.max(b.r * grow * pop, 0.0001));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[undefined as unknown as THREE.BufferGeometry, undefined as unknown as THREE.Material, N]}
+      frustumCulled={false}
+      renderOrder={56}
+    >
+      <sphereGeometry args={[1, 8, 6]} />
+      <meshPhysicalMaterial
+        color="#7ddb3a"
+        roughness={0.05}
+        metalness={0}
+        transparent
+        opacity={0.5}
+        emissive="#3a7a10"
+        emissiveIntensity={0.35}
+        depthWrite={false}
+      />
+    </instancedMesh>
+  );
+}
+
+// ── Arcos eléctricos procedurales (electrificado) ──
+
+function rand01(seed: number) {
+  const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/** Polyline con desplazamiento de punto medio entre dos puntos 3D. */
+function boltCurve(ax: number, ay: number, az: number, bx: number, by: number, bz: number, seed: number, jag: number): THREE.Vector3[] {
+  let pts: THREE.Vector3[] = [new THREE.Vector3(ax, ay, az), new THREE.Vector3(bx, by, bz)];
+  for (let it = 0; it < 5; it++) {
+    const next: THREE.Vector3[] = [pts[0]];
+    const amp = jag * Math.pow(0.55, it);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const mid = a.clone().lerp(b, 0.5);
+      const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const r1 = rand01(seed + i * 3 + it * 17);
+      const r2 = rand01(seed + i * 7 + it * 31);
+      const r3 = rand01(seed + i * 11 + it * 7);
+      // offset perpendicular aproximado
+      mid.x += (r1 - 0.5) * amp * len * 2;
+      mid.y += (r2 - 0.5) * amp * len * 1.2;
+      mid.z += (r3 - 0.5) * amp * len * 2;
+      next.push(mid, b);
+    }
+    pts = next;
+  }
+  return pts;
+}
+
+function ArcBolts({ scale, topY }: { scale: number; topY: number }) {
+  const groupRef = useRef<THREE.Group>(null);
+  const meshesRef = useRef<(THREE.Mesh | null)[]>([]);
+  const matCore = useMemo(() => new THREE.MeshBasicMaterial({
+    color: '#ffffff', transparent: true, opacity: 0.95,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  }), []);
+  const matGlow = useMemo(() => new THREE.MeshBasicMaterial({
+    color: '#66ccff', transparent: true, opacity: 0.4,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  }), []);
+  useEffect(() => () => { matCore.dispose(); matGlow.dispose(); }, [matCore, matGlow]);
+  const N = 4;
+  const lastGen = useRef(-1);
+  const endsRef = useRef<{ ax: number; ay: number; az: number; bx: number; by: number; bz: number }[]>([]);
+  if (endsRef.current.length === 0) {
+    for (let i = 0; i < N; i++) {
+      const a1 = rand01(i * 13 + 1) * Math.PI * 2;
+      const a2 = rand01(i * 29 + 3) * Math.PI * 2;
+      const r1 = 0.3 * scale, r2 = 0.3 * scale;
+      endsRef.current.push({
+        ax: Math.cos(a1) * r1, ay: 0.06 + rand01(i * 7 + 5) * topY * 0.75, az: Math.sin(a1) * r1,
+        bx: Math.cos(a2) * r2, by: 0.03 + rand01(i * 11 + 9) * topY * 0.4, bz: Math.sin(a2) * r2,
+      });
+    }
+  }
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    const grp = groupRef.current;
+    if (!grp) return;
+    // mutan cada ~85ms: staccato impredecible
+    const gen = Math.floor(t * 12);
+    if (gen !== lastGen.current) {
+      lastGen.current = gen;
+      const seed = (gen * 2654435761) >>> 0;
+      meshesRef.current.forEach((m, i) => {
+        if (!m) return;
+        const e = endsRef.current[i % endsRef.current.length];
+        const jitter = 0.35 + rand01(seed + i) * 0.3;
+        const pts = boltCurve(e.ax, e.ay, e.az, e.bx, e.by, e.bz, seed + i * 977, jitter);
+        // a veces un arco baja al suelo
+        if (rand01(seed + i * 3) > 0.6) pts[pts.length - 1].y = 0.02;
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const old = m.geometry;
+        m.geometry = new THREE.TubeGeometry(curve, 28, 0.014 * scale, 5, false);
+        old.dispose();
+      });
+    }
+    // strobe: la mayoría de los arcos tenues, fogonazos breves
+    meshesRef.current.forEach((m, i) => {
+      if (!m) return;
+      const flick = rand01(Math.floor(t * 30) * 31 + i * 17);
+      const on = flick > 0.22;
+      const s = on ? 1 : 0.25;
+      m.scale.set(s, s, s);
+    });
+    // luz estroboscópica irregular
+    const li = grp.children.find((c) => c instanceof THREE.PointLight) as THREE.PointLight | undefined;
+    if (li) {
+      const flash = rand01(Math.floor(t * 24) * 57);
+      li.intensity = flash > 0.86 ? 6 + flash * 5 : 0.5 + flash * 0.8;
+    }
+  });
+  return (
+    <group ref={groupRef}>
+      {Array.from({ length: N }, (_, i) => (
+        <mesh
+          key={i}
+          ref={(el) => { meshesRef.current[i] = el; }}
+          frustumCulled={false}
+          renderOrder={57}
+        >
+          <tubeGeometry args={[new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.001, 0.001, 0.001)]), 4, 0.014, 4, false]} />
+          <primitive object={i % 2 === 0 ? matGlow : matCore} attach="material" />
+        </mesh>
+      ))}
+      <pointLight color="#bfe4ff" position={[0, topY * 0.5, 0]} distance={3.5} decay={2} intensity={0.8} />
+    </group>
+  );
+}
+
+// ── Cristales de hielo (helado) ──
+
+function IceCluster({ scale, topY }: { scale: number; topY: number }) {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const N = 12;
+  const shards = useMemo(() => Array.from({ length: N }, (_, i) => {
+    const a = (i / N) * Math.PI * 2 + rand01(i * 3) * 0.8;
+    const r = (0.3 + rand01(i * 7) * 0.35) * scale;
+    return {
+      x: Math.cos(a) * r, z: Math.sin(a) * r,
+      h: (0.18 + rand01(i * 11) * 0.5) * topY,
+      tilt: (rand01(i * 5) - 0.5) * 0.9,
+      spin: (rand01(i * 13) - 0.5) * 0.4,
+      w: (0.05 + rand01(i * 17) * 0.05) * scale,
+    };
+  }), [scale, topY]);
+  useFrame(({ clock }) => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    const t = clock.elapsedTime;
+    shards.forEach((sh, i) => {
+      dummy.position.set(sh.x, sh.h * 0.4, sh.z);
+      dummy.rotation.set(sh.tilt + Math.sin(t * 0.7 + i) * 0.03, sh.spin * t * 0.15, sh.tilt * 0.6);
+      dummy.scale.set(sh.w, sh.h, sh.w);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[undefined as unknown as THREE.BufferGeometry, undefined as unknown as THREE.Material, N]}
+      frustumCulled={false}
+      renderOrder={55}
+    >
+      <octahedronGeometry args={[1, 0]} />
+      <meshPhysicalMaterial
+        color="#bfe8ff"
+        roughness={0.08}
+        metalness={0.1}
+        transparent
+        opacity={0.62}
+        emissive="#7ec8f0"
+        emissiveIntensity={0.12}
+        flatShading
+        depthWrite={false}
+      />
+    </instancedMesh>
+  );
+}
+
+// ── Bounds del token para efectos que abrazan la superficie ──
+
+export type TokenBounds = {
+  isModel: boolean;
+  /** Radio del cilindro/ esfera en XZ (unidades mundo). */
+  radius: number;
+  /** Altura del centro del cuerpo. */
+  centerY: number;
+  /** Altura de la cabeza / polo superior. */
+  headY: number;
+  /** Altura total del token. */
+  topY: number;
+};
+
+// ── Los estados físicos ──
+
+/** Ardiendo: llama volumétrica alrededor del token + humo + brasas + scorch. */
+export function BurningFx({ scale, topY }: { scale: number; topY: number }) {
+  const flameScale = scale * 0.85;
+  return (
+    <group>
+      {/* núcleo de fuego: 4 pilares en la base + 2 en el torso */}
+      {[0, 1, 2, 3].map((i) => {
+        const a = (i / 4) * Math.PI * 2 + 0.4;
+        return (
+          <group key={i} position={[Math.cos(a) * 0.24 * scale, 0, Math.sin(a) * 0.24 * scale]}>
+            <FireParticles scale={flameScale} sway={1.15} thickness={1.25} withLight={false} />
+          </group>
+        );
+      })}
+      {[0, 1].map((i) => {
+        const a = i * Math.PI + 1.1;
+        return (
+          <group key={`t${i}`} position={[Math.cos(a) * 0.16 * scale, topY * 0.42, Math.sin(a) * 0.16 * scale]}>
+            <FireParticles scale={flameScale * 0.55} sway={0.9} thickness={1.1} withLight={false} />
+          </group>
+        );
+      })}
+      {/* humo gris oscuro que se levanta de las llamas */}
+      <AmbientPoints
+        count={26}
+        scale={scale}
+        radius={0.3}
+        baseY={topY * 0.55}
+        height={topY * 1.35}
+        dir={1}
+        rate={0.1}
+        sway={0.22}
+        turb={2.2}
+        size={0.55}
+        sizeJitter={0.8}
+        colors={[0x141414, 0x2e2e2e, 0x0a0a0a]}
+        opacity={0.34}
+        map="smoke"
+      />
+      {/* brasas incandescentes */}
+      <AmbientPoints
+        count={32}
+        scale={scale}
+        radius={0.3}
+        baseY={0.05}
+        height={topY * 1.15}
+        dir={1}
+        rate={0.16}
+        sway={0.16}
+        turb={4}
+        size={0.05}
+        colors={[0xffd27a, 0xff7a26, 0xff3d00]}
+        opacity={0.95}
+        additive
+        twinkle={0.5}
+      />
+      {/* ceniza oscura en el suelo */}
+      <GroundDecal radius={0.85 * scale} color="#120c08" alphaMap={blobAlphaTexture()} opacity={0.55} roughness={1} y={0.025} />
+    </group>
+  );
+}
+
+/** Sangrando: gotas balísticas + charco que crece + micro-estallidos. */
+export function BleedingFx({ scale, topY }: { scale: number; topY: number }) {
+  return (
+    <group>
+      <BloodDrips scale={scale} topY={topY} />
+      {/* tinte rojo sutil sobre el torso */}
+      <AmbientPoints
+        count={8}
+        scale={scale}
+        radius={0.2}
+        baseY={topY * 0.3}
+        height={topY * 0.5}
+        dir={1}
+        rate={0.3}
+        sway={0.06}
+        size={0.07}
+        colors={[0x8a0505, 0x5a0303, 0x3d0202]}
+        opacity={0.5}
+      />
+      {/* charco de sangre fresca que se expande y queda húmedo */}
+      <BloodPool scale={scale} />
+    </group>
+  );
+}
+
+/** Charco de sangre: decal oscuro con crecimiento lento y brillo húmedo. */
+function BloodPool({ scale }: { scale: number }) {
+  const meshRef = useRef<THREE.Mesh>(null);
+  const matRef = useRef<THREE.MeshStandardMaterial>(null);
+  const grow = useRef(0.15);
+  useFrame((_, dt) => {
+    if (grow.current < 1) grow.current = Math.min(1, grow.current + dt / 9);
+    const r = (0.35 + grow.current * 0.75) * scale * (1 + Math.sin(grow.current * 20) * 0.02);
+    if (meshRef.current) meshRef.current.scale.set(r, 1, r);
+    if (matRef.current) {
+      // se oscurece levemente al "secarse" con el tiempo
+      const k = 0.5 + 0.5 * Math.sin(grow.current * Math.PI);
+      matRef.current.roughness = 0.12 + (1 - k) * 0.25;
+    }
+  });
+  return (
+    <mesh ref={meshRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]} scale={[1, 1, 1]} renderOrder={5}>
+      <circleGeometry args={[1, 36]} />
+      <meshStandardMaterial
+        ref={matRef}
+        color="#6d0404"
+        alphaMap={blobAlphaTexture()}
+        transparent
+        opacity={0.88}
+        roughness={0.14}
+        metalness={0.05}
+        depthWrite={false}
+      />
+    </mesh>
+  );
+}
+
+/** Envenenado: miasma ácida pegada al suelo + burbujas + pool corrosivo. */
+export function PoisonedFx({ scale, topY }: { scale: number; topY: number }) {
+  return (
+    <group>
+      {/* capa densa y oscura pegada a la base (verde pantano) */}
+      <AmbientPoints
+        count={24}
+        scale={scale}
+        radius={0.5}
+        baseY={0.02}
+        height={topY * 0.5}
+        dir={1}
+        rate={0.07}
+        sway={0.3}
+        turb={1.6}
+        size={0.6}
+        sizeJitter={0.7}
+        colors={[0x0d2b0d, 0x1d4d12, 0x0a1f08]}
+        opacity={0.4}
+        map="smoke"
+      />
+      {/* vapor lima ácido que asciende en espiral, más translúcido */}
+      <AmbientPoints
+        count={18}
+        scale={scale}
+        radius={0.35}
+        baseY={topY * 0.25}
+        height={topY * 0.75}
+        dir={1}
+        rate={0.12}
+        sway={0.2}
+        turb={3}
+        orbit={0.5}
+        size={0.22}
+        colors={[0x9fe83a, 0x54d018, 0xd8ff70]}
+        opacity={0.5}
+        additive
+        twinkle={0.3}
+      />
+      <GasBubbles scale={scale} topY={topY} />
+      {/* charco corrosivo con pulso verde */}
+      <GroundDecal
+        radius={0.7 * scale}
+        color="#123a06"
+        alphaMap={blobAlphaTexture()}
+        opacity={0.75}
+        roughness={0.25}
+        emissive="#4d9a12"
+        emissiveIntensity={0.5}
+        pulse={0.5}
+        y={0.025}
+      />
+      {/* luz verde tenue de corto alcance */}
+      <pointLight color="#5fd420" position={[0, 0.3 * scale, 0]} distance={2.2} decay={2} intensity={0.9} />
+    </group>
+  );
+}
+
+/** Electrificado: arcos 3D que mutan + chispas + luz estroboscópica. */
+export function ShockedFx({ scale, topY }: { scale: number; topY: number }) {
+  return (
+    <group>
+      <ArcBolts scale={scale} topY={topY} />
+      {/* chispas balísticas que caen con gravedad */}
+      <AmbientPoints
+        count={30}
+        scale={scale}
+        radius={0.35}
+        baseY={topY * 0.75}
+        height={topY}
+        dir={-1}
+        rate={0.5}
+        sway={0.12}
+        turb={5}
+        size={0.045}
+        colors={[0xffffff, 0xbfe8ff, 0x66ddff]}
+        opacity={0.95}
+        additive
+        twinkle={0.6}
+      />
+    </group>
+  );
+}
+
+/** Helado: cristales + escarcha en el suelo + vaho descendente + diamond dust. */
+export function FrozenFx({ scale, topY }: { scale: number; topY: number }) {
+  return (
+    <group>
+      <IceCluster scale={scale} topY={topY} />
+      {/* escarcha que se expande desde la base */}
+      <GroundDecal
+        radius={0.8 * scale}
+        color="#cfeaff"
+        map={frostPatchTexture()}
+        opacity={0.85}
+        roughness={0.35}
+        metalness={0.1}
+        emissive="#9fd4f5"
+        emissiveIntensity={0.15}
+        y={0.03}
+      />
+      {/* motas de escarcha que caen lento (condensación fría) */}
+      <AmbientPoints
+        count={22}
+        scale={scale}
+        radius={0.45}
+        baseY={topY}
+        height={topY}
+        dir={-1}
+        rate={0.1}
+        sway={0.18}
+        turb={1.4}
+        size={0.07}
+        colors={[0xeaf7ff, 0xbfe4ff, 0x9fd0f0]}
+        opacity={0.7}
+        twinkle={0.4}
+      />
+      {/* diamond dust: puntos diminutos que titilan alrededor del token */}
+      <AmbientPoints
+        count={26}
+        scale={scale}
+        radius={0.55}
+        baseY={topY * 0.3}
+        height={topY * 0.7}
+        dir={1}
+        rate={0.06}
+        sway={0.1}
+        orbit={0.25}
+        size={0.028}
+        colors={[0xffffff, 0xd8f2ff, 0xaee0ff]}
+        opacity={0.9}
+        additive
+        twinkle={0.9}
+      />
+    </group>
+  );
+}
+
+/** Enfermo: miasma pútrida opaca + esporas en órbita caótica + moho en suelo. */
+export function SickFx({ scale, topY }: { scale: number; topY: number }) {
+  const s = scale;
+  return (
+    <group>
+      {/* nubes bajas pesadas, apenas se despegan del suelo */}
+      <AmbientPoints
+        count={28}
+        scale={s}
+        radius={0.55}
+        baseY={0.02}
+        height={topY * 0.45}
+        dir={1}
+        rate={0.06}
+        sway={0.34}
+        turb={1.1}
+        size={0.5}
+        sizeJitter={0.8}
+        colors={[0x3a3d24, 0x55593a, 0x22251a]}
+        opacity={0.42}
+        map="smoke"
+      />
+      {/* enjambre de esporas/insectos diminutos en órbita errática */}
+      <AmbientPoints
+        count={34}
+        scale={s}
+        radius={0.42}
+        baseY={topY * 0.3}
+        height={topY * 0.6}
+        dir={1}
+        rate={0.4}
+        sway={0.05}
+        turb={6}
+        orbit={1.4}
+        size={0.03}
+        colors={[0x1c1a12, 0x4a4426, 0x6b5d33]}
+        opacity={0.85}
+        twinkle={0.7}
+      />
+      {/* anillo de moho que palpite como respiración pesada */}
+      <GroundDecal
+        radius={0.75 * s}
+        color="#4a5018"
+        map={moldTexture()}
+        opacity={0.5}
+        roughness={1}
+        pulse={0.45}
+        y={0.025}
+      />
+    </group>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Estados de control: aturdido, derribado, restringido, petrificado.
+// Todos reciben `bounds` (TokenBounds) para ajustar la marca a la superficie
+// real del token: esfera 2D (billboard radio 0.4·scale) vs modelo 3D.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Textura de cráter: suelo oscuro removido + grietas radiales claras. */
+function craterTexture(): THREE.Texture {
+  return cachedTex('crater', () => canvasTexture(128, (g) => {
+    g.fillStyle = '#241d2e';
+    g.fillRect(0, 0, 128, 128);
+    // hoyo central más oscuro
+    const grad = g.createRadialGradient(64, 64, 4, 64, 64, 60);
+    grad.addColorStop(0, 'rgba(10,8,14,0.95)');
+    grad.addColorStop(0.6, 'rgba(30,24,40,0.6)');
+    grad.addColorStop(1, 'rgba(36,29,46,0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(64, 64, 62, 0, Math.PI * 2);
+    g.fill();
+    // grietas radiales claras (tierra removida)
+    g.strokeStyle = 'rgba(150,130,160,0.8)';
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + Math.sin(i * 5.1) * 0.3;
+      const len = 24 + ((i * 41) % 34);
+      g.lineWidth = 1 + (i % 3) * 0.7;
+      g.beginPath();
+      g.moveTo(64 + Math.cos(a) * 6, 64 + Math.sin(a) * 6);
+      let x = 64 + Math.cos(a) * 6, y = 64 + Math.sin(a) * 6;
+      for (let k = 0; k < 4; k++) {
+        const aa = a + Math.sin(i * 3.7 + k * 2.1) * 0.35;
+        x += Math.cos(aa) * len * 0.28;
+        y += Math.sin(aa) * len * 0.28;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+  }));
+}
+
+/** Textura de eslabón de cadena: acero pulido con vetas verticales y desgaste. */
+function chainLinkTexture(): THREE.Texture {
+  return cachedTex('chainlink', () => canvasTexture(64, (g) => {
+    // base acero gris azulado
+    const grad = g.createLinearGradient(0, 0, 64, 64);
+    grad.addColorStop(0, '#7d8592');
+    grad.addColorStop(0.5, '#9aa2ae');
+    grad.addColorStop(1, '#6e7683');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    // vetas verticales de pulido
+    for (let i = 0; i < 60; i++) {
+      const x = (i * 17) % 64;
+      const w = 1 + (i % 3);
+      const l = 30 + ((i * 29) % 34);
+      const y0 = (i * 11) % 64;
+      g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.10)' : 'rgba(30,35,45,0.12)';
+      g.fillRect(x, y0, w, l);
+    }
+    // brillos de borde (desgaste)
+    g.fillStyle = 'rgba(230,238,250,0.28)';
+    g.fillRect(0, 0, 2, 64);
+    g.fillRect(62, 0, 2, 64);
+    g.fillStyle = 'rgba(20,24,32,0.25)';
+    g.fillRect(30, 0, 3, 64);
+    g.fillRect(50, 0, 2, 64);
+  }));
+}
+
+/** Granito procedural: base gris + motas + vetas para map/bump del petrificado. */
+export function graniteTextures(): { map: THREE.Texture; bump: THREE.Texture } {
+  const t = cachedTex('granite', () => {
+    const tex = canvasTexture(128, (g) => {
+      g.fillStyle = '#8d9096';
+      g.fillRect(0, 0, 128, 128);
+      // motas de feldespato/cuarzo
+      for (let i = 0; i < 900; i++) {
+        const v = 110 + ((i * 73) % 90);
+        g.fillStyle = `rgba(${v},${v},${v + 6},${0.25 + (i % 5) * 0.08})`;
+        g.fillRect((i * 37) % 128, (i * 53) % 128, 1 + (i % 3), 1 + (i % 2));
+      }
+      // vetas oscuras
+      g.strokeStyle = 'rgba(70,72,80,0.5)';
+      for (let i = 0; i < 10; i++) {
+        g.lineWidth = 0.8 + (i % 3) * 0.5;
+        g.beginPath();
+        const y0 = (i * 31) % 128;
+        g.moveTo(0, y0);
+        for (let x = 0; x <= 128; x += 16) g.lineTo(x, y0 + Math.sin(x * 0.2 + i * 2.4) * 6);
+        g.stroke();
+      }
+    });
+    return tex;
+  });
+  return { map: t, bump: t };
+}
+
+/** Aturdido: anillos de energía orbitales + núcleos cristalinos + pulso de confusión. */
+export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const headY = bounds.headY;
+  const R = Math.max(0.4, bounds.radius * 1.35);
+  const ringSpinA = useRef<THREE.Mesh>(null);
+  const ringSpinB = useRef<THREE.Mesh>(null);
+  const nucleiRef = useRef<(THREE.Mesh | null)[]>([]);
+  const pulseRef = useRef<THREE.Mesh>(null);
+  const pulseMat = useRef<THREE.MeshBasicMaterial>(null);
+  const lightRef = useRef<THREE.PointLight>(null);
+
+  const ringGeoA = useMemo(() => new THREE.TorusGeometry(R, 0.012 * scale, 6, 64, Math.PI * 1.5), [R, scale]);
+  const ringGeoB = useMemo(() => new THREE.TorusGeometry(R * 0.82, 0.01 * scale, 6, 64, Math.PI * 1.3), [R, scale]);
+  const ringMat = useMemo(() => new THREE.MeshBasicMaterial({
+    color: '#ffd76a', transparent: true, opacity: 0.85,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+  }), []);
+  const nucleusGeo = useMemo(() => new THREE.OctahedronGeometry(0.05 * scale, 0), [scale]);
+  const nucleusMat = useMemo(() => new THREE.MeshStandardMaterial({
+    color: '#7a4a00', emissive: '#ffb830', emissiveIntensity: 2.2, roughness: 0.3, metalness: 0.4,
+  }), []);
+  useEffect(() => () => {
+    ringGeoA.dispose(); ringGeoB.dispose(); ringMat.dispose();
+    nucleusGeo.dispose(); nucleusMat.dispose();
+  }, [ringGeoA, ringGeoB, ringMat, nucleusGeo, nucleusMat]);
+
+  // órbitas de los núcleos: coronan la cabeza — centro apenas por debajo de
+  // headY y amplitud vertical corta para que no floten sobre modelos 3D
+  const orbits = useMemo(() => Array.from({ length: 4 }, (_, i) => ({
+    phase: i * 1.7,
+    speed: (1.6 + (i % 3) * 0.5) * (i % 2 === 0 ? 1 : -1),
+    incl: 0.3 + (i % 3) * 0.25,
+    rr: R * 0.45,
+  })), [R]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    // los arcos de energía giran sobre su propio eje (cometa), tilt fijo
+    if (ringSpinA.current) ringSpinA.current.rotation.z = t * 3.1;
+    if (ringSpinB.current) ringSpinB.current.rotation.z = -t * 2.3;
+    orbits.forEach((o, i) => {
+      const m = nucleiRef.current[i];
+      if (!m) return;
+      const a = t * o.speed + o.phase;
+      m.position.set(
+        Math.cos(a) * o.rr,
+        headY - 0.12 * scale + Math.sin(a) * o.rr * Math.sin(o.incl) * 0.5,
+        Math.sin(a) * o.rr * Math.cos(o.incl),
+      );
+      m.rotation.y = a * 2;
+      m.rotation.x = o.incl;
+    });
+    // pulso de confusión en el suelo: se expande y desvanece cada ~1.5s
+    if (pulseRef.current && pulseMat.current) {
+      const u = (t % 1.5) / 1.5;
+      const e = 1 - Math.pow(1 - u, 2);
+      pulseRef.current.scale.setScalar(0.4 + e * 1.5);
+      pulseMat.current.opacity = (1 - u) * 0.3;
+    }
+    if (lightRef.current) {
+      lightRef.current.intensity = 0.9 + Math.sin(t * 9.1) * 0.25 + Math.sin(t * 15.7) * 0.15;
+    }
+  });
+
+  return (
+    <group>
+      {/* anillos orbitales inclinados con estelas de energía alrededor de la cabeza */}
+      <group position={[0, headY + 0.1 * scale, 0]}>
+        <group rotation={[Math.PI / 2.6, 0, 0.4]}>
+          <mesh ref={ringSpinA} geometry={ringGeoA} material={ringMat} renderOrder={56} />
+        </group>
+        <group rotation={[-Math.PI / 2.2, 0.5, -0.3]}>
+          <mesh ref={ringSpinB} geometry={ringGeoB} material={ringMat} renderOrder={56} />
+        </group>
+        {/* núcleos cristalinos orbitando */}
+        {orbits.map((_, i) => (
+          <mesh key={i} ref={(el) => { nucleiRef.current[i] = el; }} geometry={nucleusGeo} material={nucleusMat} renderOrder={57} />
+        ))}
+        {/* estela de chispas doradas */}
+        <AmbientPoints
+          count={18}
+          scale={scale}
+          radius={0.35}
+          baseY={headY - 0.05 * scale}
+          height={0.3 * scale}
+          dir={1}
+          rate={0.5}
+          sway={0.08}
+          orbit={1.8}
+          size={0.035}
+          colors={[0xfff2c0, 0xffd76a, 0xff9a1a]}
+          opacity={0.85}
+          additive
+          twinkle={0.5}
+        />
+        <pointLight ref={lightRef} color="#ffc95e" position={[0, 0.1 * scale, 0]} distance={2.2 * scale} decay={2} intensity={1.1} />
+      </group>
+      {/* pulso radial de confusión a nivel del suelo */}
+      <mesh ref={pulseRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]} renderOrder={54}>
+        <ringGeometry args={[bounds.radius * 0.85, bounds.radius, 40]} />
+        <meshBasicMaterial ref={pulseMat} color="#ffe9a8" transparent opacity={0} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+    </group>
+  );
+}
+
+/** Derribado: cráter con grietas + polvo + escombros que rebotan y reposan. */
+export function ProneFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const debrisRef = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const N = 10;
+  const debris = useMemo(() => Array.from({ length: N }, (_, i) => {
+    const a = (i / N) * Math.PI * 2 + rand01(i * 7) * 0.9;
+    const r = bounds.radius * (1.05 + rand01(i * 11) * 0.5);
+    return {
+      x: Math.cos(a) * r, z: Math.sin(a) * r,
+      h: (0.25 + rand01(i * 13) * 0.45) * scale,
+      delay: rand01(i * 17) * 0.5,
+      s: (0.035 + rand01(i * 19) * 0.045) * scale,
+      rot: rand01(i * 23) * Math.PI * 2,
+    };
+  }), [bounds.radius, scale]);
+  const started = useRef(0);
+  const lastT = useRef(-1);
+  useFrame(({ clock }) => {
+    if (started.current === 0) started.current = clock.elapsedTime;
+    const t = clock.elapsedTime - started.current;
+    const mesh = debrisRef.current;
+    if (!mesh) return;
+    if (t > 1.9) {
+      if (lastT.current >= 0) return; // ya reposaron: no tocar matrices
+      lastT.current = t;
+    }
+    debris.forEach((d, i) => {
+      const u = Math.min(1, Math.max(0, (t - d.delay) / 1.1));
+      // arco: sale del centro del cráter, salta y queda en su posición
+      const k = 1 - u;
+      const ease = 1 - k * k * k;
+      const cx = Math.cos(d.rot) * bounds.radius * 0.4 * k;
+      const cz = Math.sin(d.rot) * bounds.radius * 0.4 * k;
+      dummy.position.set(d.x - cx * (1 - ease), d.h * 4 * u * (1 - u) + 0.02, d.z - cz * (1 - ease));
+      dummy.rotation.set(d.rot * u, d.rot * 2 * u, 0);
+      dummy.scale.setScalar(Math.max(d.s * (0.4 + 0.6 * Math.min(1, u * 3)), 0.0001));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return (
+    <group>
+      {/* cráter: textura de tierra removida con grietas + mancha oscura */}
+      <GroundDecal radius={bounds.radius * 1.9} color="#efeaff" map={craterTexture()} opacity={0.85} roughness={0.95} y={0.02} />
+      <GroundDecal radius={bounds.radius * 1.4} color="#1c1626" alphaMap={blobAlphaTexture()} opacity={0.7} roughness={1} y={0.015} />
+      {/* polvo que se asienta */}
+      <ParticleField
+        count={24}
+        color="#8a7f96"
+        size={0.055}
+        scale={scale}
+        spawn={(p, _t, s) => {
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random()) * bounds.radius * 1.8;
+          p.x = Math.cos(a) * r;
+          p.z = Math.sin(a) * r;
+          p.y = 0.05 + Math.random() * 0.5 * s;
+          p.vx = Math.cos(a) * 0.15 * s;
+          p.vz = Math.sin(a) * 0.15 * s;
+          p.vy = -(0.15 + Math.random() * 0.25) * s;
+          p.maxLife = 1 + Math.random() * 0.8;
+          p.sizeMul = 0.7 + Math.random() * 0.8;
+        }}
+        step={(p, dt, _t, _s) => {
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.z += p.vz * dt;
+          const a = Math.min(p.age / p.maxLife, 1);
+          return { x: p.x, y: Math.max(p.y, 0.02), z: p.z, s: Math.sin(Math.PI * a) * 0.8 };
+        }}
+      />
+      {/* escombros: saltan una vez y quedan reposando */}
+      <instancedMesh
+        ref={debrisRef}
+        args={[undefined as unknown as THREE.BufferGeometry, undefined as unknown as THREE.Material, N]}
+        frustumCulled={false}
+        renderOrder={55}
+      >
+        <dodecahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial color="#5a4f63" roughness={0.9} metalness={0.05} flatShading />
+      </instancedMesh>
+    </group>
+  );
+}
+
+/** Restringido: cadenas metálicas reales abrazando la superficie del token. */
+export function RestrainedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const X = useMemo(() => new THREE.Vector3(1, 0, 0), []);
+  const qBasis = useMemo(() => new THREE.Quaternion(), []);
+  const qRoll = useMemo(() => new THREE.Quaternion(), []);
+  const m4 = useMemo(() => new THREE.Matrix4(), []);
+  const up = useMemo(() => new THREE.Vector3(0, 1, 0), []);
+
+  // ── Curvas envolventes según el tipo de token ──
+  const curves = useMemo(() => {
+    const out: THREE.CatmullRomCurve3[] = [];
+    const R = bounds.radius;
+    if (bounds.isModel) {
+      // modelo 3D: anclas en el suelo a 1.35R, suben y dan 1.5 vueltas al torso
+      for (let c = 0; c < 3; c++) {
+        const a0 = (c / 3) * Math.PI * 2 + 0.6;
+        const pts: THREE.Vector3[] = [];
+        const anchorR = R * 1.35;
+        pts.push(new THREE.Vector3(Math.cos(a0) * anchorR, 0.02, Math.sin(a0) * anchorR));
+        pts.push(new THREE.Vector3(Math.cos(a0) * R * 1.5, bounds.topY * 0.3, Math.sin(a0) * R * 1.5));
+        const turns = 1.5;
+        const wrapR = R * 1.08;
+        for (let i = 0; i <= 8; i++) {
+          const t = i / 8;
+          const y = bounds.topY * (0.22 + t * 0.55);
+          const a = a0 + t * turns * Math.PI * 2;
+          pts.push(new THREE.Vector3(Math.cos(a) * wrapR, y, Math.sin(a) * wrapR));
+        }
+        pts.push(new THREE.Vector3(Math.cos(a0 + turns * Math.PI * 2) * R * 1.3, bounds.topY * 0.9, Math.sin(a0 + turns * Math.PI * 2) * R * 1.3));
+        out.push(new THREE.CatmullRomCurve3(pts));
+      }
+    } else {
+      // esfera/orbe: envoltura exacta r(y) = sqrt(R²-(y-yc)²)·1.02
+      const yc = bounds.centerY;
+      const wrap = (phase: number, y0f: number, y1f: number, turns: number) => {
+        const pts: THREE.Vector3[] = [];
+        for (let i = 0; i <= 20; i++) {
+          const t = i / 20;
+          const y = yc + (y0f + (y1f - y0f) * t) * R;
+          const dy = Math.max(-R * 0.98, Math.min(R * 0.98, y - yc));
+          const rr = Math.sqrt(Math.max(0.001, R * R - dy * dy)) * 1.02;
+          const a = phase + t * turns * Math.PI * 2;
+          pts.push(new THREE.Vector3(Math.cos(a) * rr, y, Math.sin(a) * rr));
+        }
+        out.push(new THREE.CatmullRomCurve3(pts));
+      };
+      wrap(0, -0.85, 0.9, 2.1);
+      wrap(Math.PI, -0.75, 0.75, 1.7);
+      // cinturón horizontal a la altura del pecho
+      const belt: THREE.Vector3[] = [];
+      for (let i = 0; i <= 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        const y = yc + R * 0.15;
+        const dy = y - yc;
+        const rr = Math.sqrt(Math.max(0.001, R * R - dy * dy)) * 1.02;
+        belt.push(new THREE.Vector3(Math.cos(a) * rr, y, Math.sin(a) * rr));
+      }
+      out.push(new THREE.CatmullRomCurve3(belt, true));
+    }
+    return out;
+  }, [bounds.isModel, bounds.radius, bounds.centerY, bounds.topY]);
+
+  // ── Eslabones instanciados a lo largo de las curvas ──
+  // Densidad por longitud de curva: los eslabones se solapan ~20% como cadena real.
+  const linkCounts = useMemo(
+    () => curves.map((c) => Math.max(12, Math.min(36, Math.round(c.getLength() / (0.1 * scale))))),
+    [curves, scale],
+  );
+  const total = linkCounts.reduce((a, b) => a + b, 0);
+  const links = useMemo(() => {
+    const arr: { pos: THREE.Vector3; quat: THREE.Quaternion; delay: number; radial: THREE.Vector3 }[] = [];
+    let idx = 0;
+    curves.forEach((curve, ci) => {
+      const n = linkCounts[ci];
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n;
+        const p = curve.getPoint(t);
+        const tan = curve.getTangent(t).normalize();
+        const ref = Math.abs(tan.y) > 0.92 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+        const zAxis = new THREE.Vector3().crossVectors(tan, ref).normalize();
+        const yAxis = new THREE.Vector3().crossVectors(zAxis, tan).normalize();
+        m4.makeBasis(tan.clone(), yAxis, zAxis);
+        qBasis.setFromRotationMatrix(m4);
+        qRoll.setFromAxisAngle(X, (idx % 2) * Math.PI / 2);
+        const quat = qBasis.clone().multiply(qRoll);
+        const radial = p.clone();
+        radial.y = 0;
+        if (radial.lengthSq() < 0.0001) radial.set(1, 0, 0);
+        radial.normalize();
+        arr.push({ pos: p, quat, delay: idx * 0.018, radial });
+        idx++;
+      }
+    });
+    return arr;
+  }, [curves, linkCounts, X, m4, qBasis, qRoll]);
+
+  // Envmap procedural: sin él, metalness alta se renderiza casi negra y los
+  // eslabones no se leen como acero. RoomEnvironment es barato y se genera una vez.
+  const gl = useThree((s) => s.gl);
+  const envTex = useMemo(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const tex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    return tex;
+  }, [gl]);
+  useEffect(() => () => envTex.dispose(), [envTex]);
+
+  const linkGeo = useMemo(() => new THREE.TorusGeometry(0.04 * scale, 0.012 * scale, 6, 14), [scale]);
+  const linkMat = useMemo(() => {
+    const lt = chainLinkTexture();
+    return new THREE.MeshStandardMaterial({
+      color: '#c8ced8', metalness: 0.9, roughness: 0.55,
+      map: lt,
+      roughnessMap: lt,
+      emissive: '#1a5a80', emissiveIntensity: 0.4,
+      envMap: envTex, envMapIntensity: 0.9,
+    });
+  }, [envTex]);
+  useEffect(() => () => { linkGeo.dispose(); linkMat.dispose(); }, [linkGeo, linkMat]);
+
+  const t0 = useRef(-1);
+  const cinched = useRef(false);
+  useEffect(() => { cinched.current = false; }, [links]);
+  const easeOut = (x: number) => 1 - Math.pow(1 - x, 3);
+  useFrame(({ clock }) => {
+    if (t0.current < 0) t0.current = clock.elapsedTime;
+    const t = clock.elapsedTime - t0.current;
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    if (!cinched.current) {
+      let allDone = true;
+      links.forEach((l, i) => {
+        const u = Math.min(1, Math.max(0, (t - l.delay) / 0.45));
+        if (u < 1) allDone = false;
+        const e = easeOut(u);
+        const vib = u < 1 ? Math.sin(t * 40 + i) * 0.008 * (1 - u) : 0;
+        dummy.position.copy(l.pos)
+          .addScaledVector(l.radial, (1 - e) * 0.4 * scale)
+          .addScaledVector(up, vib);
+        dummy.quaternion.copy(l.quat);
+        dummy.scale.set(1.7, 1, 1); // eslabón alargado (el roll alternado ya está en l.quat)
+        dummy.scale.multiplyScalar(Math.max(0.001, e));
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (allDone) cinched.current = true;
+    }
+  });
+
+  // grilletes en los puntos donde la cadena toca el piso (solo modelo 3D)
+  const anchors = useMemo(() => {
+    if (!bounds.isModel) return [];
+    const R = bounds.radius * 1.35;
+    return [0, 1, 2].map((c) => {
+      const a = (c / 3) * Math.PI * 2 + 0.6;
+      return new THREE.Vector3(Math.cos(a) * R, 0.02, Math.sin(a) * R);
+    });
+  }, [bounds.isModel, bounds.radius]);
+
+  return (
+    <group>
+      <instancedMesh
+        ref={meshRef}
+        args={[undefined as unknown as THREE.BufferGeometry, undefined as unknown as THREE.Material, total]}
+        frustumCulled={false}
+        renderOrder={56}
+      >
+        <primitive object={linkGeo} attach="geometry" />
+        <primitive object={linkMat} attach="material" />
+      </instancedMesh>
+      {anchors.map((p, i) => (
+        <group key={i} position={[p.x, p.y, p.z]}>
+          <mesh position={[0, 0.05 * scale, 0]} rotation={[0.3, i * 2.1, 0.2]}>
+            <coneGeometry args={[0.03 * scale, 0.12 * scale, 6]} />
+            <meshStandardMaterial color="#2c313c" metalness={0.85} roughness={0.4} />
+          </mesh>
+          <GroundDecal radius={0.14 * scale} color="#bfeaff" opacity={0.3} roughness={0.4} emissive="#66d9ff" emissiveIntensity={0.8} pulse={0.5} y={0.03} />
+        </group>
+      ))}
+    </group>
+  );
+}
+
+/** Petrificado: costra de roca en la base + polvo mineral descendente. */
+export function PetrifiedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const chunksRef = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const N = 9;
+  const chunks = useMemo(() => Array.from({ length: N }, (_, i) => {
+    const a = (i / N) * Math.PI * 2 + rand01(i * 5) * 0.8;
+    const r = bounds.radius * (0.55 + rand01(i * 9) * 0.75);
+    return {
+      x: Math.cos(a) * r, z: Math.sin(a) * r,
+      s: (0.05 + rand01(i * 15) * 0.09) * scale,
+      h: 0.4 + rand01(i * 21) * 0.6,
+      rot: rand01(i * 27) * Math.PI * 2,
+    };
+  }), [bounds.radius, scale]);
+  const t0 = useRef(-1);
+  useFrame(({ clock }) => {
+    if (t0.current < 0) t0.current = clock.elapsedTime;
+    const u = Math.min(1, (clock.elapsedTime - t0.current) / 1.3);
+    const mesh = chunksRef.current;
+    if (!mesh || u >= 1) return;
+    const e = 1 - Math.pow(1 - u, 3);
+    chunks.forEach((c, i) => {
+      dummy.position.set(c.x, c.s * c.h * 0.5 * e, c.z);
+      dummy.rotation.set(c.rot * e, c.rot * 2 * e, 0);
+      dummy.scale.set(c.s * (0.5 + 0.5 * e), c.s * c.h * e, c.s * (0.5 + 0.5 * e));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return (
+    <group>
+      {/* fragmentos de roca soldando el token al suelo */}
+      <instancedMesh
+        ref={chunksRef}
+        args={[undefined as unknown as THREE.BufferGeometry, undefined as unknown as THREE.Material, N]}
+        frustumCulled={false}
+        renderOrder={55}
+      >
+        <dodecahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial color="#6e7278" roughness={0.9} metalness={0.05} flatShading />
+      </instancedMesh>
+      {/* polvo mineral fino cayendo desde los bordes */}
+      <AmbientPoints
+        count={14}
+        scale={scale}
+        radius={0.5}
+        baseY={bounds.topY * 0.75}
+        height={bounds.topY * 0.7}
+        dir={-1}
+        rate={0.09}
+        sway={0.15}
+        turb={1.2}
+        size={0.045}
+        colors={[0xc8ccd4, 0x9aa0aa, 0x788089]}
+        opacity={0.55}
+        twinkle={0.3}
+      />
+    </group>
+  );
+}
+
+/** Escombros y polvo de la disolución del petrificado, sincronizados con el
+ *  borde de corte (uRevealHeight). `info.reveal`/`info.base` en coordenadas
+ *  mundo; el componente se monta solo durante la animación. */
+export function PetrifyDebris({
+  scale,
+  radius,
+  info,
+}: {
+  scale: number;
+  radius: number;
+  info: { reveal: number; base: number };
+}) {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const N = 30;
+  const parts = useRef(
+    Array.from({ length: N }, () => ({
+      life: 0, maxLife: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+      s: 0.03, spin: 0, rx: 0, ry: 0,
+    })),
+  );
+  const acc = useRef(0);
+  const infoRef = useRef(info);
+  infoRef.current = info;
+  useFrame((_, dt) => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    const inf = infoRef.current;
+    const localY = inf.reveal - inf.base;
+    const active = inf.reveal < 1e8 && localY > -0.05 && localY < 4;
+    if (active) {
+      acc.current += dt * 34;
+      while (acc.current >= 1) {
+        acc.current -= 1;
+        const p = parts.current.find((q) => q.life <= 0);
+        if (!p) break;
+        const a = Math.random() * Math.PI * 2;
+        const r = radius * (0.55 + Math.random() * 0.7);
+        p.x = Math.cos(a) * r;
+        p.z = Math.sin(a) * r;
+        p.y = localY + (Math.random() - 0.5) * 0.08;
+        const out = 0.25 + Math.random() * 0.65;
+        p.vx = Math.cos(a) * out * scale;
+        p.vz = Math.sin(a) * out * scale;
+        p.vy = (0.3 + Math.random() * 0.9) * scale;
+        p.maxLife = 0.7 + Math.random() * 0.8;
+        p.life = p.maxLife;
+        p.s = (0.018 + Math.random() * 0.035) * scale;
+        p.spin = (Math.random() - 0.5) * 9;
+        p.rx = Math.random() * Math.PI;
+        p.ry = Math.random() * Math.PI;
+      }
+    }
+    let any = false;
+    parts.current.forEach((p, i) => {
+      if (p.life > 0) {
+        any = true;
+        p.life -= dt;
+        p.vy -= 4.5 * scale * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        p.rx += p.spin * dt;
+        p.ry += p.spin * 0.7 * dt;
+        const u = Math.max(p.life / p.maxLife, 0);
+        dummy.position.set(p.x, Math.max(p.y, 0.015), p.z);
+        dummy.rotation.set(p.rx, p.ry, 0);
+        dummy.scale.setScalar(Math.max(p.s * (0.4 + 0.6 * u), 0.0001));
+      } else {
+        dummy.position.set(0, -10, 0);
+        dummy.scale.setScalar(0.0001);
+      }
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = any || active;
+  });
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[undefined as unknown as THREE.BufferGeometry, undefined as unknown as THREE.Material, N]}
+      frustumCulled={false}
+      renderOrder={56}
+    >
+      <dodecahedronGeometry args={[1, 0]} />
+      <meshStandardMaterial color="#8d929c" roughness={0.85} metalness={0.05} flatShading />
+    </instancedMesh>
+  );
+}

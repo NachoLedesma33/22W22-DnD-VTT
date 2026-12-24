@@ -8,6 +8,22 @@ import * as THREE from 'three';
 import RoomBackground from './RoomBackground';
 import { VfxBurst, VFX_AREA_RADIUS, type VfxEffect } from './VfxBurst';
 import { getRoomSkin } from '@/lib/roomSkins';
+import { tokenModelHeights } from '@/lib/tokenBounds';
+import {
+  ParticleField,
+  FireParticles,
+  BurningFx,
+  BleedingFx,
+  PoisonedFx,
+  ShockedFx,
+  FrozenFx,
+  SickFx,
+  StunnedFx,
+  ProneFx,
+  RestrainedFx,
+  PetrifiedFx,
+  type TokenBounds,
+} from './statusFx';
 import { extendGltfLoader } from '@/lib/gltf';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -966,6 +982,13 @@ function DraggableToken({
   const topY = entity.modelUrl
     ? (modelH > 0 ? modelH * tokenScale * 1.06 : 1.15 * tokenScale)
     : 1.3 * tokenScale;
+  // Bounds del cuerpo para marcas que abrazan la superficie: el modelo 3D usa el
+  // cilindro proxy de su hitbox (0.38·scale); el orbe 2D es un billboard de
+  // radio 0.4·scale centrado a 0.6·scale.
+  const bounds = useMemo<TokenBounds>(() => entity.modelUrl
+    ? { isModel: true, radius: 0.38 * tokenScale, centerY: topY * 0.5, headY: topY * 0.92, topY }
+    : { isModel: false, radius: 0.42 * tokenScale, centerY: 0.6 * tokenScale, headY: 1.02 * tokenScale, topY },
+  [entity.modelUrl, tokenScale, topY]);
 
   return (
     <group
@@ -1057,6 +1080,7 @@ function DraggableToken({
         statuses={entity.statuses ?? []}
         tokenScale={tokenScale}
         topY={topY}
+        bounds={bounds}
         ghosted={invisible}
       />
     </group>
@@ -1106,244 +1130,7 @@ function StatusIconMarkers({
   );
 }
 
-interface Particle {
-  age: number;
-  maxLife: number;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  phase: number;
-  sizeMul: number;
-}
-
-type ParticleSpawn = (p: Particle, t: number, scale: number) => void;
-type ParticleStep = (p: Particle, dt: number, t: number, scale: number) => {
-  x: number;
-  y: number;
-  z: number;
-  s: number;
-};
-
-function ParticleField({
-  count,
-  color,
-  size,
-  scale,
-  spawn,
-  step,
-  additive = false,
-}: {
-  count: number;
-  color: string;
-  size: number;
-  scale: number;
-  spawn: ParticleSpawn;
-  step: ParticleStep;
-  additive?: boolean;
-}) {
-  const meshRef = useRef<THREE.InstancedMesh>(null);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const parts = useRef<Particle[]>([]);
-  if (parts.current.length === 0) {
-    for (let i = 0; i < count; i++) {
-      const p: Particle = {
-        age: 0,
-        maxLife: 1,
-        x: 0,
-        y: 0,
-        z: 0,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        phase: Math.random() * Math.PI * 2,
-        sizeMul: 1,
-      };
-      spawn(p, 0, scale);
-      p.age = Math.random() * p.maxLife;
-      parts.current.push(p);
-    }
-  }
-  const lastT = useRef(0);
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime;
-    const dt = Math.min(t - lastT.current, 0.05) || 0.016;
-    lastT.current = t;
-    const mesh = meshRef.current;
-    if (!mesh) return;
-    parts.current.forEach((p, i) => {
-      p.age += dt;
-      if (p.age >= p.maxLife) {
-        spawn(p, t, scale);
-        p.age = 0;
-      }
-      const r = step(p, dt, t, scale);
-      dummy.position.set(r.x, r.y, r.z);
-      dummy.scale.setScalar(Math.max(size * scale * p.sizeMul * r.s, 0.0001));
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-  });
-
-  return (
-    <instancedMesh
-      ref={meshRef}
-      args={[undefined as unknown as THREE.BufferGeometry, undefined as unknown as THREE.Material, count]}
-      frustumCulled={false}
-      renderOrder={58}
-    >
-      <sphereGeometry args={[1, 6, 4]} />
-      <meshBasicMaterial
-        color={color}
-        transparent
-        opacity={0.85}
-        depthWrite={false}
-        toneMapped={false}
-        blending={additive ? THREE.AdditiveBlending : THREE.NormalBlending}
-      />
-    </instancedMesh>
-  );
-}
-
-function StunOrbit({ scale, y }: { scale: number; y: number }) {
-  const grp = useRef<THREE.Group>(null);
-  const ringARef = useRef<THREE.Mesh>(null);
-  const ringBRef = useRef<THREE.Mesh>(null);
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime;
-    if (grp.current) grp.current.rotation.y = t * 2.2;
-    const a = ringARef.current;
-    if (a) {
-      a.rotation.x = Math.PI / 2 + Math.sin(t * 1.15 + 0.5) * 0.55;
-      a.rotation.y = t * 0.7;
-      a.scale.set(1 + 0.28 * Math.sin(t * 1.35), 1, 1 - 0.22 * Math.sin(t * 1.35));
-    }
-    const b = ringBRef.current;
-    if (b) {
-      b.rotation.x = Math.PI / 2 + Math.cos(t * 0.95 + 1.7) * 0.45;
-      b.rotation.y = -t * 0.5;
-      b.scale.set(1 - 0.22 * Math.sin(t * 1.2 + 2), 1, 1 + 0.26 * Math.sin(t * 1.2 + 2));
-    }
-  });
-  const r = 0.18 * scale;
-  const ringR = 0.24 * scale;
-  return (
-    <group ref={grp} position={[0, y, 0]}>
-      <mesh ref={ringARef} renderOrder={57}>
-        <torusGeometry args={[ringR, 0.008 * scale, 8, 40]} />
-        <meshBasicMaterial color="#eab308" transparent opacity={0.55} depthWrite={false} toneMapped={false} />
-      </mesh>
-      <mesh ref={ringBRef} renderOrder={57}>
-        <torusGeometry args={[ringR * 0.8, 0.008 * scale, 8, 40]} />
-        <meshBasicMaterial color="#eab308" transparent opacity={0.4} depthWrite={false} toneMapped={false} />
-      </mesh>
-      {[0, 1, 2, 3].map((i) => {
-        const a = (i / 4) * Math.PI * 2;
-        return (
-          <Billboard key={i} position={[Math.cos(a) * r, 0, Math.sin(a) * r]}>
-            <Text fontSize={0.09 * scale} anchorX="center" anchorY="middle">
-              ⭐
-            </Text>
-          </Billboard>
-        );
-      })}
-    </group>
-  );
-}
-
-function RestraintChains({ scale }: { scale: number }) {
-  const grp = useRef<THREE.Group>(null);
-  useFrame(({ clock }) => {
-    if (grp.current) {
-      grp.current.rotation.z = Math.sin(clock.elapsedTime * 2.5) * 0.05;
-      grp.current.rotation.x = Math.sin(clock.elapsedTime * 1.7 + 1) * 0.04;
-    }
-  });
-  const midH = 0.5 * scale;
-  const anchors: [number, number][] = [
-    [0.3, 0.3],
-    [-0.3, 0.3],
-    [0.3, -0.3],
-    [-0.3, -0.3],
-  ];
-  const baseDir = new THREE.Vector3(0, 0, 1);
-  const LINKS = 5;
-  return (
-    <group ref={grp}>
-      {anchors.map(([ax, az], i) => {
-        const x0 = ax * scale;
-        const z0 = az * scale;
-        const dir = new THREE.Vector3(-x0, midH, -z0).normalize();
-        const q = new THREE.Quaternion().setFromUnitVectors(baseDir, dir);
-        const q90 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
-        q.multiply(q90);
-        const e = new THREE.Euler().setFromQuaternion(q);
-        return (
-          <group key={i}>
-            {Array.from({ length: LINKS }, (_, l) => {
-              const t = l / (LINKS - 1);
-              const sag = Math.sin(t * Math.PI) * 0.035 * scale;
-              return (
-                <mesh
-                  key={l}
-                  position={[x0 * (1 - t), t * midH - sag, z0 * (1 - t)]}
-                  rotation={[e.x, e.y, e.z + (l % 2) * (Math.PI / 2)]}
-                  scale={[1.6, 1, 1]}
-                >
-                  <torusGeometry args={[0.055 * scale, 0.019 * scale, 8, 14]} />
-                  <meshStandardMaterial color="#94a3b8" metalness={0.6} roughness={0.45} />
-                </mesh>
-              );
-            })}
-          </group>
-        );
-      })}
-      <mesh position={[0, midH, 0]} renderOrder={58}>
-        <torusGeometry args={[0.07 * scale, 0.022 * scale, 8, 16]} />
-        <meshStandardMaterial color="#64748b" metalness={0.7} roughness={0.35} />
-      </mesh>
-    </group>
-  );
-}
-
-function SleepZ({ scale, y }: { scale: number; y: number }) {
-  const refs = useRef<(THREE.Mesh | null)[]>([]);
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime;
-    refs.current.forEach((m, i) => {
-      if (!m) return;
-      const cyc = (t * 0.55 + i * 0.33) % 1;
-      m.position.y = y + cyc * 0.42 * scale;
-      m.position.x = (-0.12 + i * 0.11 + Math.sin(cyc * Math.PI) * 0.03) * scale;
-      m.scale.setScalar(0.75 + 0.45 * cyc);
-      const mat = m.material as THREE.Material;
-      mat.transparent = true;
-      mat.opacity = Math.sin(Math.PI * cyc);
-    });
-  });
-  return (
-    <group>
-      {[0, 1, 2].map((i) => (
-        <Text
-          key={i}
-          ref={(el) => { if (el) refs.current[i] = el; }}
-          fontSize={0.15 * scale}
-          anchorX="center"
-          anchorY="middle"
-          position={[0, 0, 0]}
-          color="#ffffff"
-        >
-          z
-        </Text>
-      ))}
-    </group>
-  );
-}
-
-function StatusEffects({ statuses, tokenScale, topY, ghosted = false }: { statuses: string[]; tokenScale: number; topY: number; ghosted?: boolean }) {
+function StatusEffects({ statuses, tokenScale, topY, bounds, ghosted = false }: { statuses: string[]; tokenScale: number; topY: number; bounds: TokenBounds; ghosted?: boolean }) {
   const s = tokenScale;
   const auraLayers = [
     { color: '#3b82f6', count: 16, size: 0.05, vy: 0.5, life: 0.5 },
@@ -1352,92 +1139,9 @@ function StatusEffects({ statuses, tokenScale, topY, ghosted = false }: { status
   ] as const;
   return (
     <group>
-      {statuses.includes('bleeding') && (
-        <ParticleField
-          count={12}
-          color="#ef4444"
-          size={0.05}
-          scale={s}
-          spawn={(p, _t, scale) => {
-            const a = Math.random() * Math.PI * 2;
-            const v = (0.5 + Math.random() * 0.5) * scale;
-            p.x = (Math.random() - 0.5) * 0.2 * scale;
-            p.z = (Math.random() - 0.5) * 0.2 * scale;
-            p.y = topY * (0.25 + Math.random() * 0.55);
-            p.vx = Math.cos(a) * v;
-            p.vz = Math.sin(a) * v;
-            p.vy = (Math.random() - 0.5) * 0.3 * scale;
-            p.maxLife = 0.35 + Math.random() * 0.3;
-            p.sizeMul = 0.7 + Math.random() * 0.7;
-          }}
-          step={(p, dt, _t, _s) => {
-            const a = Math.min(p.age / p.maxLife, 1);
-            p.vy -= 1.8 * s * dt;
-            p.x += (p.vx + Math.sin(p.phase * 20) * 0.02) * dt;
-            p.y += p.vy * dt;
-            p.z += p.vz * dt;
-            return { x: p.x, y: p.y, z: p.z, s: Math.sin(Math.PI * a) * 1.1 };
-          }}
-        />
-      )}
-      {statuses.includes('burning') && (
-        <>
-          <FireParticles scale={s} />
-          <ParticleField
-            count={10}
-            color="#fdba74"
-            size={0.04}
-            scale={s}
-            additive
-            spawn={(p, _t, scale) => {
-              const a = Math.random() * Math.PI * 2;
-              const r = 0.12 * scale + Math.random() * 0.2 * scale;
-              p.x = Math.cos(a) * r;
-              p.z = Math.sin(a) * r;
-              p.y = 0.04 * scale + Math.random() * 0.4 * scale;
-              p.vx = (Math.random() - 0.5) * 0.15;
-              p.vy = (0.3 + Math.random() * 0.2) * scale;
-              p.vz = (Math.random() - 0.5) * 0.15;
-              p.maxLife = 0.45 + Math.random() * 0.3;
-              p.sizeMul = 0.6 + Math.random() * 0.6;
-            }}
-            step={(p, dt, t, _s) => {
-              const a = Math.min(p.age / p.maxLife, 1);
-              p.x += (p.vx + Math.sin(t * 14 + p.age * 9) * 0.04) * dt;
-              p.y += p.vy * dt;
-              p.z += p.vz * dt;
-              return { x: p.x, y: p.y, z: p.z, s: Math.sin(Math.PI * a) };
-            }}
-          />
-        </>
-      )}
-      {statuses.includes('poisoned') && (
-        <ParticleField
-          count={8}
-          color="#22c55e"
-          size={0.09}
-          scale={s}
-          spawn={(p, _t, scale) => {
-            const a = Math.random() * Math.PI * 2;
-            const r = Math.random() * 0.35 * scale;
-            p.x = Math.cos(a) * r;
-            p.z = Math.sin(a) * r;
-            p.y = 0.08 * scale + Math.random() * 0.7 * scale;
-            p.vx = (Math.random() - 0.5) * 0.04;
-            p.vy = 0.06 * scale + Math.random() * 0.04 * scale;
-            p.vz = (Math.random() - 0.5) * 0.04;
-            p.maxLife = 1.1 + Math.random() * 0.5;
-            p.sizeMul = 1;
-          }}
-          step={(p, dt, _t, _s) => {
-            const a = Math.min(p.age / p.maxLife, 1);
-            p.x += p.vx * dt;
-            p.y += p.vy * dt;
-            p.z += p.vz * dt;
-            return { x: p.x, y: p.y, z: p.z, s: Math.sin(Math.PI * a) };
-          }}
-        />
-      )}
+      {statuses.includes('bleeding') && <BleedingFx scale={s} topY={topY} />}
+      {statuses.includes('burning') && <BurningFx scale={s} topY={topY} />}
+      {statuses.includes('poisoned') && <PoisonedFx scale={s} topY={topY} />}
       {statuses.includes('concentrating') &&
         auraLayers.map((L) => (
           <ParticleField
@@ -1549,121 +1253,12 @@ function StatusEffects({ statuses, tokenScale, topY, ghosted = false }: { status
           }}
         />
       )}
-      {statuses.includes('stunned') && <StunOrbit scale={s} y={topY - 0.08 * s} />}
-      {statuses.includes('shocked') && <ElectricAura scale={s} topY={topY} />}
-      {statuses.includes('shocked') && (
-        <ParticleField
-          count={14}
-          color="#ffffff"
-          size={0.03}
-          scale={s}
-          spawn={(p, _t, scale) => {
-            const a = Math.random() * Math.PI * 2;
-            const r = 0.35 * scale;
-            p.x = Math.cos(a) * r;
-            p.z = Math.sin(a) * r;
-            p.y = 0.1 * scale + Math.random() * topY * 0.75;
-            const v = 0.9 * scale + Math.random() * 0.5 * scale;
-            p.vx = Math.cos(a) * v;
-            p.vz = Math.sin(a) * v;
-            p.vy = (Math.random() - 0.5) * 0.3 * scale;
-            p.maxLife = 0.3 + Math.random() * 0.3;
-            p.sizeMul = 0.6 + Math.random() * 0.6;
-          }}
-          step={(p, dt, _t, _s) => {
-            const a = Math.min(p.age / p.maxLife, 1);
-            p.x += p.vx * dt;
-            p.y += p.vy * dt;
-            p.z += p.vz * dt;
-            return { x: p.x, y: p.y, z: p.z, s: (1 - a) * 0.9 };
-          }}
-        />
-      )}
-      {statuses.includes('frozen') && (
-        <>
-          <SnowFall scale={s} topY={topY} />
-          <ParticleField
-            count={7}
-            color="#e0f2fe"
-            size={0.06}
-            scale={s}
-            spawn={(p, _t, scale) => {
-              const a = Math.random() * Math.PI * 2;
-              const r = Math.random() * 0.4 * scale;
-              p.x = Math.cos(a) * r;
-              p.z = Math.sin(a) * r;
-              p.y = 0.05 * scale + Math.random() * 0.35 * scale;
-              p.vx = (Math.random() - 0.5) * 0.04;
-              p.vy = 0.05 * scale;
-              p.vz = (Math.random() - 0.5) * 0.04;
-              p.maxLife = 1.3 + Math.random() * 0.4;
-              p.sizeMul = 1;
-            }}
-            step={(p, dt, _t, _s) => {
-              const a = Math.min(p.age / p.maxLife, 1);
-              p.x += p.vx * dt;
-              p.y += p.vy * dt;
-              p.z += p.vz * dt;
-              return { x: p.x, y: p.y, z: p.z, s: Math.sin(Math.PI * a) * 0.75 };
-            }}
-          />
-        </>
-      )}
+      {statuses.includes('stunned') && <StunnedFx scale={s} bounds={bounds} />}
+      {statuses.includes('shocked') && <ShockedFx scale={s} topY={topY} />}
+      {statuses.includes('frozen') && <FrozenFx scale={s} topY={topY} />}
       {statuses.includes('cursed') && <SpiritSwarm scale={s} topY={topY} />}
-      {statuses.includes('sick') && (
-        <ParticleField
-          count={8}
-          color="#a3e635"
-          size={0.09}
-          scale={s}
-          spawn={(p, _t, scale) => {
-            const a = Math.random() * Math.PI * 2;
-            const r = Math.random() * 0.3 * scale;
-            p.x = Math.cos(a) * r;
-            p.z = Math.sin(a) * r;
-            p.y = 0.06 * scale + Math.random() * 0.6 * scale;
-            p.vx = (Math.random() - 0.5) * 0.04;
-            p.vy = 0.08 * scale + Math.random() * 0.06 * scale;
-            p.vz = (Math.random() - 0.5) * 0.04;
-            p.maxLife = 1.5 + Math.random() * 0.5;
-            p.sizeMul = 1;
-          }}
-          step={(p, dt, t, _s) => {
-            const a = Math.min(p.age / p.maxLife, 1);
-            p.x += (p.vx + Math.sin(t * 2.5 + p.phase) * 0.03) * dt;
-            p.y += p.vy * dt;
-            p.z += p.vz * dt;
-            return { x: p.x, y: p.y, z: p.z, s: Math.sin(Math.PI * a) * (0.7 + 0.3 * Math.sin(t * 3 + p.phase)) };
-          }}
-        />
-      )}
-      {statuses.includes('petrified') && (
-        <ParticleField
-          count={10}
-          color="#9ca3af"
-          size={0.035}
-          scale={s}
-          spawn={(p, _t, scale) => {
-            const a = Math.random() * Math.PI * 2;
-            const r = 0.3 * scale + Math.random() * 0.2 * scale;
-            p.x = Math.cos(a) * r;
-            p.z = Math.sin(a) * r;
-            p.y = Math.random() * topY * 0.85;
-            p.vx = (Math.random() - 0.5) * 0.03;
-            p.vy = -0.03 * scale;
-            p.vz = (Math.random() - 0.5) * 0.03;
-            p.maxLife = 1.6 + Math.random() * 0.5;
-            p.sizeMul = 0.8 + Math.random() * 0.4;
-          }}
-          step={(p, dt, t, _s) => {
-            const a = Math.min(p.age / p.maxLife, 1);
-            p.x += (p.vx + Math.cos(t * 0.8 + p.phase) * 0.015) * dt;
-            p.y += p.vy * dt;
-            p.z += (p.vz + Math.sin(t * 0.8 + p.phase) * 0.015) * dt;
-            return { x: p.x, y: p.y, z: p.z, s: Math.sin(Math.PI * a) * (0.5 + 0.2 * Math.sin(t * 2 + p.phase)) };
-          }}
-        />
-      )}
+      {statuses.includes('sick') && <SickFx scale={s} topY={topY} />}
+      {statuses.includes('petrified') && <PetrifiedFx scale={s} bounds={bounds} />}
       {statuses.includes('charmed') && (
         <>
           <CharmHearts scale={s} topY={topY} />
@@ -1722,74 +1317,8 @@ function StatusEffects({ statuses, tokenScale, topY, ghosted = false }: { status
           }}
         />
       )}
-      {statuses.includes('restrained') && <RestraintChains scale={s} />}
-      {statuses.includes('prone') && <SleepZ scale={s} y={topY + 0.1 * s} />}
-    </group>
-  );
-}
-
-function ElectricAura({ scale, topY }: { scale: number; topY: number }) {
-  const grp = useRef<THREE.Group>(null);
-  const bolts = useRef<(THREE.Mesh | null)[]>([]);
-  const mats = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime;
-    if (grp.current) grp.current.rotation.y = t * 0.7;
-    bolts.current.forEach((m, i) => {
-      if (!m) return;
-      const flick = Math.abs(Math.sin(t * (9 + (i % 4) * 2.5) + i * 1.7));
-      const on = flick > 0.4 - (i % 3) * 0.08;
-      m.scale.set(0.8, 0.55 * scale * (on ? 0.85 + 0.35 * flick : 0.2), 0.8);
-      const mat = mats.current[i];
-      if (mat) mat.opacity = on ? 0.3 + 0.7 * flick : 0.06;
-    });
-  });
-  const boltShape = useMemo(() => {
-    const sh = new THREE.Shape();
-    sh.moveTo(0.1, 0.5);
-    sh.lineTo(0.22, -0.1);
-    sh.lineTo(0.02, -0.18);
-    sh.lineTo(0.16, -0.5);
-    sh.lineTo(-0.16, 0.04);
-    sh.lineTo(-0.04, 0.16);
-    sh.lineTo(-0.1, 0.5);
-    sh.closePath();
-    return sh;
-  }, []);
-  const boltsArr = [
-    ...[0, 1, 2, 3].map((i) => ({ a: (i / 4) * Math.PI * 2 + 0.4, y: topY * 0.28, j: i })),
-    ...[0, 1, 2, 3].map((i) => ({ a: (i / 4) * Math.PI * 2 + 1.1, y: topY * 0.7, j: i + 4 })),
-  ];
-  return (
-    <group ref={grp}>
-      {boltsArr.map((b, i) => {
-        const r = 0.42 * scale + (i % 2) * 0.08 * scale;
-        const px = Math.cos(b.a) * r;
-        const pz = Math.sin(b.a) * r;
-        const ry = Math.PI / 2 - b.a;
-        const core = i % 2 === 1;
-        return (
-          <group key={i} position={[px, b.y, pz]} rotation={[0, ry, 0]}>
-            <mesh
-              ref={(el) => { bolts.current[i] = el; }}
-              rotation={[0, 0, (b.j % 2 === 0 ? 1 : -1) * (0.25 + (b.j % 3) * 0.15)]}
-              renderOrder={56}
-            >
-              <shapeGeometry args={[boltShape]} />
-              <meshBasicMaterial
-                ref={(el) => { mats.current[i] = el; }}
-                color={core ? '#ffffff' : '#fde047'}
-                transparent
-                opacity={0.8}
-                depthWrite={false}
-                toneMapped={false}
-                side={THREE.DoubleSide}
-                blending={THREE.AdditiveBlending}
-              />
-            </mesh>
-          </group>
-        );
-      })}
+      {statuses.includes('restrained') && <RestrainedFx scale={s} bounds={bounds} />}
+      {statuses.includes('prone') && <ProneFx scale={s} bounds={bounds} />}
     </group>
   );
 }
@@ -2086,140 +1615,6 @@ function SpiritSwarm({ scale, topY }: { scale: number; topY: number }) {
   );
 }
 
-function makeFlameTexture(): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
-  const g = c.getContext('2d');
-  if (!g) return new THREE.Texture();
-  // nube de llama: core blanco caliente → bordes naranjas con alfa suave
-  const grad = g.createRadialGradient(32, 42, 2, 32, 42, 30);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.35, 'rgba(255,224,130,0.85)');
-  grad.addColorStop(0.7, 'rgba(255,140,50,0.4)');
-  grad.addColorStop(1, 'rgba(255,70,0,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-// `sway` mide cuanto se abre la llama para los lados y `thickness` el ancho del
-// punto. Los dos default 1 dejan la llama como estaba (el personaje ardiendo
-// los usa asi); el fuego colocable los sube porque con muchos pilares finos y
-// chicos la llama se lee como un sacito de chispas y no como fuego.
-//
-// Cada uno tiene su uniform a proposito: `uScale` arrastra alto, ancho y grosor
-// a la vez, asi que con el no se puede ensanchar sin estirar.
-function FireParticles({ scale, sway = 1, thickness = 1, withLight = true }: { scale: number; sway?: number; thickness?: number; withLight?: boolean }) {
-  const lightRef = useRef<THREE.PointLight>(null);
-  const noiseRef = useRef(0.5);
-  const geo = useMemo(() => {
-    const N = 110;
-    const g = new THREE.BufferGeometry();
-    const pos = new Float32Array(N * 3);
-    const off = new Float32Array(N);
-    const seed = new Float32Array(N);
-    const size = new Float32Array(N);
-    for (let i = 0; i < N; i++) {
-      off[i] = i / N;
-      seed[i] = Math.random() * Math.PI * 2;
-      size[i] = 0.7 + Math.random() * 0.7;
-    }
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('aOffset', new THREE.BufferAttribute(off, 1));
-    g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
-    g.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
-    return g;
-  }, []);
-  const mat = useMemo(() => {
-    return new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      toneMapped: false,
-      blending: THREE.AdditiveBlending,
-      uniforms: {
-        uTime: { value: 0 },
-        uScale: { value: scale },
-        uSway: { value: sway },
-        uThickness: { value: thickness },
-        uPixelRatio: { value: window.devicePixelRatio || 1 },
-        uMap: { value: makeFlameTexture() },
-      },
-      vertexShader: `
-        attribute float aOffset;
-        attribute float aSeed;
-        attribute float aSize;
-        uniform float uTime;
-        uniform float uScale;
-        uniform float uSway;
-        uniform float uThickness;
-        uniform float uPixelRatio;
-        varying float vP;
-        varying float vTw;
-        void main() {
-          float p = fract(uTime * 0.55 + aOffset);
-          vP = p;
-          // nace pegado a la base y sube: vaivén de viento creciente con la altura
-          float h = mix(0.02 * uScale, 1.4 * uScale, p);
-          float w1 = sin(uTime * 7.0 + aSeed * 6.28) + sin(uTime * 13.0 + aSeed * 3.7);
-          float w2 = cos(uTime * 6.0 + aSeed * 4.2) + sin(uTime * 11.0 + aSeed * 9.3);
-          // El alto no se toca: una llama baja es una brasa. Lo que se aprieta
-          // es lo lateral, y por eso va aparte de uScale.
-          float sway = (0.07 + 0.06 * p) * uScale * uSway;
-          vec3 posH = vec3(w1 * sway, h, w2 * sway);
-          posH.x += sin(p * 20.0 + aSeed) * 0.03 * uScale * uSway;
-          posH.z += cos(p * 17.0 + aSeed) * 0.03 * uScale * uSway;
-          vec4 mv = modelViewMatrix * vec4(posH, 1.0);
-          gl_Position = projectionMatrix * mv;
-          float tw = 0.65 + 0.35 * sin(uTime * 22.0 + aSeed * 9.0);
-          vTw = tw;
-          float shrink = 1.0 - 0.55 * p; // encoger al subir
-          gl_PointSize = clamp(aSize * 0.36 * uThickness * uScale * shrink * tw * uPixelRatio * (170.0 / -mv.z), 0.5, 70.0);
-        }
-      `,
-      fragmentShader: `
-        uniform sampler2D uMap;
-        varying float vP;
-        varying float vTw;
-        void main() {
-          vec4 tex = texture2D(uMap, gl_PointCoord);
-          float a = tex.a;
-          if (a < 0.02) discard;
-          // ramp de vida: blanco → amarillo → naranja → rojo → humo gris
-          vec3 col;
-          col = mix(vec3(2.6, 2.4, 1.9), vec3(2.2, 1.9, 0.4), smoothstep(0.0, 0.18, vP));
-          col = mix(col, vec3(1.8, 0.75, 0.12), smoothstep(0.14, 0.4, vP));
-          col = mix(col, vec3(0.95, 0.28, 0.05), smoothstep(0.4, 0.72, vP));
-          col = mix(col, vec3(0.35, 0.3, 0.32), smoothstep(0.72, 0.95, vP));
-          // fade-in breve al nacer + fade-out antes de morir
-          float fin = smoothstep(0.0, 0.06, vP);
-          float fout = 1.0 - smoothstep(0.72, 0.98, vP);
-          gl_FragColor = vec4(col * tex.rgb, a * vTw * fin * fout);
-        }
-      `,
-    });
-  }, [scale, sway, thickness]);
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime;
-    if (mat) mat.uniforms.uTime.value = t;
-    // parpadeo de luz: senos + ruido suavizado (low-pass)
-    noiseRef.current = THREE.MathUtils.lerp(noiseRef.current, Math.random(), 0.12);
-    if (lightRef.current) {
-      lightRef.current.intensity = 2.2 + Math.sin(t * 7.3) * 0.7 + Math.sin(t * 13.7) * 0.35 + noiseRef.current * 1.1;
-    }
-  });
-  return (
-    <group>
-      <points geometry={geo} material={mat} renderOrder={56} frustumCulled={false} />
-      {withLight && (
-        <pointLight ref={lightRef} color="#ff8c00" position={[0, 0.05 * scale, 0]} distance={4.5} decay={2} intensity={2.2} />
-      )}
-    </group>
-  );
-}
-
 // Fuego colocable: el mismo FX del status `burning` de un personaje, pero
 // repartido en un círculo que el DM pone donde quiere (`LightMetadata.fx`).
 //
@@ -2323,46 +1718,6 @@ function FireSpot({
           }}
         />
       )}
-    </group>
-  );
-}
-
-function SnowFall({ scale, topY }: { scale: number; topY: number }) {
-  const refs = useRef<(THREE.Mesh | null)[]>([]);
-  const flakeShape = useMemo(() => {
-    const S = new THREE.Shape();
-    const pts: [number, number][] = [];
-    for (let k = 0; k < 12; k++) {
-      const r = k % 2 === 0 ? 0.5 : 0.2;
-      const a = (k * Math.PI) / 6;
-      pts.push([Math.cos(a) * r, Math.sin(a) * r]);
-    }
-    S.moveTo(pts[0][0], pts[0][1]);
-    for (let k = 1; k < pts.length; k++) S.lineTo(pts[k][0], pts[k][1]);
-    S.closePath();
-    return S;
-  }, []);
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime;
-    refs.current.forEach((m, i) => {
-      if (!m) return;
-      const cyc = (t * 0.45 + i * 0.11) % 1;
-      m.position.y = topY + 0.55 * scale - cyc * (topY + 0.75 * scale);
-      m.position.x = Math.sin(t * 1.3 + i * 1.7) * 0.32 * scale + (i - 4) * 0.1 * scale;
-      m.position.z = Math.cos(t * 0.9 + i * 2.3) * 0.18 * scale;
-      m.rotation.z = t * (0.6 + (i % 3) * 0.4) + i;
-    });
-  });
-  return (
-    <group>
-      {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-        <Billboard key={i}>
-          <mesh ref={(el) => { refs.current[i] = el; }} scale={[0.055 * scale, 0.055 * scale, 1]} renderOrder={56}>
-            <shapeGeometry args={[flakeShape]} />
-            <meshBasicMaterial color="#e0f2fe" transparent opacity={0.9} depthWrite={false} toneMapped={false} side={THREE.DoubleSide} />
-          </mesh>
-        </Billboard>
-      ))}
     </group>
   );
 }
@@ -2512,9 +1867,28 @@ function ScaledVfx({ effect, offsetY, scale, chars }: { effect: VfxEffect; offse
     }
     return pts.length ? pts : undefined;
   }, [effect.type, effect.to, chars, cx, cz, scale]);
+  // Altura del medio del modelo 3D más cercano a cada extremo (undefined para
+  // orbes 2D o modelos aún no medidos → el VFX usa su altura fija).
+  const anchors = useMemo(() => {
+    const at = (x: number, z: number): number | undefined => {
+      let best = Infinity;
+      let out: number | undefined;
+      for (const c of chars) {
+        const d = (c.x - x) ** 2 + (c.z - z) ** 2;
+        if (d >= best) continue;
+        best = d;
+        const h = c.modelUrl ? tokenModelHeights.get(c.sceneCharId) : undefined;
+        out = h && h > 0
+          ? (h * (c.tokenScale ?? 1) * 1.06 * 0.5) / scale
+          : undefined;
+      }
+      return out;
+    };
+    return { fromY: at(effect.from[0], effect.from[2]), toY: at(effect.to[0], effect.to[2]) };
+  }, [chars, scale, effect.from, effect.to]);
   return (
     <group position={[cx, offsetY, cz]} scale={scale}>
-      <VfxBurst effect={{ ...effect, from: local.from, to: local.to, areaPoints }} offsetY={0} sizeScale={scale} />
+      <VfxBurst effect={{ ...effect, from: local.from, to: local.to, areaPoints, anchorFromY: anchors.fromY, anchorToY: anchors.toY }} offsetY={0} sizeScale={scale} />
     </group>
   );
 }
@@ -2713,7 +2087,7 @@ const SceneRendererImpl = function SceneRenderer({
     return info;
   }, [items, visibleCharsVisual]);
   // Fuegos colocables: luces con `fx` puesto. Se renderizan acá y no en
-  // ItemRenderer porque FireParticles/ParticleField viven en este archivo, y
+  // ItemRenderer porque los FX de fuego viven en statusFx.tsx, y
   // SceneRenderer ya importa ItemRenderer: al revés se genera un ciclo.
   //
   // Las luces pegadas a un personaje heredan su posición, como el halo. Si no,
