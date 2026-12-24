@@ -2501,7 +2501,7 @@ function ScaledVfx({ effect, offsetY, scale, chars }: { effect: VfxEffect; offse
     [effect.from, effect.to, cx, cz, scale],
   );
   const areaPoints = useMemo(() => {
-    if (effect.type !== 'arrowrain' && effect.type !== 'hail') return undefined;
+    if (effect.type !== 'arrowrain' && effect.type !== 'hail' && effect.type !== 'chainlightning') return undefined;
     const pts: [number, number][] = [];
     for (const c of chars) {
       const dx = c.x - effect.to[0];
@@ -2800,8 +2800,33 @@ const SceneRendererImpl = function SceneRenderer({
     onTokenClick?.(id);
   }, [onTokenClick]);
 
+  // Flash de pantalla + shake de cámara para trueno/onda sónica (CSS, ~150ms)
+  const screenFx = useMemo(() => {
+    const now = performance.now();
+    const flashes: number[] = [];
+    let shake = false;
+    for (const e of vfx ?? []) {
+      const age = now - (e.startedAt ?? now);
+      if (e.type === 'thunder') {
+        if (age < 900) flashes.push(e.id);
+        if (age < 260) shake = true;
+      } else if (e.type === 'sonicwave' && age < 320) {
+        shake = true;
+      }
+    }
+    return { flashes, shake };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vfx]);
+
   return (
-    <div className="relative h-full w-full">
+    <div
+      className="relative h-full w-full"
+      style={screenFx.shake ? { animation: 'roleito-vfx-shake 0.18s linear' } : undefined}
+    >
+      <style>{`@keyframes roleito-vfx-flash{0%{opacity:.28}100%{opacity:0}}@keyframes roleito-vfx-shake{0%,100%{transform:translate(0,0)}20%{transform:translate(4px,-3px)}40%{transform:translate(-5px,2px)}60%{transform:translate(3px,4px)}80%{transform:translate(-4px,-2px)}}`}</style>
+      {screenFx.flashes.map((id) => (
+        <div key={`vf${id}`} className="absolute inset-0 z-30 pointer-events-none bg-white" style={{ animation: 'roleito-vfx-flash 90ms ease-out forwards' }} />
+      ))}
       {weather && WEATHER_META[weather] && (
         <div
           className="absolute inset-0 z-10 pointer-events-none"
