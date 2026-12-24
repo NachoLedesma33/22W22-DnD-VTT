@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
+import { Billboard } from '@react-three/drei';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
@@ -113,10 +114,10 @@ export function ParticleField({
 
 // ── Texturas procedurales (canvas, cache a nivel módulo — no se disponen) ──
 
-function canvasTexture(size: number, draw: (g: CanvasRenderingContext2D) => void): THREE.Texture {
+function canvasTexture(size: number, draw: (g: CanvasRenderingContext2D) => void, height?: number): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = size;
-  c.height = size;
+  c.height = height ?? size;
   const g = c.getContext('2d');
   if (!g) return new THREE.Texture();
   draw(g);
@@ -2297,249 +2298,6 @@ export function CharmedFx({ scale, bounds }: { scale: number; bounds: TokenBound
 // ─────────────────────────────────────────────────────────────────────────────
 // Maldito / Bendecido: estados sobrenaturales con geometría propia.
 // ─────────────────────────────────────────────────────────────────────────────
-
-// Geometría de espectro: cuerpo lathe alargado + ojos/boca como esferas
-// emisivas (núcleo blanco-rosa brillante dentro del rostro).
-const SPECTER_HEAD_GEO = new THREE.LatheGeometry(
-  [
-    new THREE.Vector2(0.0, 0.62),
-    new THREE.Vector2(0.12, 0.57),
-    new THREE.Vector2(0.21, 0.44),
-    new THREE.Vector2(0.24, 0.22),
-    new THREE.Vector2(0.23, 0.02),
-    new THREE.Vector2(0.19, -0.16),
-    new THREE.Vector2(0.12, -0.3),
-    new THREE.Vector2(0.0, -0.38),
-  ],
-  36
-);
-const SPECTER_EYE_GEO = new THREE.SphereGeometry(0.05, 12, 10);
-const SPECTER_MOUTH_GEO = new THREE.SphereGeometry(0.075, 12, 10);
-
-function specterBodyMaterial(seed: number): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    toneMapped: false,
-    side: THREE.DoubleSide,
-    uniforms: { uTime: { value: 0 }, uSeed: { value: seed }, uFade: { value: 1 } },
-    vertexShader: `
-      uniform float uTime;
-      uniform float uSeed;
-      varying vec3 vNormal;
-      varying float vY;
-      varying vec3 vPos;
-      void main() {
-        vY = position.y;
-        vPos = position;
-        float tail = smoothstep(0.12, -0.28, position.y);
-        float body = 0.25 + 0.75 * tail;
-        vec3 p = position;
-        p.x += sin(uTime * 3.0 + uSeed + position.y * 10.0) * 0.035 * body;
-        p.z += cos(uTime * 2.6 + uSeed * 1.3 + position.y * 8.0) * 0.03 * body;
-        p.y += sin(uTime * 3.4 + uSeed * 0.7 + position.y * 7.0) * 0.01 * body;
-        vNormal = normalize(normalMatrix * normal);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform float uFade;
-      varying vec3 vNormal;
-      varying float vY;
-      varying vec3 vPos;
-      void main() {
-        float fres = pow(1.0 - abs(vNormal.z), 2.0);
-        // degradado espectral: violeta profundo en la base → magenta neón en
-        // los bordes → velo blanco-rosado en la cabeza
-        float grad = smoothstep(-0.38, 0.62, vY);
-        vec3 deep = vec3(0.16, 0.03, 0.34);
-        vec3 neon = vec3(0.95, 0.18, 0.85);
-        vec3 pale = vec3(1.0, 0.82, 0.95);
-        vec3 col = mix(deep, neon, fres * 0.8 + grad * 0.35);
-        col = mix(col, pale, smoothstep(0.45, 0.62, vY) * 0.55);
-        // bordes más translúcidos: halo violeta que se disuelve
-        float edge = smoothstep(1.0, 0.55, fres + abs(vPos.x) * 0.4);
-        float alpha = (0.9 - 0.35 * fres) * uFade * edge;
-        gl_FragColor = vec4(col * (0.8 + 0.5 * fres), alpha);
-      }
-    `,
-  });
-}
-
-const SPECTER_GLOW_MAT = new THREE.MeshBasicMaterial({
-  color: '#ffd9f2', transparent: true, opacity: 0.95,
-  blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
-});
-
-/** Estela filamentosa: tubo a lo largo del arco orbital, brillante en la
- *  cabeza del espectro y desvaneciéndose hacia la cola. */
-function specterTrailMaterial(bright: boolean): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    toneMapped: false,
-    blending: bright ? THREE.AdditiveBlending : THREE.NormalBlending,
-    side: THREE.DoubleSide,
-    uniforms: { uTime: { value: 0 } },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: bright ? `
-      uniform float uTime;
-      varying vec2 vUv;
-      void main() {
-        // uv.x: 0 = cola lejana, 1 = cabeza del espectro
-        float head = smoothstep(0.0, 0.85, vUv.x);
-        float flow = 0.6 + 0.4 * sin(vUv.x * 30.0 - uTime * 3.0);
-        float across = sin(vUv.y * 3.14159);
-        vec3 col = mix(vec3(0.5, 0.1, 0.8), vec3(1.0, 0.75, 0.95), vUv.x);
-        gl_FragColor = vec4(col * (0.6 + 0.9 * head) * flow, across * head * head * 0.75);
-      }
-    ` : `
-      uniform float uTime;
-      varying vec2 vUv;
-      void main() {
-        // humo ectoplásmico oscuro: solo cerca de la cabeza, púrpura profundo
-        float head = smoothstep(0.0, 0.7, vUv.x);
-        float across = sin(vUv.y * 3.14159);
-        float a = across * head * head * 0.16;
-        gl_FragColor = vec4(vec3(0.18, 0.05, 0.3), a);
-      }
-    `,
-  });
-}
-
-/** Maldito: 5 espectros en órbita inclinada con estelas + luz maldita. */
-export function CursedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
-  const spinRefs = useRef<(THREE.Group | null)[]>([]);
-  const bodyMats = useMemo(() => [0, 1, 2, 3, 4].map((i) => specterBodyMaterial(i * 1.7)), []);
-  useEffect(() => () => bodyMats.forEach((m) => m.dispose()), [bodyMats]);
-  const lightRef = useRef<THREE.PointLight>(null);
-
-  const isModel = bounds.isModel;
-  const orbitR = bounds.radius * (isModel ? 1.15 : 1.25);
-  const yBase = isModel ? bounds.centerY + (bounds.headY - bounds.centerY) * 0.55 : bounds.centerY;
-
-  // por espectro: radio, altura, velocidad y fase orbital
-  const specs = useMemo(() => Array.from({ length: 5 }, (_, i) => ({
-    r: orbitR * (0.92 + (i % 3) * 0.08),
-    y: yBase + Math.sin(i * 2.4) * 0.12 * scale + (i - 2) * 0.05 * scale,
-    speed: (0.55 + (i % 3) * 0.18) * (i % 2 === 0 ? 1 : -1),
-    phase: i * 1.31,
-    tiltX: 0.45 + (i % 3) * 0.22,
-    tiltZ: (i - 2) * 0.18,
-    size: 0.42 + (i % 2) * 0.1,
-  })), [orbitR, yBase, scale]);
-
-  // estelas: tubo a lo largo del arco detrás del espectro (ángulo 0 = cabeza)
-  const trails = useMemo(() => specs.map((sp) => {
-    const arc = 1.5 + (sp.speed > 0 ? 0 : -1) * 0; // largo fijo ~86°
-    const pts: THREE.Vector3[] = [];
-    const n = 28;
-    for (let i = 0; i <= n; i++) {
-      const a = -arc + (i / n) * arc;
-      pts.push(new THREE.Vector3(Math.cos(a) * sp.r, 0, Math.sin(a) * sp.r));
-    }
-    const curve = new THREE.CatmullRomCurve3(pts);
-    const core = new THREE.TubeGeometry(curve, 40, 0.007 * scale, 5, false);
-    const smoke = new THREE.TubeGeometry(curve, 40, 0.028 * scale, 6, false);
-    return { core, smoke };
-  }), [specs, scale]);
-  const trailCoreMats = useMemo(() => specs.map(() => specterTrailMaterial(true)), [specs]);
-  const trailSmokeMats = useMemo(() => specs.map(() => specterTrailMaterial(false)), [specs]);
-  useEffect(() => () => {
-    trails.forEach((tr) => { tr.core.dispose(); tr.smoke.dispose(); });
-    trailCoreMats.forEach((m) => m.dispose());
-    trailSmokeMats.forEach((m) => m.dispose());
-  }, [trails, trailCoreMats, trailSmokeMats]);
-
-  const ghostScale = 0.5 * scale;
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime;
-    bodyMats.forEach((m) => { m.uniforms.uTime.value = t; });
-    trailCoreMats.forEach((m) => { m.uniforms.uTime.value = t; });
-    trailSmokeMats.forEach((m) => { m.uniforms.uTime.value = t; });
-    specs.forEach((sp, i) => {
-      const g = spinRefs.current[i];
-      if (!g) return;
-      // el espectro queda en ángulo 0 dentro del grupo que gira; la estela
-      // (tubo estático) lo sigue porque es hijo del mismo grupo
-      g.rotation.y = t * sp.speed + sp.phase;
-      const breathe = 1 + 0.06 * Math.sin(t * 1.8 + i * 2.2);
-      const s = sp.size * ghostScale * breathe;
-      g.scale.set(s, s, s);
-      g.rotation.z = Math.sin(t * 1.1 + i * 1.4) * 0.15;
-    });
-    if (lightRef.current) {
-      lightRef.current.intensity = 0.8 + Math.sin(t * 2.2) * 0.3 + Math.sin(t * 5.1 + 1) * 0.15;
-    }
-  });
-
-  return (
-    <group>
-      {specs.map((sp, i) => (
-        <group key={i} rotation={[sp.tiltX, 0, sp.tiltZ]}>
-          <group ref={(el) => { spinRefs.current[i] = el; }}>
-            {/* espectro en el extremo "cabeza" del arco */}
-            <group position={[sp.r, sp.y, 0]}>
-              <group scale={ghostScale}>
-                <mesh geometry={SPECTER_HEAD_GEO} material={bodyMats[i]} renderOrder={56} />
-                <mesh geometry={SPECTER_EYE_GEO} position={[-0.11, 0.26, 0.19]} material={SPECTER_GLOW_MAT} renderOrder={57} />
-                <mesh geometry={SPECTER_EYE_GEO} position={[0.11, 0.26, 0.19]} material={SPECTER_GLOW_MAT} renderOrder={57} />
-                <mesh geometry={SPECTER_MOUTH_GEO} position={[0, 0.02, 0.18]} scale={[1.15, 1.5, 0.55]} material={SPECTER_GLOW_MAT} renderOrder={57} />
-              </group>
-              {/* estelas: núcleo brillante + humo oscuro, detrás del espectro */}
-              <mesh geometry={trails[i].smoke} material={trailSmokeMats[i]} renderOrder={55} />
-              <mesh geometry={trails[i].core} material={trailCoreMats[i]} renderOrder={56} />
-            </group>
-          </group>
-        </group>
-      ))}
-      {/* niebla maldita en la base */}
-      <AmbientPoints
-        count={14}
-        scale={scale}
-        radius={(bounds.radius / scale) * 1.3}
-        baseY={0.03}
-        height={0.25 * scale}
-        dir={1}
-        rate={0.1}
-        sway={0.25}
-        turb={2}
-        orbit={0.4}
-        size={0.4}
-        colors={[0x2a0a45, 0x4a1080, 0x1a051f]}
-        opacity={0.4}
-        map="smoke"
-        renderOrder={53}
-      />
-      {/* chispas de alma ascendiendo */}
-      <AmbientPoints
-        count={22}
-        scale={scale}
-        radius={orbitR / scale}
-        baseY={bounds.centerY}
-        height={(bounds.headY - bounds.centerY) * 1.1}
-        dir={1}
-        rate={0.3}
-        sway={0.2}
-        turb={2.5}
-        orbit={1.2}
-        size={0.035}
-        colors={[0xd946ef, 0xf0abfc, 0x8b5cf6]}
-        opacity={0.7}
-        additive
-        twinkle={0.5}
-      />
-      <pointLight ref={lightRef} color="#a855f7" position={[0, yBase, 0]} distance={2.6 * scale} decay={2} intensity={0.8} />
-    </group>
-  );
-}
-
 /** Bendecido: haces de luz divina + anillo rúnico dorado + halo + motas. */
 function LightShaft({ scale, bounds, tilt, delay }: { scale: number; bounds: TokenBounds; tilt: number; delay: number }) {
   const mat = useMemo(() => new THREE.ShaderMaterial({
@@ -2862,6 +2620,282 @@ export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBound
         <meshBasicMaterial ref={pulseMat} color="#ffe9a8" transparent opacity={0} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
       </mesh>
       <pointLight ref={lightRef} color="#ffc95e" position={[0, nucY - orbitY + 0.1 * scale, 0]} distance={2.2 * scale} decay={2} intensity={1.0} />
+    </group>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Maldito (rebuild v2): máscaras Ghostface espectrales en órbita.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Textura de la máscara Ghostface: SVG rasterizado a Canvas 512x640 con
+ *  capucha de humo violeta detrás, glow magenta y sombras de pómulos. */
+function ghostfaceTexture(): THREE.Texture {
+  return cachedTex('ghostface', () => canvasTexture(512, (g) => {
+    const S = 1.7;
+    const TX = (512 - 256 * S) / 2;
+    const TY = (640 - 320 * S) / 2;
+    g.save();
+    g.translate(TX, TY);
+    g.scale(S, S);
+    const P = (d: string) => new Path2D(d);
+    const FACE = 'M 128 22 C 182 22, 206 60, 202 108 C 198 145, 180 172, 168 214 C 158 250, 146 278, 128 282 C 110 278, 98 250, 88 214 C 76 172, 58 145, 54 108 C 50 60, 74 22, 128 22 Z';
+    const EYE_L = 'M 114 108 C 104 92, 76 100, 70 132 C 66 154, 82 162, 92 146 C 102 130, 118 122, 114 108 Z';
+    const EYE_R = 'M 142 108 C 152 92, 180 100, 186 132 C 190 154, 174 162, 164 146 C 154 130, 138 122, 142 108 Z';
+    const NOSE = 'M 128 134 C 134 144, 138 158, 134 166 C 131 170, 129 162, 128 162 C 127 162, 125 170, 122 166 C 118 158, 122 144, 128 134 Z';
+    const MOUTH = 'M 128 180 C 144 180, 148 196, 144 218 C 140 240, 138 260, 128 262 C 118 260, 116 240, 112 218 C 108 196, 112 180, 128 180 Z';
+    // 1) capucha: misma silueta agrandada, violeta casi negro → púrpura
+    g.save();
+    g.translate(128, 150);
+    g.scale(1.14, 1.14);
+    g.translate(-128, -150);
+    const hoodGrad = g.createRadialGradient(128, 140, 30, 128, 150, 190);
+    hoodGrad.addColorStop(0, '#2a0a45');
+    hoodGrad.addColorStop(0.6, '#160024');
+    hoodGrad.addColorStop(1, '#4a0072');
+    g.fillStyle = hoodGrad;
+    g.fill(P(FACE));
+    g.restore();
+    // 2) máscara facial: pálido espectral → magenta neón, con glow magenta
+    g.save();
+    g.shadowColor = '#e83cff';
+    g.shadowBlur = 24;
+    const faceGrad = g.createRadialGradient(128, 120, 20, 128, 150, 175);
+    faceGrad.addColorStop(0, '#fff0ff');
+    faceGrad.addColorStop(0.45, '#f7d9ff');
+    faceGrad.addColorStop(0.8, '#e83cff');
+    faceGrad.addColorStop(1, '#c218ff');
+    g.fillStyle = faceGrad;
+    g.fill(P(FACE));
+    g.restore();
+    // sombras de pómulos (volumen hundido)
+    if ('filter' in g) (g as CanvasRenderingContext2D & { filter: string }).filter = 'blur(7px)';
+    g.fillStyle = 'rgba(122,0,184,0.35)';
+    g.beginPath(); g.ellipse(96, 185, 20, 30, -0.15, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.ellipse(160, 185, 20, 30, 0.15, 0, Math.PI * 2); g.fill();
+    if ('filter' in g) (g as CanvasRenderingContext2D & { filter: string }).filter = 'none';
+    // 3) facciones: vacío abisal #090012
+    g.fillStyle = '#090012';
+    g.fill(P(EYE_L));
+    g.fill(P(EYE_R));
+    g.fill(P(NOSE));
+    g.fill(P(MOUTH));
+    g.restore();
+  }, 640));
+}
+
+/** Halo radial magenta para el sprite detrás de cada máscara. */
+function cursedHaloTexture(): THREE.Texture {
+  return cachedTex('cursedhalo', () => canvasTexture(128, (g) => {
+    const grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(232,60,255,0.55)');
+    grad.addColorStop(0.5, 'rgba(160,40,220,0.22)');
+    grad.addColorStop(1, 'rgba(120,20,180,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+  }));
+}
+
+/** Shader de la máscara: distorsión sutil solo en la mitad inferior (la
+ *  capucha se deshilacha en humo) + disolución en el borde inferior.
+ *  NormalBlending: los ojos/boca negros deben leerse, no lavarse. */
+function ghostMaskMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: { value: 0 }, uMap: { value: ghostfaceTexture() } },
+    vertexShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        // vaivén orgánico solo en la mitad inferior (capucha → humo)
+        float lower = smoothstep(0.5, 0.0, uv.y);
+        p.x += sin(uTime * 2.1 + uv.y * 9.0) * 0.014 * lower;
+        p.y += cos(uTime * 1.7 + uv.x * 7.0) * 0.009 * lower;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vec4 tex = texture2D(uMap, vUv);
+        if (tex.a < 0.02) discard;
+        // la base de la capucha se deshace en humo
+        float edge = smoothstep(0.0, 0.12, vUv.y + sin(vUv.x * 34.0 + uTime * 2.4) * 0.025);
+        float shimmer = 0.92 + 0.08 * sin(uTime * 2.0 + vUv.y * 18.0);
+        gl_FragColor = vec4(tex.rgb, tex.a * edge * shimmer);
+      }
+    `,
+  });
+}
+
+/** Cinta de estela: tira plana en el plano orbital, ancho que se afina
+ *  hasta 0 en la cola. uv.x: 0 cola → 1 cabeza. */
+function buildGhostRibbon(radius: number, arc: number, width: number, segs = 26): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const a = -arc + t * arc;
+    const cx = Math.cos(a) * radius;
+    const cz = Math.sin(a) * radius;
+    const w = width * Math.pow(t, 1.4); // afina hacia la cola (t→0)
+    pos.push(cx - Math.cos(a) * w, 0, cz - Math.sin(a) * w);
+    pos.push(cx + Math.cos(a) * w, 0, cz + Math.sin(a) * w);
+    uv.push(t, 0, t, 1);
+    if (i < segs) {
+      const b = i * 2;
+      idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  return geo;
+}
+
+function ghostRibbonMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    blending: THREE.NormalBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        // magenta brillante junto al fantasma → violeta → humo oscuro → 0
+        vec3 dark = vec3(0.086, 0.0, 0.14);
+        vec3 violet = vec3(0.29, 0.0, 0.45);
+        vec3 neon = vec3(0.91, 0.24, 1.0);
+        vec3 col = mix(dark, violet, smoothstep(0.0, 0.45, vUv.x));
+        col = mix(col, neon, smoothstep(0.5, 1.0, vUv.x));
+        float across = sin(vUv.y * 3.14159);
+        float tail = pow(vUv.x, 1.5);
+        float flow = 0.75 + 0.25 * sin(vUv.x * 22.0 - uTime * 2.5);
+        gl_FragColor = vec4(col * (0.7 + 0.6 * vUv.x) * flow, across * tail * 0.5);
+      }
+    `,
+  });
+}
+
+/** Maldito: 4 máscaras Ghostface espectrales orbitando el token. */
+export function CursedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const spinRefs = useRef<(THREE.Group | null)[]>([]);
+  const bobRefs = useRef<(THREE.Group | null)[]>([]);
+  const lightRef = useRef<THREE.PointLight>(null);
+  const maskMat = useMemo(() => ghostMaskMaterial(), []);
+  const ribbonMat = useMemo(() => ghostRibbonMaterial(), []);
+  const haloTex = useMemo(() => cursedHaloTexture(), []);
+  const haloMat = useMemo(() => new THREE.SpriteMaterial({
+    map: haloTex, color: '#d946ef', transparent: true, opacity: 0.35,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  }), [haloTex]);
+  useEffect(() => () => {
+    maskMat.dispose(); ribbonMat.dispose(); haloMat.dispose();
+  }, [maskMat, ribbonMat, haloMat]);
+
+  const isModel = bounds.isModel;
+  const ghostH = isModel ? bounds.topY * 0.32 : bounds.radius * 0.72;
+  const ghostW = ghostH * 0.8;
+
+  const ghosts = useMemo(() => Array.from({ length: 4 }, (_, i) => {
+    const orbR = bounds.radius * (isModel ? 1.15 + i * 0.05 : 1.18 + i * 0.045);
+    return {
+      orbR,
+      speed: (0.5 + i * 0.13) * (i % 2 === 0 ? 1 : -1),
+      phase: i * 1.9,
+      tiltX: 0.5 + (i % 3) * 0.3,
+      tiltZ: (i - 1.5) * 0.22,
+      yBase: isModel
+        ? bounds.centerY + (bounds.headY - bounds.centerY) * (0.25 + i * 0.18)
+        : bounds.centerY,
+      yAmp: isModel ? bounds.radius * 0.08 : bounds.radius * 0.28,
+      ySpeed: 0.5 + i * 0.15,
+      ribbon: buildGhostRibbon(orbR, 1.9, ghostH * 0.55),
+    };
+  }), [bounds.radius, bounds.centerY, bounds.headY, isModel, ghostH]);
+  useEffect(() => () => ghosts.forEach((g2) => g2.ribbon.dispose()), [ghosts]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    maskMat.uniforms.uTime.value = t;
+    ribbonMat.uniforms.uTime.value = t;
+    ghosts.forEach((g2, i) => {
+      const spin = spinRefs.current[i];
+      if (spin) spin.rotation.y = t * g2.speed + g2.phase;
+      const bob = bobRefs.current[i];
+      if (bob) bob.position.y = g2.yBase + Math.sin(t * g2.ySpeed + g2.phase * 2.0) * g2.yAmp;
+    });
+    if (lightRef.current) {
+      lightRef.current.intensity = 0.7 + Math.sin(t * 1.8) * 0.25 + Math.sin(t * 4.3) * 0.1;
+    }
+  });
+
+  return (
+    <group>
+      {/* aura circular violeta oscuro en la base */}
+      <GroundDecal radius={bounds.radius * 1.25} color="#241040" opacity={0.45} roughness={1} y={0.01} />
+      {ghosts.map((g2, i) => (
+        <group key={i} rotation={[g2.tiltX, 0, g2.tiltZ]}>
+          <group ref={(el) => { spinRefs.current[i] = el; }}>
+            {/* grupo de altura: bob vertical compartido por máscara y estela */}
+            <group ref={(el) => { bobRefs.current[i] = el; }}>
+              {/* estela de humo: cinta que se afina hacia la cola, centrada
+                  en el origen de la órbita */}
+              <mesh geometry={g2.ribbon} material={ribbonMat} renderOrder={54} />
+              <group position={[g2.orbR, 0, 0]}>
+                <Billboard>
+                  {/* halo espectral detrás de la máscara */}
+                  <sprite material={haloMat} scale={[ghostH * 1.5, ghostH * 1.9, 1]} renderOrder={55} />
+                  {/* máscara Ghostface: NormalBlending, depthTest activo */}
+                  <mesh material={maskMat} renderOrder={56}>
+                    <planeGeometry args={[ghostW, ghostH]} />
+                  </mesh>
+                </Billboard>
+              </group>
+            </group>
+          </group>
+        </group>
+      ))}
+      {/* chispas de alma residuales */}
+      <AmbientPoints
+        count={14}
+        scale={scale}
+        radius={(bounds.radius / scale) * 1.1}
+        baseY={bounds.centerY}
+        height={(bounds.headY - bounds.centerY) * 1.1}
+        dir={1}
+        rate={0.28}
+        sway={0.2}
+        turb={2.4}
+        orbit={1.1}
+        size={0.032}
+        colors={[0xd946ef, 0xf0abfc, 0x7c3aed]}
+        opacity={0.65}
+        additive
+        twinkle={0.5}
+      />
+      <pointLight ref={lightRef} color="#d946ef" position={[0, bounds.centerY + (bounds.headY - bounds.centerY) * 0.6, 0]} distance={2.8 * scale} decay={2} intensity={0.7} />
     </group>
   );
 }
