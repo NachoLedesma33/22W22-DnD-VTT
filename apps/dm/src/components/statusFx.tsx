@@ -1371,8 +1371,7 @@ export function graniteTextures(): { map: THREE.Texture; bump: THREE.Texture } {
 /** Aturdido: anillos de energía orbitales + núcleos cristalinos + pulso de confusión. */
 export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
   const headY = bounds.headY;
-  // órbitas ajustadas al cuerpo: radio justo por fuera del radio del token
-  const R = Math.max(0.35, bounds.radius * 1.1);
+  const R = Math.max(0.4, bounds.radius * 1.35);
   const ringSpinA = useRef<THREE.Mesh>(null);
   const ringSpinB = useRef<THREE.Mesh>(null);
   const nucleiRef = useRef<(THREE.Mesh | null)[]>([]);
@@ -1395,14 +1394,14 @@ export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBound
     nucleusGeo.dispose(); nucleusMat.dispose();
   }, [ringGeoA, ringGeoB, ringMat, nucleusGeo, nucleusMat]);
 
-  // órbitas de los núcleos: pegadas a la cabeza — radio menor que el del
-  // token para que las estrellas coronen el cráneo en vez de flotar lejos
+  // órbitas de los núcleos: coronan la cabeza — centro apenas por debajo de
+  // headY y amplitud vertical corta para que no floten sobre modelos 3D
   const orbits = useMemo(() => Array.from({ length: 4 }, (_, i) => ({
     phase: i * 1.7,
     speed: (1.6 + (i % 3) * 0.5) * (i % 2 === 0 ? 1 : -1),
-    incl: 0.25 + (i % 3) * 0.2,
-    rr: bounds.radius * (0.42 + (i % 2) * 0.14),
-  })), [bounds.radius]);
+    incl: 0.3 + (i % 3) * 0.25,
+    rr: R * 0.45,
+  })), [R]);
 
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
@@ -1415,17 +1414,12 @@ export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBound
       const a = t * o.speed + o.phase;
       m.position.set(
         Math.cos(a) * o.rr,
-        headY - 0.05 * scale + Math.sin(a) * o.rr * Math.sin(o.incl) * 0.4,
+        headY - 0.12 * scale + Math.sin(a) * o.rr * Math.sin(o.incl) * 0.5,
         Math.sin(a) * o.rr * Math.cos(o.incl),
       );
       m.rotation.y = a * 2;
       m.rotation.x = o.incl;
-      // latido cinético: la estrella se estira levemente en la dirección del movimiento
-      const stretch = 1 + 0.18 * Math.abs(Math.sin(t * 5 + o.phase * 3));
-      m.scale.set(stretch, 1 / stretch, 1 / stretch);
     });
-    // latido del núcleo: emisión que sube y baja como energía cargada
-    nucleusMat.emissiveIntensity = 1.7 + Math.sin(t * 6.3) * 0.5 + Math.sin(t * 11.7) * 0.25;
     // pulso de confusión en el suelo: se expande y desvanece cada ~1.5s
     if (pulseRef.current && pulseMat.current) {
       const u = (t % 1.5) / 1.5;
@@ -1456,14 +1450,14 @@ export function StunnedFx({ scale, bounds }: { scale: number; bounds: TokenBound
         <AmbientPoints
           count={18}
           scale={scale}
-          radius={0.28}
-          baseY={headY - 0.03 * scale}
-          height={0.22 * scale}
+          radius={0.35}
+          baseY={headY - 0.05 * scale}
+          height={0.3 * scale}
           dir={1}
-          rate={0.6}
-          sway={0.06}
-          orbit={2.4}
-          size={0.03}
+          rate={0.5}
+          sway={0.08}
+          orbit={1.8}
+          size={0.035}
           colors={[0xfff2c0, 0xffd76a, 0xff9a1a]}
           opacity={0.85}
           additive
