@@ -177,7 +177,7 @@ test.describe('VFX', () => {
       }
     });
 
-    for (const label of ['Rayo en cadena', 'Drenaje de vida', 'Maldición', 'Terremoto']) {
+    for (const label of ['Rayo en cadena', 'Drenaje de vida', 'Maldición', 'Terremoto', 'Enredaderas']) {
       await page.locator('[data-anchor="vfx"] button').click();
       await page.getByRole('button', { name: label, exact: true }).click();
       await tray.getByRole('button', { name: 'Objetivo VFX3' }).click();
@@ -185,7 +185,7 @@ test.describe('VFX', () => {
       await page.waitForTimeout(250);
     }
 
-    expect(posted).toEqual(['chainlightning', 'lifedrain', 'hex', 'earthquake']);
+    expect(posted).toEqual(['chainlightning', 'lifedrain', 'hex', 'earthquake', 'vines']);
     expect(renderErrors.filter((msg) => /WebGL|shader|ERROR: 0:/i.test(msg))).toEqual([]);
   });
 

@@ -44,14 +44,16 @@ export const MELEE_VFX: ReadonlySet<VfxType> = new Set<VfxType>([
 /** Duración del efecto en ms. bleed dura más: las manchas se secan y persisten. */
 const VFX_DURATION_MS: Partial<Record<VfxType, number>> = {
   bleed: 14000, // manchas se secan (3-6s) y se desvanecen (8-12s)
+  lifedrain: 2000, // canalización sostenida + disipación orgánica de los sifones
+  vines: 2400,     // brote escalonado + sujeción + retracción de las enredaderas
   shadow: 2600,
   hex: 2800,
   void: 1900,
   holy: 2100,
   arcane: 2000,
-  lightning: 900,
-  thunder: 1300,
-  chainlightning: 1500,
+  lightning: 1700,
+  thunder: 2400,
+  chainlightning: 2500,
   sonicwave: 1600,
 };
 export function vfxDurationMs(type: VfxType): number {

@@ -13,6 +13,9 @@ export interface VfxEffect {
   startedAt?: number;
   /** Puntos [x,z] de tokens dentro del área (lluvia de flechas): destellos por impacto. */
   areaPoints?: [number, number][];
+  /** Altura Y del medio del modelo 3D en `from`/`to` (coords locales del efecto). Solo si el token es GLTF medido; si no, undefined y se usa la altura fija. */
+  anchorFromY?: number;
+  anchorToY?: number;
 }
 
 /** Radio del área de efecto used para areaPoints (lluvia de flechas). */
@@ -505,6 +508,49 @@ function getStainTexture(): THREE.Texture {
   return makeStainTexture();
 }
 
+/** Fibra vegetal vertical para el bump de las enredaderas (streaks + motas). */
+function makeFiberTexture(): THREE.Texture {
+  return memoByKey('vfx-fiber-tex', () => {
+    const w = 128, h = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, w, h);
+    const rnd = seededRandom(90210);
+    // vetas verticales onduladas (fibra de tallo)
+    for (let i = 0; i < 90; i++) {
+      const x0 = rnd() * w;
+      const amp = 1 + rnd() * 4;
+      const per = 30 + rnd() * 60;
+      const dark = rnd() > 0.45;
+      ctx.strokeStyle = dark ? 'rgba(40,40,40,0.5)' : 'rgba(210,210,210,0.4)';
+      ctx.lineWidth = 0.6 + rnd() * 1.6;
+      ctx.beginPath();
+      for (let y = 0; y <= h; y += 4) {
+        const x = x0 + Math.sin((y / per) * Math.PI * 2 + x0) * amp;
+        if (y === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    // motas/orgános
+    for (let i = 0; i < 220; i++) {
+      ctx.fillStyle = `rgba(${rnd() > 0.5 ? '230,230,230' : '30,30,30'},${0.15 + rnd() * 0.3})`;
+      ctx.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 1 + rnd() * 3);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 6);
+    return tex;
+  });
+}
+
+function getFiberTexture(): THREE.Texture {
+  return makeFiberTexture();
+}
+
 /** Círculo de runas/polígonos sagrados o arcanos sobre el piso (blanco, se tinta por material). */
 function makeGlyphTexture(kind: 'runes' | 'sigil'): THREE.Texture {
   return memoByKey(`vfx-glyph-${kind}`, () => {
@@ -748,7 +794,6 @@ const MUZZLE = [0xffffff, 0xffc860, 0x603010] as [number, number, number];
 const CHAIN = [0xffffff, 0x5fffd8, 0x08306e] as [number, number, number];
 const EARTH = [0xe0c4a0, 0x8a6848, 0x2a1c12] as [number, number, number];
 const DUST = [0xb09a78, 0x6a5642, 0x241a12] as [number, number, number];
-const VINE = [0xd8ffb0, 0x4aa020, 0x123808] as [number, number, number];
 const SONIC = [0xffffff, 0xa8e4ff, 0x2a50a0] as [number, number, number];
 const GRAVITY = [0xc0a0ff, 0x4020a0, 0x060010] as [number, number, number];
 const DRAIN = [0xf0c8ff, 0x9020d0, 0x18002a] as [number, number, number];
@@ -767,7 +812,7 @@ type BoltCfg = {
 type Look = {
   layers: LayerCfg[];
   bolts?: BoltCfg;
-  shockRings?: { count: number; stagger: number; radius: number; color: number; at?: number; dur?: number }; // anillos de choque rápidos (trueno/sonic)
+  shockRings?: { count: number; stagger: number; radius: number; color: number; at?: number; dur?: number; origin?: 'to' | 'from' }; // anillos de choque rápidos (trueno/sonic)
   arrivalRing?: boolean;
   ring?: { color: number; radius: number; at: number };
   impactFrom?: { color: number; radius: number; at: number };
@@ -778,8 +823,10 @@ type Look = {
   column?: { color: number; radius: number; height: number; intensity: number }; // haz vertical de luz (sagrado)
   contractRings?: { color: number; radius: number; count: number }; // anillos que se contraen al centro (vacío)
   halo?: { color: number; radius: number; height: number; intensity: number }; // anillo de luz pulsante sobre el token (sagrado)
+  siphons?: { strands?: number; turns?: number; braid?: number; core?: number; mid?: number; edge?: number; scroll?: number }; // filamentos de energía trenzados objetivo→lanzador (drenaje)
+  vineTendrils?: { count?: number; height?: number; baseRadius?: number; turns?: number; growTime?: number; stagger?: number; sway?: number }; // enredaderas 3D que brotan y abrazan (enredaderas)
   shadows?: boolean;
-  light?: { color: number; intensity: number };
+  light?: { color: number; intensity: number; at?: 'from' | 'to' };
   rock?: boolean;
 };
 
@@ -817,7 +864,7 @@ const LOOKS: Record<VfxType, Look> = {
   lightning: {
     // rayo real: midpoint displacement, núcleo blanco 2-4px + halo cian-violeta,
     // regenera cada ~50ms, destellos en ambos extremos, chispas y quemado
-    bolts: { branches: 3, width: 0.05, dur: 0.3 },
+    bolts: { branches: 3, width: 0.05, dur: 0.55 },
     frost: { radius: 0.85, color: 0x0a0c12, opacity: 0.8, fadeSec: 0.5, growSec: 0.12, tex: 'stain' }, // marca de quemado
     layers: [
       // destello en el origen (sin humo negro)
@@ -832,18 +879,18 @@ const LOOKS: Record<VfxType, Look> = {
   },
   thunder: {
     // descarga vertical del cielo + flash de pantalla + shake + onda de choque + scorch
-    bolts: { sky: true, branches: 2, width: 0.075, dur: 0.22 },
-    shockRings: { count: 3, stagger: 0.09, radius: 3.4, color: 0xcfe4ff, at: 0.04, dur: 0.28 },
+    bolts: { sky: true, branches: 3, width: 0.1, dur: 0.5 },
+    shockRings: { count: 4, stagger: 0.13, radius: 4, color: 0xcfe4ff, at: 0.04, dur: 0.34 },
     frost: { radius: 1, color: 0x0b0d12, opacity: 0.85, fadeSec: 0.9, growSec: 0.1, tex: 'stain' }, // scorch con grietas
     layers: [
       // chispas que saltan del suelo
-      def({ kind: 'spark', mode: 'burst', count: 26, birth: [0.03, 0.2], life: [0.18, 0.5], size: [0.03, 0.1], speed: [3, 9], spread: 1.2, gravity: -11, colors: VOLT, glow: 4.5, opacity: 0.95, spin: 15 }),
+      def({ kind: 'spark', mode: 'burst', count: 40, birth: [0.03, 0.3], life: [0.18, 0.55], size: [0.03, 0.12], speed: [3, 9], spread: 1.3, gravity: -11, colors: VOLT, glow: 4.5, opacity: 0.95, spin: 15 }),
       // polvo gris claro de baja opacidad (nada de humo negro)
       def({ kind: 'smoke', mode: 'burst', count: 16, birth: [0.05, 0.3], life: [0.5, 0.9], size: [0.5, 1.3], speed: [1, 3], spread: 1.3, rise: 0.7, colors: [0xb8bcc4, 0x8a8f99, 0x5a5f68], glow: 1, opacity: 0.16, additive: false, endScale: 2.6, spin: 1 }),
       // fragmentos de suelo levantados
       def({ kind: 'shard', mode: 'burst', count: 14, birth: [0.04, 0.22], life: [0.35, 0.7], size: [0.06, 0.2], speed: [3, 8], spread: 1, rise: 1.5, gravity: -10, colors: [0x9fa8b8, 0x6a7280, 0x3a4048], glow: 1, opacity: 0.7, spin: 9 }),
     ],
-    light: { color: 0xd8e8ff, intensity: 6 },
+    light: { color: 0xd8e8ff, intensity: 8 },
   },
   heal: {
     layers: [
@@ -1130,7 +1177,7 @@ const LOOKS: Record<VfxType, Look> = {
   },
   chainlightning: {
     // el arco salta entre N objetivos: 60-80ms entre saltos, cada arco más fino y tenue
-    bolts: { hops: 3, branches: 1, width: 0.045, dur: 0.16, delayStep: 0.075, dimStep: 0.28 },
+    bolts: { hops: 3, branches: 1, width: 0.055, dur: 0.42, delayStep: 0.11, dimStep: 0.28 },
     layers: [
       // chispas en cada nodo (3 salvas escalonadas)
       def({ kind: 'spark', mode: 'burst', count: 16, birth: [0, 0.06], life: [0.1, 0.26], size: [0.03, 0.1], speed: [2, 6], spread: 0.5, gravity: -4, colors: CHAIN, glow: 4, opacity: 0.95, spin: 12 }),
@@ -1193,15 +1240,21 @@ const LOOKS: Record<VfxType, Look> = {
     light: { color: 0xd8b890, intensity: 1 },
   },
   vines: {
+    // Enredaderas 3D: tallos TubeGeometry que brotan del suelo en espiral,
+    // abrazan el token con sway orgánico y se retraen al final. Paleta verde
+    // bosque/musgo/casi negra, sin brillo mágico.
+    vineTendrils: { count: 8, height: 1.45, baseRadius: 0.05, turns: 1.5, growTime: 0.6, stagger: 0.1, sway: 1 },
+    // mancha de tierra/grieta vegetal bajo el objetivo
+    frost: { radius: 1.05, color: 0x171008, opacity: 0.75, growSec: 0.25, fadeSec: 1.5, tex: 'stain' },
     layers: [
-      def({ kind: 'shard', mode: 'rise', count: 52, birth: [0, 0.3], life: [0.55, 1], size: [0.14, 0.42], speed: [0.4, 1.2], spread: 1.2, rise: 2.6, colors: VINE, glow: 2, opacity: 0.95, spin: 7, radius: 1.4 }),
-      def({ kind: 'rune', mode: 'rise', count: 26, birth: [0.05, 0.4], life: [0.6, 1], size: [0.1, 0.26], speed: [0.3, 0.8], spread: 1, rise: 1.9, colors: [0xd8ffb0, 0x4aa020, 0x123808], glow: 2.4, opacity: 0.8, spin: 3, radius: 1.1 }),
-      def({ kind: 'soft', mode: 'rise', count: 24, birth: [0, 0.3], life: [0.6, 1.1], size: [0.2, 0.55], speed: [0.2, 0.7], spread: 1.1, rise: 1.4, colors: VINE, glow: 1.6, opacity: 0.3, additive: false, endScale: 2, radius: 1.3 }),
-      def({ kind: 'spark', mode: 'burst', count: 38, birth: [0.04, 0.14], life: [0.3, 0.6], size: [0.03, 0.1], speed: [1.5, 4], spread: 1, rise: 1.5, colors: [0xd8ffb0, 0x60c020, 0x103008], glow: 2.8, opacity: 0.85, spin: 9 }),
-      def({ kind: 'smoke', mode: 'burst', count: 20, birth: [0, 0.2], life: [0.6, 1], size: [0.5, 1.2], speed: [0.5, 1.4], spread: 1.2, rise: 0.4, colors: [0x3a5a28, 0x203818, 0x0a1408], glow: 1, opacity: 0.32, additive: false, endScale: 2.4 }),
+      // tierra y polvo al brotar
+      def({ kind: 'smoke', mode: 'burst', count: 26, birth: [0, 0.25], life: [0.4, 0.8], size: [0.2, 0.5], speed: [0.8, 2.2], spread: 0.9, rise: 0.5, colors: [0x4a3a22, 0x2e2414, 0x120c06], glow: 1, opacity: 0.5, additive: false, endScale: 2, spin: 2 }),
+      // astillas y hojas que saltan
+      def({ kind: 'shard', mode: 'burst', count: 30, birth: [0.05, 0.4], life: [0.3, 0.6], size: [0.04, 0.12], speed: [1.5, 3.5], spread: 1, gravity: -8, colors: [0x2e5c26, 0x1d3a1a, 0x0a1408], glow: 1.6, opacity: 0.9, spin: 9 }),
+      def({ kind: 'soft', mode: 'burst', count: 18, birth: [0.1, 0.5], life: [0.4, 0.8], size: [0.06, 0.16], speed: [0.8, 2], spread: 0.9, gravity: -5, colors: [0x3f6b2a, 0x1d3a1a, 0x0e1c0c], glow: 1.4, opacity: 0.85, spin: 6 }),
+      // esporas que ascienden al final
+      def({ kind: 'soft', mode: 'rise', count: 16, birth: [0.7, 0.95], life: [0.5, 0.9], size: [0.08, 0.2], speed: [0.2, 0.6], spread: 0.9, rise: 1.6, colors: [0x3f6b2a, 0x1d3a1a, 0x0a1408], glow: 1.6, opacity: 0.4, endScale: 1.8, radius: 0.9 }),
     ],
-    ring: { color: 0x60c020, radius: 2.2, at: 0.02 },
-    light: { color: 0x80d040, intensity: 0.9 },
   },
   bleed: {
     // Sangrado real: brote balístico en pulsos decrecientes desde la herida.
@@ -1280,19 +1333,28 @@ const LOOKS: Record<VfxType, Look> = {
     light: { color: 0x60d0ff, intensity: 1.2 },
   },
   lifedrain: {
+    // Drenaje de vida: hebras de energía trenzadas que fluyen del objetivo al
+    // lanzador, esencia succionada, pulso oscuro en el objetivo y ondas de
+    // absorción + luz magenta pulsante en el lanzador. Paleta magenta/violeta.
+    siphons: { strands: 3, turns: 2.6, braid: 0.075, core: 0xffd8f2, mid: 0xe040ff, edge: 0x2a0a4a, scroll: 1.15 },
+    // disco oscuro con borde magenta bajo el objetivo (le drenan la energía)
+    decal: { color: 0x14041f, radius: 0.95, fillColor: 0x12031c, rimColor: 0xc04fff },
+    contractRings: { color: 0xc060ff, radius: 1.5, count: 2 },
     layers: [
-      def({ kind: 'soft', mode: 'siphon', count: 36, birth: [0, 0.45], life: [0.8, 1.1], size: [0.12, 0.32], speed: [0, 0], spread: 0.7, colors: DRAIN, glow: 2.6, opacity: 0.45, endScale: 1.6 }),
-      def({ kind: 'spark', mode: 'siphon', count: 86, birth: [0, 0.5], life: [0.8, 1.1], size: [0.04, 0.14], speed: [0, 0], spread: 0.9, colors: [0xffffff, 0xc060ff, 0x400080], glow: 3.8, opacity: 0.95, spin: 10 }),
-      def({ kind: 'spark', mode: 'implode', count: 52, birth: [0, 0.6], life: [0.4, 0.85], size: [0.03, 0.12], speed: [2, 4.5], spread: 0.6, colors: DRAIN, glow: 3, opacity: 0.9, spin: 11, radius: 1.6 }),
-      def({ kind: 'shard', mode: 'implode', count: 28, birth: [0.05, 0.6], life: [0.5, 0.95], size: [0.08, 0.25], speed: [1.5, 3.5], spread: 0.6, colors: [0xc090e0, 0x6020a0, 0x100020], glow: 2, opacity: 0.8, spin: 8, radius: 1.8 }),
-      def({ kind: 'smoke', mode: 'burst', count: 24, birth: [0, 0.2], life: [0.6, 1.1], size: [0.5, 1.3], speed: [0.5, 1.6], spread: 1, rise: 0.5, colors: [0x3a1850, 0x1c0830, 0x080010], glow: 1, opacity: 0.38, additive: false, endScale: 2.4 }),
-      def({ kind: 'rune', mode: 'riseFrom', count: 20, birth: [0.35, 0.9], life: [0.6, 1], size: [0.1, 0.26], speed: [0.3, 0.9], spread: 0.65, rise: 1.5, colors: DRAIN, glow: 2.8, opacity: 0.85, spin: -4 }),
-      def({ kind: 'spark', mode: 'riseFrom', count: 70, birth: [0.3, 0.95], life: [0.5, 0.9], size: [0.04, 0.13], speed: [0.8, 2.2], spread: 0.75, rise: 1.8, colors: [0xffffff, 0xc060ff, 0x400080], glow: 3.2, opacity: 0.95, spin: 7 }),
-      def({ kind: 'soft', mode: 'riseFrom', count: 28, birth: [0.3, 0.95], life: [0.6, 1.1], size: [0.15, 0.42], speed: [0.3, 0.9], spread: 0.6, rise: 1.3, colors: DRAIN, glow: 2.2, opacity: 0.32, endScale: 2.2 }),
+      // esencia arrancada del objetivo y succionada hacia el lanzador
+      def({ kind: 'spark', mode: 'siphon', count: 90, birth: [0, 0.5], life: [0.75, 1.05], size: [0.04, 0.13], speed: [0, 0], spread: 0.9, colors: [0xffffff, 0xe070ff, 0x400080], glow: 3.8, opacity: 0.95, spin: 10 }),
+      def({ kind: 'soft', mode: 'siphon', count: 34, birth: [0, 0.45], life: [0.8, 1.1], size: [0.14, 0.34], speed: [0, 0], spread: 0.7, colors: DRAIN, glow: 2.4, opacity: 0.4, endScale: 1.5 }),
+      // implosión en el objetivo
+      def({ kind: 'spark', mode: 'implode', count: 48, birth: [0, 0.55], life: [0.4, 0.8], size: [0.03, 0.11], speed: [2, 4.5], spread: 0.6, colors: DRAIN, glow: 3, opacity: 0.9, spin: 11, radius: 1.5 }),
+      def({ kind: 'shard', mode: 'implode', count: 24, birth: [0.05, 0.6], life: [0.5, 0.95], size: [0.08, 0.24], speed: [1.5, 3.5], spread: 0.6, colors: [0xc090e0, 0x6020a0, 0x100020], glow: 2, opacity: 0.8, spin: 8, radius: 1.7 }),
+      // recepción en el lanzador: runas y chispas que ascienden
+      def({ kind: 'rune', mode: 'riseFrom', count: 18, birth: [0.4, 0.9], life: [0.55, 0.95], size: [0.1, 0.24], speed: [0.3, 0.8], spread: 0.6, rise: 1.5, colors: DRAIN, glow: 2.6, opacity: 0.8, spin: -4 }),
+      def({ kind: 'spark', mode: 'riseFrom', count: 60, birth: [0.35, 0.95], life: [0.45, 0.85], size: [0.04, 0.12], speed: [0.8, 2.2], spread: 0.7, rise: 1.9, colors: [0xffffff, 0xe070ff, 0x400080], glow: 3.2, opacity: 0.95, spin: 7 }),
+      def({ kind: 'soft', mode: 'riseFrom', count: 24, birth: [0.35, 0.95], life: [0.55, 1], size: [0.15, 0.4], speed: [0.3, 0.9], spread: 0.55, rise: 1.3, colors: DRAIN, glow: 2.2, opacity: 0.3, endScale: 2 }),
     ],
-    ring: { color: 0x9020d0, radius: 2.2, at: 0.02 },
-    impactFrom: { color: 0x9020d0, radius: 1.4, at: 0.45 },
-    light: { color: 0x9020d0, intensity: 1.4 },
+    impactFrom: { color: 0xe070ff, radius: 1.3, at: 0.5 },
+    shockRings: { count: 2, stagger: 0.2, radius: 1.9, color: 0xd080ff, at: 0.45, dur: 0.35, origin: 'from' },
+    light: { color: 0xc040ff, intensity: 1.8, at: 'from' },
   },
   hex: {
     // maldición: tentáculos + marca rúnica oscura flotante con brillo magenta pulsante + ojos + runas
@@ -1532,6 +1594,59 @@ void main() {
   gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
 }`;
 
+// ── Sifones de energía (drenaje de vida) ──────────────────
+// Hebras trenzadas (TubeGeometry a lo largo de una curva CatmullRom) con
+// flujo scrolling hacia el lanzador, fresnel para núcleo brillante y
+// corte progresivo desde el objetivo en la fase de disipación.
+const SIPHON_VERTEX = `
+varying vec2 vUv;
+varying vec3 vN;
+varying vec3 vV;
+uniform float uTime;
+uniform float uPhase;
+uniform float uSway;
+uniform float uPinch;
+void main() {
+  vUv = uv;
+  vec3 p = position;
+  // se afina hacia el lanzador (uv.y=1): el filamento "se succiona"
+  p -= normal * (uv.y * uv.y) * uPinch;
+  float w = sin(uv.y * 14.0 - uTime * 4.0 + uPhase) * 0.6
+          + sin(uv.y * 27.0 + uTime * 6.5 + uPhase * 1.7) * 0.4;
+  p += normal * w * uSway * 0.02;
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  vN = normalize(normalMatrix * normal);
+  vV = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`;
+
+const SIPHON_FRAGMENT = `
+uniform vec3 uCore;
+uniform vec3 uMid;
+uniform vec3 uEdge;
+uniform float uTime;
+uniform float uScroll;
+uniform float uCut;
+uniform float uEnv;
+varying vec2 vUv;
+varying vec3 vN;
+varying vec3 vV;
+void main() {
+  float v = vUv.y;
+  // tren de pulsos que viaja objetivo → lanzador (v crece en esa dirección)
+  float flow = fract(v * 3.0 - uTime * uScroll);
+  float band = smoothstep(0.02, 0.38, flow) * (1.0 - smoothstep(0.55, 0.98, flow));
+  // la hebra se corta desde el objetivo (v≈0) hacia el lanzador al disipar
+  float cut = smoothstep(uCut - 0.05, uCut + 0.12, v);
+  if (cut <= 0.001) discard;
+  float fres = pow(clamp(1.0 - abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0), 1.5);
+  vec3 col = mix(uEdge, uMid, 0.15 + 0.85 * band);
+  col = mix(col, uCore, (1.0 - fres) * (0.6 + 0.4 * band));
+  float a = uEnv * cut * (0.30 + 0.70 * fres + 0.4 * band);
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(col * (0.8 + 1.7 * band), clamp(a, 0.0, 1.0));
+}`;
+
 type Particle = {
   birth: number;
   life: number;
@@ -1592,6 +1707,8 @@ function buildLayer(
   offsetY: number,
   arrivalT: number,
   areaPoints?: [number, number][],
+  anchorFromY?: number,
+  anchorToY?: number,
 ): Layer {
   const particles: Particle[] = [];
   const paramList: number[] = [];
@@ -1716,7 +1833,7 @@ function buildLayer(
       birth = Math.min(0.98, Math.max(0.001, birthT / durationSec));
       // origen: herida a la altura del torso (~0.6 del token), jitter chico
       ox = to[0] + (rnd() - 0.5) * 0.22;
-      oy = to[1] + offsetY + 0.55 + (rnd() - 0.5) * 0.18;
+      oy = (anchorToY ?? to[1] + 0.55) + offsetY + (rnd() - 0.5) * 0.18;
       oz = to[2] + (rnd() - 0.5) * 0.22;
       // dirección: opuesta al atacante (from→to), cono + elevación
       let ax = to[0] - from[0];
@@ -1737,7 +1854,7 @@ function buildLayer(
       const vx0 = hx * vh;
       const vz0 = hz * vh;
       // impacto: y(t) = oy + vy0 t - ½ g t² = piso → raíz positiva de la caída
-      const floorY = to[1] + offsetY + 0.02;
+      const floorY = offsetY + 0.02;
       const disc = vy0 * vy0 + 2 * g * (oy - floorY);
       const tImpact = Math.min(1.4, (vy0 + Math.sqrt(Math.max(0, disc))) / g);
       const ek = (1 - Math.exp(-k * tImpact)) / k;
@@ -1775,7 +1892,7 @@ function buildLayer(
     } else if (cfg.mode === 'rise' || cfg.mode === 'riseFrom') {
       const anchor = cfg.mode === 'riseFrom' ? from : to;
       ox = anchor[0] + flow[3] * jitterA;
-      oy = anchor[1] + offsetY;
+      oy = (cfg.mode === 'riseFrom' ? (anchorFromY ?? from[1]) : (anchorToY ?? to[1])) + offsetY;
       oz = anchor[2] + flow[5] * jitterA;
       dirX = 0; dirY = 1; dirZ = 0;
     } else if (cfg.mode === 'rain') {
@@ -1790,7 +1907,7 @@ function buildLayer(
       const r = Math.sqrt(rnd()) * cfg.spread;
       ox = to[0] + Math.cos(theta) * r;
       oz = to[2] + Math.sin(theta) * r;
-      oy = to[1] + offsetY + 0.35 + (rnd() - 0.5) * 0.7;
+      oy = (anchorToY ?? to[1] + 0.35) + offsetY + (rnd() - 0.5) * 0.7;
       dirX = from[0] - to[0]; dirY = 0.25; dirZ = from[2] - to[2];
     } else if (cfg.mode === 'chain') {
       const node = (i % 4) / 3;
@@ -1805,7 +1922,7 @@ function buildLayer(
       const uy = Math.cos(phi) * 0.5;
       const uz = Math.sin(phi) * Math.sin(theta);
       ox = to[0] + ux * cfg.radius;
-      oy = to[1] + offsetY + uy * cfg.radius;
+      oy = (anchorToY ?? to[1]) + offsetY + uy * cfg.radius;
       oz = to[2] + uz * cfg.radius;
       dirX = -ux; dirY = -uy; dirZ = -uz;
     } else if (cfg.mode === 'orbit') {
@@ -1904,7 +2021,7 @@ function buildLayer(
   if (cfg.mode === 'blood' && particles.length) {
     const B = BLD;
     const k = B.drag;
-    const floorY = to[1] + offsetY + 0.045;
+    const floorY = offsetY + 0.045;
     const mains: { x: number; z: number; yaw: number; sx: number; sy: number; birth: number; seed: number }[] = [];
     const sats: typeof mains = [];
     const rndSt = seededRandom((seed ^ 0x51ab) >>> 0);
@@ -2230,7 +2347,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       arrivalT = bulletSpeed ? Math.min(0.92, streamDist / (bulletSpeed * durationSec)) : 1;
     }
     const layers = look.layers.map((cfg, i) =>
-      buildLayer(cfg, (seed ^ Math.imul(i + 1, 40503)) >>> 0, durationSec, effect.type, effect.from, effect.to, offsetY, arrivalT, effect.areaPoints),
+      buildLayer(cfg, (seed ^ Math.imul(i + 1, 40503)) >>> 0, durationSec, effect.type, effect.from, effect.to, offsetY, arrivalT, effect.areaPoints, effect.anchorFromY, effect.anchorToY),
     );
     // ── Rayos: saltos encadenados (from→to→areaPoints) o caída del cielo ──
     const boltEnds: Array<{ ax: number; ay: number; az: number; bx: number; by: number; bz: number }> = [];
@@ -2291,7 +2408,8 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       const fillTex = getRingFillTexture();
       for (let i = 0; i < sc.count; i++) {
         const group = new THREE.Group();
-        group.position.set(effect.to[0], offsetY + 0.05, effect.to[2]);
+        const ringPos = sc.origin === 'from' ? effect.from : effect.to;
+        group.position.set(ringPos[0], offsetY + 0.05, ringPos[2]);
         const rim = new THREE.Mesh(
           new THREE.RingGeometry(0.9, 1, 80),
           new THREE.MeshBasicMaterial({ color: sc.color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
@@ -2548,6 +2666,230 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       mesh.frustumCulled = false;
       halo = { mesh, mat: mesh.material as THREE.MeshBasicMaterial };
     }
+    // ── Sifones de energía (drenaje): hebras trenzadas TubeGeometry objetivo→lanzador ──
+    let siphons: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial }[] | null = null;
+    if (look.siphons) {
+      const sc = look.siphons;
+      const strands = sc.strands ?? 3;
+      const turns = sc.turns ?? 2.4;
+      const braid = sc.braid ?? 0.07;
+      const _T = new THREE.Vector3(effect.to[0], (effect.anchorToY ?? effect.to[1] + 0.55) + offsetY, effect.to[2]);
+      const _C = new THREE.Vector3(effect.from[0], (effect.anchorFromY ?? effect.from[1] + 0.55) + offsetY, effect.from[2]);
+      const _dir = new THREE.Vector3().subVectors(_C, _T);
+      const _len = _dir.length() || 1;
+      _dir.divideScalar(_len);
+      const _up = Math.abs(_dir.y) > 0.92 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+      const _p1 = new THREE.Vector3().crossVectors(_dir, _up).normalize();
+      const _p2 = new THREE.Vector3().crossVectors(_dir, _p1).normalize();
+      const _rndS = seededRandom((seed ^ 0x51f0) >>> 0);
+      siphons = [];
+      for (let s = 0; s < strands; s++) {
+        const phase = (s / strands) * Math.PI * 2 + _rndS() * 0.6;
+        const br = braid * (s === 0 ? 0.45 : 1) * (0.85 + _rndS() * 0.3);
+        const pts: THREE.Vector3[] = [];
+        const N = 9;
+        for (let i = 0; i <= N; i++) {
+          const t = i / N;
+          const base = new THREE.Vector3().lerpVectors(_T, _C, t);
+          const arch = Math.sin(t * Math.PI) * (0.1 + _rndS() * 0.08);
+          const tw = t * turns * Math.PI * 2 + phase;
+          const ox = Math.cos(tw) * br;
+          const oz = Math.sin(tw) * br;
+          pts.push(base
+            .addScaledVector(_p1, ox)
+            .addScaledVector(_p2, oz)
+            .add(new THREE.Vector3(0, arch, 0)));
+        }
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const strandRadius = 0.026 * (s === 0 ? 1.55 : 1);
+        const geo = new THREE.TubeGeometry(curve, 42, strandRadius, 6, false);
+        const mat = new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uPhase: { value: phase },
+            uSway: { value: 1 },
+            uPinch: { value: strandRadius * 0.62 },
+            uScroll: { value: sc.scroll ?? 2.4 },
+            uCut: { value: 0 },
+            uEnv: { value: 0 },
+            uOpacity: { value: 0.9 },
+            uCore: { value: new THREE.Color(sc.core ?? 0xffd8f2) },
+            uMid: { value: new THREE.Color(sc.mid ?? 0xe040ff) },
+            uEdge: { value: new THREE.Color(sc.edge ?? 0x2a0a4a) },
+          },
+          vertexShader: SIPHON_VERTEX,
+          fragmentShader: SIPHON_FRAGMENT,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.frustumCulled = false;
+        mesh.renderOrder = 9;
+        siphons.push({ mesh, mat });
+      }
+    }
+    // ── Enredaderas 3D (vines): tallos TubeGeometry que brotan en espiral ──
+    type VineRt = {
+      mesh: THREE.Mesh;
+      mat: THREE.MeshStandardMaterial;
+      uni: { uTime: { value: number }; uPhase: { value: number }; uSway: { value: number } };
+      indexCount: number;
+      delay: number;
+      growDur: number;
+      retractAt: number;
+      retractDur: number;
+      swayBase: number;
+    };
+    let vineTendrils: VineRt[] | null = null;
+    let vineSpikes: THREE.InstancedMesh | null = null;
+    if (look.vineTendrils) {
+      const vc = look.vineTendrils;
+      const count = vc.count ?? 8;
+      const height = vc.height ?? 1.4;
+      const baseR = vc.baseRadius ?? 0.05;
+      const turns = vc.turns ?? 1.5;
+      const growTime = vc.growTime ?? 0.6;
+      const stagger = vc.stagger ?? 0.1;
+      const swayK = vc.sway ?? 1;
+      const _rndV = seededRandom((seed ^ 0x7a11) >>> 0);
+      const floorY = offsetY + 0.02;
+      vineTendrils = [];
+      const spikeMats: THREE.Matrix4[] = [];
+      const spikeCols: THREE.Color[] = [];
+      const _spikeQ = new THREE.Quaternion();
+      const _spikeUp = new THREE.Vector3(0, 1, 0);
+      const _tan = new THREE.Vector3();
+      const _pos = new THREE.Vector3();
+      const _scl = new THREE.Vector3();
+      const _m4v = new THREE.Matrix4();
+      for (let vi = 0; vi < count; vi++) {
+        const a0 = (vi / count) * Math.PI * 2 + _rndV() * 0.7;
+        const rb = 0.5 + _rndV() * 0.35;
+        const h = height * (0.82 + _rndV() * 0.38);
+        const vTurns = turns * (0.75 + _rndV() * 0.6);
+        const dirSign = vi % 2 === 0 ? 1 : -1;
+        const wobSeed = _rndV() * 6.28;
+        const pts: THREE.Vector3[] = [];
+        const K = 11;
+        for (let k = 0; k <= K; k++) {
+          const t = k / K;
+          const ang = a0 + t * vTurns * Math.PI * 2 * dirSign;
+          const r = rb * (1.02 - 0.42 * t) + Math.sin(t * 9 + wobSeed) * 0.06;
+          const y = floorY + t * h + Math.sin(t * 5 + wobSeed * 2) * 0.05;
+          pts.push(new THREE.Vector3(
+            effect.to[0] + Math.cos(ang) * r,
+            y,
+            effect.to[2] + Math.sin(ang) * r,
+          ));
+        }
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const geo = new THREE.TubeGeometry(curve, 56, baseR * (0.75 + _rndV() * 0.5), 7, false);
+        // aAxis = (punto del eje, t): taper radial + sway en el shader sin necesitar uv
+        const axis = new Float32Array(geo.attributes.position.count * 4);
+        const uvAttr = geo.attributes.uv as THREE.BufferAttribute;
+        const posAttr = geo.attributes.position as THREE.BufferAttribute;
+        const colAttr = new Float32Array(posAttr.count * 3);
+        const cBark = new THREE.Color(0x241608);
+        const cBark2 = new THREE.Color(0x3d2c12);
+        const cLeaf = new THREE.Color(0x16301a);
+        const cMoss = new THREE.Color(0x2e5c26);
+        const cTmp = new THREE.Color();
+        for (let vi2 = 0; vi2 < posAttr.count; vi2++) {
+          const tv = Math.min(1, Math.max(0, uvAttr.getY(vi2)));
+          const ap = curve.getPoint(tv);
+          axis[vi2 * 4] = ap.x;
+          axis[vi2 * 4 + 1] = ap.y;
+          axis[vi2 * 4 + 2] = ap.z;
+          axis[vi2 * 4 + 3] = tv;
+          // color por altura: corteza marrón → verde bosque → musgo en la punta
+          if (tv < 0.3) cTmp.copy(cBark).lerp(cBark2, tv / 0.3);
+          else if (tv < 0.75) cTmp.copy(cBark2).lerp(cLeaf, (tv - 0.3) / 0.45);
+          else cTmp.copy(cLeaf).lerp(cMoss, (tv - 0.75) / 0.25);
+          const shade = 0.85 + ((vi2 * 31) % 30) / 100;
+          colAttr[vi2 * 3] = cTmp.r * shade;
+          colAttr[vi2 * 3 + 1] = cTmp.g * shade;
+          colAttr[vi2 * 3 + 2] = cTmp.b * shade;
+        }
+        geo.setAttribute('aAxis', new THREE.BufferAttribute(axis, 4));
+        geo.setAttribute('color', new THREE.BufferAttribute(colAttr, 3));
+        const phase = _rndV() * 6.28;
+        const swayBase = swayK * (0.7 + _rndV() * 0.6);
+        const uni = {
+          uTime: { value: 0 },
+          uPhase: { value: phase },
+          uSway: { value: swayBase },
+        };
+        const mat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.94,
+          metalness: 0,
+          bumpMap: getFiberTexture(),
+          bumpScale: 0.35,
+          transparent: true,
+          opacity: 1,
+          side: THREE.DoubleSide,
+        });
+        mat.onBeforeCompile = (shader) => {
+          Object.assign(shader.uniforms, uni);
+          shader.vertexShader = 'attribute vec4 aAxis;\nuniform float uTime;\nuniform float uPhase;\nuniform float uSway;\n' + shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            `vec3 transformed = vec3( position );
+            {
+              float tv = aAxis.w;
+              float taperK = mix(1.0, 0.28, tv);
+              float swayW = sin(tv * 6.0 + uTime * 1.6 + uPhase) * 0.6
+                          + sin(tv * 13.0 - uTime * 2.3 + uPhase * 1.7) * 0.4;
+              transformed = aAxis.xyz + (position - aAxis.xyz) * taperK
+                          + objectNormal * swayW * uSway * 0.045 * smoothstep(0.05, 0.7, tv);
+            }`,
+          );
+        };
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.frustumCulled = false;
+        const growDur = growTime * (0.8 + _rndV() * 0.4);
+        const delay = vi * stagger + _rndV() * stagger * 0.5;
+        const retractAt = durationSec * 0.74 + vi * 0.015;
+        vineTendrils.push({
+          mesh, mat, uni,
+          indexCount: (geo.index ? geo.index.count : posAttr.count),
+          delay, growDur, retractAt,
+          retractDur: Math.max(0.2, durationSec * 0.22),
+          swayBase,
+        });
+        // espinas a lo largo del tallo (acopladas a la curva)
+        const nSpikes = 6 + Math.floor(_rndV() * 3);
+        for (let si = 0; si < nSpikes; si++) {
+          const st = 0.18 + (si / nSpikes) * 0.72 + _rndV() * 0.05;
+          curve.getPoint(st, _pos);
+          curve.getTangent(st, _tan).normalize();
+          _spikeQ.setFromUnitVectors(_spikeUp, _tan);
+          const side = _rndV() * 6.28;
+          _pos.x += Math.cos(side) * baseR * 1.4;
+          _pos.z += Math.sin(side) * baseR * 1.4;
+          _scl.setScalar(0.7 + _rndV() * 0.7);
+          _m4v.compose(_pos, _spikeQ, _scl);
+          spikeMats.push(_m4v.clone());
+          spikeCols.push(cTmp.set(vi % 3 === 0 ? 0x0e1c0c : vi % 3 === 1 ? 0x1d3a1a : 0x0a1208).clone());
+        }
+      }
+      if (spikeMats.length) {
+        vineSpikes = new THREE.InstancedMesh(
+          new THREE.ConeGeometry(0.022, 0.1, 5),
+          new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, transparent: true, opacity: 0 }),
+          spikeMats.length,
+        );
+        spikeMats.forEach((m, i) => {
+          vineSpikes!.setMatrixAt(i, m);
+          vineSpikes!.setColorAt(i, spikeCols[i]);
+        });
+        vineSpikes.instanceMatrix.needsUpdate = true;
+        if (vineSpikes.instanceColor) vineSpikes.instanceColor.needsUpdate = true;
+        vineSpikes.frustumCulled = false;
+      }
+    }
     const rock = look.rock
       ? new THREE.Mesh(
           new THREE.IcosahedronGeometry(0.26, 1),
@@ -2559,7 +2901,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       : null;
     const light = look.light ? new THREE.PointLight(look.light.color, look.light.intensity, 7, 2) : null;
     if (light) light.position.set(effect.to[0], effect.to[1] + offsetY + 0.45, effect.to[2]);
-    return { layers, bolts, boltEnds, shockRings, ring, impactFrom, decalFill, decalRim, shadowMesh, shadowLayers, rock, light, arrivalT, frost, frostPatches, column, glyphs, contractRings, halo };
+    return { layers, bolts, boltEnds, shockRings, ring, impactFrom, decalFill, decalRim, shadowMesh, shadowLayers, rock, light, arrivalT, frost, frostPatches, column, glyphs, contractRings, halo, siphons, vineTendrils, vineSpikes };
   }, [effect.id, effect.type, effect.from, effect.to, effect.areaPoints, durationSec, look, offsetY]);
 
   useEffect(
@@ -2619,6 +2961,16 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       }
       engine.halo?.mesh.geometry.dispose();
       (engine.halo?.mat as THREE.Material | undefined)?.dispose();
+      for (const s of engine.siphons ?? []) {
+        s.mesh.geometry.dispose();
+        s.mat.dispose();
+      }
+      for (const v of engine.vineTendrils ?? []) {
+        v.mesh.geometry.dispose();
+        v.mat.dispose();
+      }
+      engine.vineSpikes?.geometry.dispose();
+      (engine.vineSpikes?.material as THREE.Material | undefined)?.dispose();
     },
     [engine],
   );
@@ -2727,8 +3079,9 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
           const fan = 1 - u;
           x = effect.to[0] + (effect.from[0] - effect.to[0]) * u + (p.ox - effect.to[0]) * fan + p.rx * wob + p.ux * wob2;
           z = effect.to[2] + (effect.from[2] - effect.to[2]) * u + (p.oz - effect.to[2]) * fan + p.rz * wob + p.uz * wob2;
-          y = effect.to[1] + offsetY + 0.35 + Math.sin(u * Math.PI) * 0.35 +
-            (p.oy - effect.to[1] - offsetY - 0.35) * fan + p.ry * wob + p.uy * wob2;
+          const sy = effect.anchorToY ?? (effect.to[1] + offsetY + 0.35);
+          y = sy + Math.sin(u * Math.PI) * 0.35 +
+            (p.oy - sy) * fan + p.ry * wob + p.uy * wob2;
         } else if (cfg.mode === 'chain') {
           x = p.ox + p.rx * wob + p.ux * wob2;
           y = p.oy + p.ry * wob + p.uy * wob2;
@@ -2749,7 +3102,8 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
           const vz = (p.oz - effect.to[2]) * k;
           x = effect.to[0] + vx * cs - vz * sn + p.rx * wob;
           z = effect.to[2] + vx * sn + vz * cs + p.rz * wob;
-          y = effect.to[1] + offsetY + (p.oy - effect.to[1] - offsetY) * k;
+          const iy = effect.anchorToY ?? effect.to[1];
+          y = iy + offsetY + (p.oy - iy - offsetY) * k;
         } else if (cfg.mode === 'spiralIn') {
           // absorción: espiral hacia el centro, acelera y se achica
           const u = Math.min(1, a);
@@ -3030,8 +3384,8 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
         const age = tSec - bolt.delay;
         const u = age / bolt.life;
         const active = age >= 0 && u <= 1;
-        // regenerar la forma cada ~50ms con nueva semilla
-        const gen = Math.floor(age * 20);
+        // regenerar la forma cada ~90ms con nueva semilla (más lento, menos nervioso)
+        const gen = Math.floor(age * 11);
         if (active && gen !== bolt.lastGen) {
           bolt.lastGen = gen;
           const baseSeed = (effect.id ^ Math.imul(bi + 1, 747796405) ^ Math.imul(gen + 1, 2891336453)) >>> 0;
@@ -3093,8 +3447,8 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
           const env = active
             ? Math.min(1, age / 0.015) * (u > 0.72 ? Math.max(0, (1 - u) / 0.28) : 1)
             : 0;
-          const flicker = 0.55 + 0.45 * Math.abs(Math.sin(tSec * 43 + r * 2.3 + bi));
-          const drop = ((Math.sin(tSec * 97 + bi * 31 + r * 7) * 43758.5453) % 1 + 1) % 1 < 0.1 ? 0.3 : 1;
+          const flicker = 0.55 + 0.45 * Math.abs(Math.sin(tSec * 28 + r * 2.3 + bi));
+          const drop = ((Math.sin(tSec * 55 + bi * 31 + r * 7) * 43758.5453) % 1 + 1) % 1 < 0.1 ? 0.3 : 1;
           ribbon.core.opacity = env * flicker * drop * bolt.dim * (isBranch ? 0.65 : 0.95);
           ribbon.glow.opacity = env * flicker * drop * bolt.dim * (isBranch ? 0.22 : 0.4);
         }
@@ -3144,6 +3498,45 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       engine.rock.rotation.set(t * 7, t * 11, t * 5);
     }
 
+    // ── Sifones de energía: ataque rápido, canalización sostenida, corte desde el objetivo ──
+    if (engine.siphons) {
+      const attack = Math.min(1, tSec / 0.12);
+      const dissStart = durationSec * 0.72;
+      const dissU = tSec > dissStart ? Math.min(1, (tSec - dissStart) / Math.max(0.01, durationSec * 0.26)) : 0;
+      const env = attack * (1 - dissU * 0.85);
+      const cutU = dissU * 0.92;
+      for (const s of engine.siphons) {
+        s.mat.uniforms.uTime.value = tSec;
+        s.mat.uniforms.uEnv.value = env;
+        s.mat.uniforms.uCut.value = cutU;
+      }
+    }
+    // ── Enredaderas: crecimiento escalonado desde el suelo, vaivén orgánico, retracción ──
+    if (engine.vineTendrils) {
+      let minGrow = 1;
+      for (const v of engine.vineTendrils) {
+        const g1 = Math.min(1, Math.max(0, (tSec - v.delay) / Math.max(0.01, v.growDur)));
+        const g2 = Math.min(1, Math.max(0, (tSec - v.retractAt) / v.retractDur));
+        const g = g1 * (1 - g2);
+        if (g < minGrow) minGrow = g;
+        v.mesh.geometry.setDrawRange(0, Math.floor(v.indexCount * Math.max(0, g)));
+        v.mesh.visible = g > 0.002;
+        // fade final orgánico
+        const outK = Math.max(0, Math.min(1, (durationSec - tSec) / 0.4));
+        v.mat.opacity = Math.min(1, outK * 1.4);
+        v.uni.uTime.value = tSec;
+        // respiración: la amplitud del vaivén pulsa lento (se sienten apretando)
+        v.uni.uSway.value = v.swayBase * (0.7 + 0.3 * Math.sin(tSec * 2.1 + v.uni.uPhase.value * 2));
+      }
+      const fadeK = Math.min(1, Math.max(0, (durationSec - tSec) / 0.4));
+      if (engine.vineSpikes) {
+        // las espinas emergen cuando las enredaderas ya crecieron y se van con la retracción
+        const spikeK = Math.min(1, Math.max(0, (minGrow - 0.45) / 0.35)) * fadeK;
+        (engine.vineSpikes.material as THREE.MeshStandardMaterial).opacity = spikeK;
+        engine.vineSpikes.visible = spikeK > 0.01;
+      }
+    }
+
     if (engine.light && look.light) {
       const fireLike = effect.type === 'fire' || effect.type === 'flamethrower' || effect.type === 'meteor' || effect.type === 'torch';
       const flick = fireLike
@@ -3157,6 +3550,9 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
         const lx = effect.from[0] + (effect.to[0] - effect.from[0]) * k;
         const lz = effect.from[2] + (effect.to[2] - effect.from[2]) * k;
         engine.light.position.set(lx + j, effect.from[1] + offsetY + 0.45, lz + j * 0.6);
+      } else if (look.light.at === 'from') {
+        // luz anclada al lanzador (drenaje de vida)
+        engine.light.position.set(effect.from[0] + j, (effect.anchorFromY ?? effect.from[1] + 0.55) + offsetY, effect.from[2] + j * 0.6);
       } else {
         engine.light.position.set(pose.position[0] + j, pose.position[1] + 0.45, pose.position[2] + j * 0.6);
       }
@@ -3195,6 +3591,9 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       {engine.column && <primitive object={engine.column.group} />}
       {engine.glyphs.map((g, i) => <primitive key={`g${i}`} object={g.mesh} />)}
       {engine.contractRings.map((cr, i) => <primitive key={`c${i}`} object={cr.mesh} />)}
+      {engine.siphons?.map((s, i) => <primitive key={`sy${i}`} object={s.mesh} />)}
+      {engine.vineTendrils?.map((v, i) => <primitive key={`vt${i}`} object={v.mesh} />)}
+      {engine.vineSpikes && <primitive object={engine.vineSpikes} />}
       {engine.rock && <primitive object={engine.rock} />}
       {engine.light && <primitive object={engine.light} />}
     </>
