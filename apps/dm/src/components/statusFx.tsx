@@ -1899,3 +1899,503 @@ export function PetrifyDebris({
     </instancedMesh>
   );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Estados de mente: ciego, concentrando, silenciado, encantado.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Ciego: velo de bruma oscura + banda etérea en los ojos + motas de ceniza. */
+
+/** Banda etérea irregular alrededor de los ojos: tubo sobre círculo con radio
+ *  ruidoso + shader con segmentos que aparecen/desaparecen al hacer scroll. */
+function BlindBand({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const geo = useMemo(() => {
+    const R = bounds.radius * 1.25;
+    const y = bounds.headY * 0.96;
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      const wob = 1 + 0.07 * Math.sin(a * 3 + 1.3) + 0.05 * Math.sin(a * 7 + 0.4) + 0.03 * Math.sin(a * 11);
+      pts.push(new THREE.Vector3(Math.cos(a) * R * wob, y + Math.sin(a * 5) * 0.01 * scale, Math.sin(a) * R * wob));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts, true);
+    return new THREE.TubeGeometry(curve, 96, 0.006 * scale, 6, true);
+  }, [bounds.radius, bounds.headY, scale]);
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      float bhash(float n) { return fract(sin(n) * 43758.5453); }
+      void main() {
+        // segmentos luminosos que viajan por la venda y parpadean orgánicamente
+        float seg = 0.5 + 0.5 * sin(vUv.x * 40.0 - uTime * 1.6);
+        float gate = smoothstep(0.15, 0.75, bhash(floor(vUv.x * 18.0) + floor(uTime * 0.8)));
+        float across = sin(vUv.y * 3.14159);
+        float a = across * (0.25 + 0.55 * seg * seg) * gate;
+        gl_FragColor = vec4(vec3(0.75, 0.78, 0.85) * (0.7 + 0.6 * seg), a * 0.5);
+      }
+    `,
+  }), []);
+  useEffect(() => () => { geo.dispose(); mat.dispose(); }, [geo, mat]);
+  useFrame(({ clock }) => { mat.uniforms.uTime.value = clock.elapsedTime; });
+  return <mesh geometry={geo} material={mat} renderOrder={56} />;
+}
+
+export function BlindFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const headY = bounds.headY;
+  return (
+    <group>
+      {/* velo de bruma: 3 capas de humo denso orbitando la cabeza */}
+      <AmbientPoints
+        count={22}
+        scale={scale}
+        radius={0.5}
+        baseY={headY - 0.22 * scale}
+        height={0.42 * scale}
+        dir={1}
+        rate={0.06}
+        sway={0.12}
+        turb={1.4}
+        orbit={0.22}
+        size={0.6}
+        sizeJitter={0.9}
+        colors={[0x0d0f12, 0x232830, 0x0a0b0e]}
+        opacity={0.5}
+        map="smoke"
+        renderOrder={55}
+      />
+      <AmbientPoints
+        count={14}
+        scale={scale}
+        radius={0.36}
+        baseY={headY + 0.02 * scale}
+        height={0.3 * scale}
+        dir={1}
+        rate={0.09}
+        sway={0.1}
+        turb={1.8}
+        orbit={-0.3}
+        size={0.45}
+        sizeJitter={0.8}
+        colors={[0x14171c, 0x2c313a, 0x0e1013]}
+        opacity={0.42}
+        map="smoke"
+        renderOrder={55}
+      />
+      {/* motas de ceniza cayendo del velo al cuerpo */}
+      <AmbientPoints
+        count={10}
+        scale={scale}
+        radius={0.42}
+        baseY={headY - 0.05 * scale}
+        height={headY * 0.7}
+        dir={-1}
+        rate={0.12}
+        sway={0.2}
+        turb={2.5}
+        size={0.035}
+        colors={[0x4a4f58, 0x2a2e35, 0x6a7078]}
+        opacity={0.6}
+        twinkle={0.4}
+      />
+      <BlindBand scale={scale} bounds={bounds} />
+    </group>
+  );
+}
+
+/** Concentrando: anillo rúnico + espiral de energía mental + halo respirante. */
+export function FocusFx({ scale, bounds, topY }: { scale: number; bounds: TokenBounds; topY: number }) {
+  const haloRef = useRef<THREE.Mesh>(null);
+  const haloMat = useRef<THREE.MeshBasicMaterial>(null);
+  const lightRef = useRef<THREE.PointLight>(null);
+  const runeMat = useMemo(() => new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vec2 c = vUv - 0.5;
+        float r = length(c) * 2.0;
+        float ang = atan(c.y, c.x);
+        if (r > 1.0) discard;
+        float rot = uTime * 0.12;
+        // anillos finos concéntricos
+        float rings = 0.0;
+        rings += smoothstep(0.03, 0.0, abs(r - 0.97));
+        rings += smoothstep(0.025, 0.0, abs(r - 0.82)) * 0.8;
+        rings += smoothstep(0.02, 0.0, abs(r - 0.6)) * 0.6;
+        rings += smoothstep(0.015, 0.0, abs(r - 0.38)) * 0.5;
+        // ticks radiales girando (geometría sagrada)
+        float ticks = step(0.82, fract(ang / 6.2831 * 36.0 + rot * 2.2)) * step(fract(ang / 6.2831 * 36.0 + rot * 2.2), 0.86);
+        float tickR = smoothstep(0.1, 0.0, abs(r - 0.7)) + smoothstep(0.1, 0.0, abs(r - 0.45));
+        // runas internas: segmentos cortos rotando lento
+        float runes = step(0.55, fract(ang / 6.2831 * 12.0 - rot * 1.4)) * step(fract(ang / 6.2831 * 12.0 - rot * 1.4), 0.8);
+        float runeR = smoothstep(0.16, 0.0, abs(r - 0.24));
+        float breathe = 0.75 + 0.25 * sin(uTime * 1.6);
+        float a = (rings + ticks * tickR * 0.7 + runes * runeR * 0.5) * breathe;
+        vec3 col = mix(vec3(0.25, 0.65, 1.0), vec3(0.85, 0.95, 1.0), rings * 0.6 + runes * 0.4);
+        gl_FragColor = vec4(col * (0.8 + 0.8 * a), a * 0.55);
+      }
+    `,
+  }), []);
+  useEffect(() => () => runeMat.dispose(), [runeMat]);
+  const haloGeo = useMemo(() => new THREE.TorusGeometry(bounds.radius * 1.05, 0.006 * scale, 6, 48), [bounds.radius, scale]);
+  useEffect(() => () => haloGeo.dispose(), [haloGeo]);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    runeMat.uniforms.uTime.value = t;
+    if (haloRef.current) haloRef.current.rotation.z = t * 0.4;
+    // respiración profunda: halo y luz pulsan en fase lenta
+    const b = 0.7 + 0.3 * Math.sin(t * 1.4);
+    if (haloMat.current) haloMat.current.opacity = 0.22 * b + 0.1;
+    if (lightRef.current) lightRef.current.intensity = 0.9 * b;
+  });
+  return (
+    <group>
+      {/* anillo rúnico en el suelo */}
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, 0.015, 0]}
+        scale={bounds.radius * 1.15}
+        renderOrder={54}
+      >
+        <circleGeometry args={[1, 64]} />
+        <primitive object={runeMat} attach="material" />
+      </mesh>
+      {/* flujo ascendente en espiral: capa exterior lenta + núcleo brillante */}
+      <AmbientPoints
+        count={30}
+        scale={scale}
+        radius={0.55}
+        baseY={0.04 * scale}
+        height={topY * 0.95}
+        dir={1}
+        rate={0.09}
+        sway={0.1}
+        turb={1.6}
+        orbit={0.9}
+        size={0.045}
+        colors={[0x1a4fd6, 0x22b8ff, 0xffffff]}
+        opacity={0.85}
+        additive
+        twinkle={0.4}
+      />
+      <AmbientPoints
+        count={16}
+        scale={scale}
+        radius={0.3}
+        baseY={topY * 0.15}
+        height={topY * 0.8}
+        dir={1}
+        rate={0.14}
+        sway={0.06}
+        turb={2}
+        orbit={1.5}
+        size={0.03}
+        colors={[0x3fa9ff, 0xbfeaff, 0xffffff]}
+        opacity={0.9}
+        additive
+        twinkle={0.6}
+      />
+      {/* halo de enfoque alrededor de la cabeza */}
+      <mesh ref={haloRef} geometry={haloGeo} position={[0, bounds.headY + 0.04 * scale, 0]} renderOrder={56}>
+        <meshBasicMaterial ref={haloMat} color="#9fdcff" transparent opacity={0.3} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+      <pointLight ref={lightRef} color="#55bbff" position={[0, bounds.headY, 0]} distance={2.4 * scale} decay={2} intensity={0.9} />
+    </group>
+  );
+}
+
+/** Silenciado: ondas que se frenan contra una barrera + domo fresnel + polvo estático. */
+function MuteDome({ scale, bounds, domeMatRef }: { scale: number; bounds: TokenBounds; domeMatRef: { current: THREE.ShaderMaterial | null } }) {
+  const geo = useMemo(() => new THREE.SphereGeometry(bounds.radius * 1.15, 20, 14), [bounds.radius]);
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.BackSide,
+    uniforms: { uFlash: { value: 0 } },
+    vertexShader: `
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        vN = normalize(normalMatrix * normal);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform float uFlash;
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        float fres = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2);
+        float a = fres * (0.03 + uFlash * 0.4);
+        gl_FragColor = vec4(vec3(0.75, 0.8, 0.9) * (0.6 + uFlash), a);
+      }
+    `,
+  }), []);
+  useEffect(() => {
+    domeMatRef.current = mat;
+    return () => { geo.dispose(); mat.dispose(); if (domeMatRef.current === mat) domeMatRef.current = null; };
+  }, [geo, mat, domeMatRef]);
+  return (
+    <mesh
+      geometry={geo}
+      material={mat}
+      position={[0, bounds.headY + 0.05 * scale, 0]}
+      renderOrder={55}
+    />
+  );
+}
+
+function MuteWaves({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const ringsRef = useRef<(THREE.Mesh | null)[]>([]);
+  const matsRef = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
+  const domeMatRef = useRef<THREE.ShaderMaterial | null>(null);
+  const Rmax = bounds.radius * 1.25 + 0.15 * scale;
+  const geo = useMemo(() => new THREE.RingGeometry(0.86, 1, 48), []);
+  useEffect(() => () => geo.dispose(), [geo]);
+  const waves = useMemo(() => [0, 1, 2].map((i) => ({ off: i * 0.55, T: 1.7 })), []);
+  const ease = (x: number) => 1 - Math.pow(1 - x, 3);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    let flash = 0;
+    waves.forEach((w, i) => {
+      const u = ((t + w.off) % w.T) / w.T;
+      const mesh = ringsRef.current[i];
+      const mat = matsRef.current[i];
+      if (!mesh || !mat) return;
+      // expansión rápida que se frena contra la barrera (~62% del ciclo)
+      const reach = Math.min(u / 0.62, 1);
+      const r = Rmax * ease(reach);
+      // aparece, tiembla al frenarse y se corta bruscamente
+      const stall = u > 0.62 ? (u - 0.62) / 0.13 : 0;
+      const jitter = stall > 0 ? Math.sin(t * 42 + i * 9) * 0.06 * stall : 0;
+      mesh.scale.set(r * (1 + jitter), r * (1 - jitter * 0.5), 1);
+      const env = Math.min(u / 0.12, 1) * (1 - smooth01(stall));
+      mat.opacity = env * (0.5 + 0.2 * Math.sin(t * 30 + i));
+      if (stall > 0.4) flash = Math.max(flash, (stall - 0.4) * 2);
+    });
+    if (domeMatRef.current) domeMatRef.current.uniforms.uFlash.value = Math.min(flash, 1) * 0.8;
+  });
+  return (
+    <group>
+      <MuteDome scale={scale} bounds={bounds} domeMatRef={domeMatRef} />
+      {waves.map((_, i) => (
+        <mesh
+          key={i}
+          ref={(el) => { ringsRef.current[i] = el; }}
+          geometry={geo}
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, bounds.headY + 0.02 * scale, 0]}
+          renderOrder={56}
+        >
+          <meshBasicMaterial
+            ref={(el) => { matsRef.current[i] = el; }}
+            color="#c9d2e2"
+            transparent
+            opacity={0}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+function smooth01(x: number) { return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); }
+
+export function SilencedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  return (
+    <group>
+      <MuteWaves scale={scale} bounds={bounds} />
+      {/* polvo estático plateado suspendido en el cuello/cabeza */}
+      <AmbientPoints
+        count={16}
+        scale={scale}
+        radius={0.35}
+        baseY={bounds.headY - 0.15 * scale}
+        height={0.3 * scale}
+        dir={1}
+        rate={0.05}
+        sway={0.03}
+        turb={0.6}
+        orbit={0.15}
+        size={0.03}
+        colors={[0xb9c2cf, 0x77808e, 0xe4e9f2]}
+        opacity={0.55}
+        twinkle={0.7}
+      />
+    </group>
+  );
+}
+
+/** Encantado: filamentos de feromonas + cristales corazón + aura rosada. */
+function PheromoneFilaments({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const groupRef = useRef<THREE.Group>(null);
+  const { geoA, geoB, matA, matB } = useMemo(() => {
+    const mk = (phase: number) => {
+      const pts: THREE.Vector3[] = [];
+      const turns = 1.6;
+      for (let i = 0; i <= 40; i++) {
+        const t = i / 40;
+        const y = 0.05 + (bounds.headY - 0.1 * scale - 0.05) * t;
+        const a = phase + t * turns * Math.PI * 2;
+        const r = bounds.radius * (1.25 - 0.45 * t);
+        pts.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const geo = new THREE.TubeGeometry(curve, 64, 0.005 * scale, 6, false);
+      const mat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: { uTime: { value: 0 } },
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          varying vec2 vUv;
+          void main() {
+            float flow = 0.5 + 0.5 * sin(vUv.x * 26.0 - uTime * 1.8);
+            float across = sin(vUv.y * 3.14159);
+            float a = across * (0.3 + 0.5 * flow * flow);
+            vec3 col = mix(vec3(1.0, 0.45, 0.85), vec3(1.0, 0.9, 0.97), vUv.x);
+            gl_FragColor = vec4(col * (0.7 + 0.7 * flow), a * 0.6);
+          }
+        `,
+      });
+      return { geo, mat };
+    };
+    const a = mk(0);
+    const b = mk(Math.PI);
+    return { geoA: a.geo, geoB: b.geo, matA: a.mat, matB: b.mat };
+  }, [bounds.radius, bounds.headY, scale]); // bounds: recrear si cambia el token
+  useEffect(() => () => {
+    geoA.dispose(); geoB.dispose(); matA.dispose(); matB.dispose();
+  }, [geoA, geoB, matA, matB]);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    matA.uniforms.uTime.value = t;
+    matB.uniforms.uTime.value = t;
+    if (groupRef.current) groupRef.current.rotation.y = Math.sin(t * 0.4) * 0.15;
+  });
+  return (
+    <group ref={groupRef}>
+      <mesh geometry={geoA} material={matA} renderOrder={56} />
+      <mesh geometry={geoB} material={matB} renderOrder={56} />
+    </group>
+  );
+}
+
+function HeartCrystals({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const refs = useRef<(THREE.Mesh | null)[]>([]);
+  const geo = useMemo(() => new THREE.OctahedronGeometry(0.032 * scale, 0), [scale]);
+  const mat = useMemo(() => new THREE.MeshStandardMaterial({
+    color: '#7a2050', emissive: '#ff9ecf', emissiveIntensity: 1.8, roughness: 0.25, metalness: 0.3,
+  }), []);
+  useEffect(() => () => { geo.dispose(); mat.dispose(); }, [geo, mat]);
+  const N = 5;
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    for (let i = 0; i < N; i++) {
+      const m = refs.current[i];
+      if (!m) continue;
+      const cyc = (t * 0.22 + i * 0.37) % 1;
+      const a = i * 1.9 + t * 0.5;
+      const r = bounds.radius * (0.7 + 0.4 * Math.sin(i * 3.3));
+      m.position.set(
+        Math.cos(a) * r + Math.sin(cyc * Math.PI * 3 + i) * 0.06 * scale,
+        bounds.headY - 0.15 * scale + cyc * 0.55 * scale,
+        Math.sin(a) * r,
+      );
+      const s = Math.sin(Math.PI * cyc);
+      m.scale.setScalar(Math.max(s, 0.001));
+      m.rotation.y = t * 1.5 + i;
+      m.rotation.x = 0.4 + i * 0.3;
+    }
+  });
+  return (
+    <group>
+      {Array.from({ length: N }, (_, i) => (
+        <mesh key={i} ref={(el) => { refs.current[i] = el; }} geometry={geo} material={mat} renderOrder={57} />
+      ))}
+    </group>
+  );
+}
+
+export function CharmedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
+  const ringRef = useRef<THREE.Mesh>(null);
+  const ringMat = useRef<THREE.MeshBasicMaterial>(null);
+  const lightRef = useRef<THREE.PointLight>(null);
+  const ringGeo = useMemo(() => new THREE.RingGeometry(0.75, 1, 40), []);
+  useEffect(() => () => ringGeo.dispose(), [ringGeo]);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    const b = 0.6 + 0.4 * Math.sin(t * 1.1);
+    if (ringMat.current) ringMat.current.opacity = 0.16 * b + 0.06;
+    if (lightRef.current) lightRef.current.intensity = 0.7 * b;
+    if (ringRef.current) ringRef.current.rotation.z = t * 0.25;
+  });
+  return (
+    <group>
+      <PheromoneFilaments scale={scale} bounds={bounds} />
+      <HeartCrystals scale={scale} bounds={bounds} />
+      {/* aura rosada difusa en la base */}
+      <mesh ref={ringRef} geometry={ringGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]} scale={bounds.radius * 1.3} renderOrder={54}>
+        <meshBasicMaterial ref={ringMat} color="#ff7ad9" transparent opacity={0.2} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+      {/* estela de polvo rosado brillante */}
+      <AmbientPoints
+        count={18}
+        scale={scale}
+        radius={0.45}
+        baseY={bounds.headY - 0.1 * scale}
+        height={0.4 * scale}
+        dir={1}
+        rate={0.2}
+        sway={0.14}
+        turb={2}
+        orbit={0.8}
+        size={0.04}
+        colors={[0xff9ecf, 0xffc4e2, 0xfff0f7]}
+        opacity={0.7}
+        additive
+        twinkle={0.5}
+      />
+      <pointLight ref={lightRef} color="#ff8ecf" position={[0, bounds.headY + 0.1 * scale, 0]} distance={2.2 * scale} decay={2} intensity={0.7} />
+    </group>
+  );
+}

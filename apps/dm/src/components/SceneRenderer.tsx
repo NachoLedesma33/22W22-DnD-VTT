@@ -22,6 +22,10 @@ import {
   ProneFx,
   RestrainedFx,
   PetrifiedFx,
+  BlindFx,
+  FocusFx,
+  SilencedFx,
+  CharmedFx,
   type TokenBounds,
 } from './statusFx';
 import { extendGltfLoader } from '@/lib/gltf';
@@ -1132,73 +1136,13 @@ function StatusIconMarkers({
 
 function StatusEffects({ statuses, tokenScale, topY, bounds, ghosted = false }: { statuses: string[]; tokenScale: number; topY: number; bounds: TokenBounds; ghosted?: boolean }) {
   const s = tokenScale;
-  const auraLayers = [
-    { color: '#3b82f6', count: 16, size: 0.05, vy: 0.5, life: 0.5 },
-    { color: '#bfdbfe', count: 12, size: 0.035, vy: 0.75, life: 0.38 },
-    { color: '#ffffff', count: 8, size: 0.025, vy: 1.0, life: 0.28 },
-  ] as const;
   return (
     <group>
       {statuses.includes('bleeding') && <BleedingFx scale={s} topY={topY} />}
       {statuses.includes('burning') && <BurningFx scale={s} topY={topY} />}
       {statuses.includes('poisoned') && <PoisonedFx scale={s} topY={topY} />}
-      {statuses.includes('concentrating') &&
-        auraLayers.map((L) => (
-          <ParticleField
-            key={L.color}
-            count={L.count}
-            color={L.color}
-            size={L.size}
-            scale={s}
-            additive
-            spawn={(p, _t, scale) => {
-              const a = Math.random() * Math.PI * 2;
-              const r = Math.random() * 0.5 * scale;
-              p.x = Math.cos(a) * r;
-              p.z = Math.sin(a) * r;
-              p.y = 0.05 * scale + Math.random() * 0.55 * scale;
-              p.vx = (Math.random() - 0.5) * 0.15;
-              p.vy = L.vy * scale + Math.random() * 0.15 * scale;
-              p.vz = (Math.random() - 0.5) * 0.15;
-              p.maxLife = L.life * (0.75 + Math.random() * 0.5);
-              p.sizeMul = 0.7 + Math.random() * 0.6;
-            }}
-            step={(p, dt, t, _s) => {
-              const a = Math.min(p.age / p.maxLife, 1);
-              p.x += (p.vx + Math.sin(t * 10 + p.age * 6) * 0.06) * dt;
-              p.y += p.vy * dt;
-              p.z += p.vz * dt;
-              return { x: p.x, y: p.y, z: p.z, s: Math.sin(Math.PI * a) };
-            }}
-          />
-        ))}
-      {statuses.includes('blinded') && (
-        <ParticleField
-          count={6}
-          color="#9ca3af"
-          size={0.05}
-          scale={s}
-          spawn={(p, _t, scale) => {
-            const a = Math.random() * Math.PI * 2;
-            const r = Math.random() * 0.35 * scale;
-            p.x = Math.cos(a) * r;
-            p.z = Math.sin(a) * r;
-            p.y = (topY - 0.2 * scale) + Math.random() * 0.35 * scale;
-            p.vx = (Math.random() - 0.5) * 0.02;
-            p.vy = 0.05 * scale;
-            p.vz = (Math.random() - 0.5) * 0.02;
-            p.maxLife = 1.4 + Math.random() * 0.5;
-            p.sizeMul = 1;
-          }}
-          step={(p, dt, t, _s) => {
-            const a = Math.min(p.age / p.maxLife, 1);
-            p.x += (p.vx + Math.cos(t * 0.7 + p.phase) * 0.01) * dt;
-            p.y += p.vy * dt;
-            p.z += p.vz * dt;
-            return { x: p.x, y: p.y, z: p.z, s: Math.sin(Math.PI * a) * 0.55 };
-          }}
-        />
-      )}
+      {statuses.includes('concentrating') && <FocusFx scale={s} bounds={bounds} topY={topY} />}
+      {statuses.includes('blinded') && <BlindFx scale={s} bounds={bounds} />}
       {(statuses.includes('invisible') || ghosted) && (
         <ParticleField
           count={12}
@@ -1259,38 +1203,8 @@ function StatusEffects({ statuses, tokenScale, topY, bounds, ghosted = false }: 
       {statuses.includes('cursed') && <SpiritSwarm scale={s} topY={topY} />}
       {statuses.includes('sick') && <SickFx scale={s} topY={topY} />}
       {statuses.includes('petrified') && <PetrifiedFx scale={s} bounds={bounds} />}
-      {statuses.includes('charmed') && (
-        <>
-          <CharmHearts scale={s} topY={topY} />
-          <ParticleField
-            count={6}
-            color="#f9a8d4"
-            size={0.04}
-            scale={s}
-            additive
-            spawn={(p, _t, scale) => {
-              const a = Math.random() * Math.PI * 2;
-              const r = 0.4 * scale;
-              p.x = Math.cos(a) * r;
-              p.z = Math.sin(a) * r;
-              p.y = topY + (Math.random() - 0.5) * 0.3 * scale;
-              p.vx = (Math.random() - 0.5) * 0.05;
-              p.vy = 0.1 * scale;
-              p.vz = (Math.random() - 0.5) * 0.05;
-              p.maxLife = 0.8 + Math.random() * 0.4;
-              p.sizeMul = 0.7 + Math.random() * 0.6;
-            }}
-            step={(p, dt, t, _s) => {
-              const a = Math.min(p.age / p.maxLife, 1);
-              p.x += p.vx * dt;
-              p.y += p.vy * dt;
-              p.z += p.vz * dt;
-              return { x: p.x, y: p.y, z: p.z, s: Math.sin(Math.PI * a) * (0.5 + 0.5 * Math.abs(Math.sin(t * 6 + p.phase))) };
-            }}
-          />
-        </>
-      )}
-      {statuses.includes('silenced') && <SilenceWaves scale={s} topY={topY} />}
+      {statuses.includes('charmed') && <CharmedFx scale={s} bounds={bounds} />}
+      {statuses.includes('silenced') && <SilencedFx scale={s} bounds={bounds} />}
       {statuses.includes('blessed') && (
         <ParticleField
           count={14}
@@ -1719,76 +1633,6 @@ function FireSpot({
         />
       )}
     </group>
-  );
-}
-
-function CharmHearts({ scale, topY }: { scale: number; topY: number }) {
-  const refs = useRef<(THREE.Group | null)[]>([]);
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime;
-    refs.current.forEach((g, i) => {
-      if (!g) return;
-      const cyc = (t * 0.5 + i * 0.37) % 1;
-      g.position.y = topY - 0.1 * scale + cyc * 0.55 * scale;
-      g.position.x = Math.sin(t * 1.8 + i * 2.1) * 0.18 * scale;
-      const s = 0.7 + 0.4 * Math.abs(Math.sin(t * 4 + i * 1.3));
-      g.scale.set(s, s, s);
-    });
-  });
-  return (
-    <group>
-      {[0, 1, 2].map((i) => (
-        <group key={i} ref={(el) => { refs.current[i] = el; }}>
-          <Billboard>
-            <Text fontSize={0.12 * scale} anchorX="center" anchorY="middle">
-              💗
-            </Text>
-          </Billboard>
-        </group>
-      ))}
-    </group>
-  );
-}
-
-function SilenceWaves({ scale, topY }: { scale: number; topY: number }) {
-  const refs = useRef<(THREE.Mesh | null)[]>([]);
-  const mats = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime;
-    refs.current.forEach((m, i) => {
-      if (!m) return;
-      const cyc = (t * 0.8 + i * 0.33) % 1;
-      const base = (0.42 + i * 0.14) * scale;
-      m.scale.set(base * (0.7 + cyc * 1.5), base * (0.7 + cyc * 1.5), 1);
-      const mat = mats.current[i];
-      if (mat) mat.opacity = (1 - cyc) * 0.55;
-    });
-  });
-  const arcShape = useMemo(() => {
-    const sh = new THREE.Shape();
-    const a0 = -0.62;
-    const a1 = 0.62;
-    sh.absarc(0, 0, 1, a0, a1, false);
-    sh.absarc(0, 0, 0.84, a1, a0, true);
-    return sh;
-  }, []);
-  return (
-    <Billboard position={[0, topY + 0.02 * scale, 0]}>
-      {[0, 1, 2].map((i) => (
-        <mesh key={i} ref={(el) => { refs.current[i] = el; }} position={[0, 0, 0.01 * i]} renderOrder={56}>
-          <shapeGeometry args={[arcShape]} />
-          <meshBasicMaterial
-            ref={(el) => { mats.current[i] = el; }}
-            color="#94a3b8"
-            transparent
-            opacity={0.5}
-            depthWrite={false}
-            toneMapped={false}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-      ))}
-    </Billboard>
   );
 }
 
