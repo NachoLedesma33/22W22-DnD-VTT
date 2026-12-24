@@ -23,7 +23,7 @@ import DmDock from '@/components/dm/DmDock';
 import AnchoredMenu from '@/components/ui/AnchoredMenu';
 import { useAnchoredMenu } from '@/lib/useAnchoredMenu';
 import { extractZonePolygons, checkWallCollision, extractBlockingWallLines } from '@/lib/wall-collision';
-import { MELEE_VFX, type VfxType } from '@/lib/vfxParticles';
+import { MELEE_VFX, vfxDurationMs, type VfxType } from '@/lib/vfxParticles';
 import { buildOccluders } from '@/lib/lightOcclusion';
 import { extractFogRegions } from '@/lib/fogMask';
 import { computeReachableCells } from '@/lib/movementRange';
@@ -567,9 +567,10 @@ export default function DmDashboard() {
               localVfxEchoRef.current.delete(key);
               return;
             }
-            const effect = { id: Date.now(), type, from, to, startedAt: performance.now(), duration: 1500 };
+            const dur = vfxDurationMs(type);
+            const effect = { id: Date.now(), type, from, to, startedAt: performance.now(), duration: dur };
             setVfx((prev) => [...prev, effect]);
-            window.setTimeout(() => setVfx((prev) => prev.filter((e) => e.id !== effect.id)), 2000);
+            window.setTimeout(() => setVfx((prev) => prev.filter((e) => e.id !== effect.id)), dur + 400);
           }
         } catch {
           // mensaje no JSON: ignorar
@@ -1854,7 +1855,8 @@ const startFogMode = useCallback(() => {
       const attacker = sceneCharsRef.current.find((s) => s.id === selectedTokenId);
       const target = sceneCharsRef.current.find((s) => s.id === tokenId);
       if (attacker && target) {
-        const effect = { id: Date.now(), type: pendingVfx, from: [attacker.x, 0.6, attacker.z] as [number, number, number], to: [target.x, 0.6, target.z] as [number, number, number], startedAt: performance.now(), duration: 1500 };
+        const dur = vfxDurationMs(pendingVfx);
+        const effect = { id: Date.now(), type: pendingVfx, from: [attacker.x, 0.6, attacker.z] as [number, number, number], to: [target.x, 0.6, target.z] as [number, number, number], startedAt: performance.now(), duration: dur };
         if (MELEE_VFX.has(pendingVfx)) {
           const range = meleeRangeUnits(activeScene?.grid_size ?? 0);
           const dist = Math.hypot(target.x - attacker.x, target.z - attacker.z);
@@ -1879,6 +1881,15 @@ const startFogMode = useCallback(() => {
             ...prev,
             [attacker.id]: { x: attacker.x, z: attacker.z, baseX: attacker.x, baseZ: attacker.z },
           }));
+        }
+        if (pendingVfx === 'bleed') {
+          // el objetivo recibe el golpe: retroceso breve opuesto al atacante (~100ms)
+          const rdx = target.x - attacker.x;
+          const rdz = target.z - attacker.z;
+          const rd = Math.hypot(rdx, rdz) || 1;
+          recoilAnimRef.current[target.id] = {
+            pulses: [{ start: performance.now(), dx: (rdx / rd) * 0.07, dz: (rdz / rd) * 0.07 }],
+          };
         }
         if (pendingVfx === 'burstfire') {
           // retroceso por bala: pulsos cortos opuestos al objetivo, ~68ms de cadencia
@@ -1906,7 +1917,7 @@ const startFogMode = useCallback(() => {
         }
         localVfxEchoRef.current.set(vfxFingerprint(effect.type, effect.from, effect.to), now);
         setVfx((prev) => [...prev, effect]);
-        window.setTimeout(() => setVfx((prev) => prev.filter((e) => e.id !== effect.id)), 2000);
+        window.setTimeout(() => setVfx((prev) => prev.filter((e) => e.id !== effect.id)), effect.duration + 400);
         if (campaignId) {
           api.campaigns.placeVfx(campaignId, { type: pendingVfx, from_x: attacker.x, from_z: attacker.z, to_x: target.x, to_z: target.z }).catch(() => {});
         }
@@ -3941,7 +3952,7 @@ const startFogMode = useCallback(() => {
         >
           {pendingVfx && (
             <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 bg-amber-600 text-white text-xs px-3 py-1.5 rounded shadow">
-              VFX {pendingVfx}: selecciona el token objetivo (Esc cancela)
+              VFX {VFX_GROUPS.flatMap((g) => g.items).find(([ty]) => ty === pendingVfx)?.[1] ?? pendingVfx}: selecciona el token objetivo (Esc cancela)
             </div>
           )}
           {activeScene?.background_path ? (

@@ -35,7 +35,7 @@ import { DEFAULT_RENDER_MODE } from '@/lib/overlayY';
 import { getSharedAudio, normalizeSharedAudio, setSharedAudio, useAudioSettings } from '@/lib/audioSettings';
 import { AmbientMixer, AMBIENT_TRACKS, type AmbientScene } from '@/lib/ambientAudio';
 import { staticUrl } from '@/lib/staticUrl';
-import { type VfxType } from '@/lib/vfxParticles';
+import { vfxDurationMs, type VfxType } from '@/lib/vfxParticles';
 import { createLatestWinsSender } from '@/lib/latestWins';
 
 const API_BASE = '/api';
@@ -238,9 +238,10 @@ export default function PlayerView() {
       localVfxEchoRef.current.delete(key);
       return;
     }
-    const effect = { id: Date.now(), type: v.type as VfxType, from, to, startedAt: performance.now(), duration: 1500 };
+    const dur = vfxDurationMs(v.type as VfxType);
+    const effect = { id: Date.now(), type: v.type as VfxType, from, to, startedAt: performance.now(), duration: dur };
     setVfx((prev) => [...prev, effect]);
-    window.setTimeout(() => setVfx((prev) => prev.filter((e) => e.id !== effect.id)), 2000);
+    window.setTimeout(() => setVfx((prev) => prev.filter((e) => e.id !== effect.id)), dur + 400);
   }, onCombatPending: (p) => {
     if (!p) { setPendingRoll(null); return; }
     const charId = choiceRef.current?.kind === 'character' ? choiceRef.current.id : null;
@@ -1502,14 +1503,14 @@ export default function PlayerView() {
                 if (!attacker || !target) return;
                 const from: [number, number, number] = [attacker.x, 0.6, attacker.z];
                 const to: [number, number, number] = [target.x, 0.6, target.z];
-                const effect = { id: Date.now(), type: pendingVfx, from, to, startedAt: performance.now(), duration: 1500 };
+                const effect = { id: Date.now(), type: pendingVfx, from, to, startedAt: performance.now(), duration: vfxDurationMs(pendingVfx as VfxType) };
                 const now = Date.now();
                 for (const [key, at] of localVfxEchoRef.current) {
                   if (now - at > 3000) localVfxEchoRef.current.delete(key);
                 }
                 localVfxEchoRef.current.set(vfxFingerprint(pendingVfx, from, to), now);
                 setVfx((prev) => [...prev, effect]);
-                window.setTimeout(() => setVfx((prev) => prev.filter((e) => e.id !== effect.id)), 2000);
+                window.setTimeout(() => setVfx((prev) => prev.filter((e) => e.id !== effect.id)), effect.duration + 600);
                 api.campaigns.placeVfxByInvite(code, {
                   type: pendingVfx,
                   from_x: attacker.x,

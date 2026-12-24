@@ -41,6 +41,23 @@ export const MELEE_VFX: ReadonlySet<VfxType> = new Set<VfxType>([
   'slash', 'cleave', 'punch', 'slam',
 ]);
 
+/** Duración del efecto en ms. bleed dura más: las manchas se secan y persisten. */
+const VFX_DURATION_MS: Partial<Record<VfxType, number>> = {
+  bleed: 14000, // manchas se secan (3-6s) y se desvanecen (8-12s)
+  shadow: 2600,
+  hex: 2800,
+  void: 1900,
+  holy: 2100,
+  arcane: 2000,
+  lightning: 900,
+  thunder: 1300,
+  chainlightning: 1500,
+  sonicwave: 1600,
+};
+export function vfxDurationMs(type: VfxType): number {
+  return VFX_DURATION_MS[type] ?? 1500;
+}
+
 export type VfxLayer = 'core' | 'trail' | 'motes' | 'impact' | 'aftermath'
 
 export interface VfxParticle {
