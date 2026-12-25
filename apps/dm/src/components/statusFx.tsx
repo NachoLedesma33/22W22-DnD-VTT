@@ -2769,7 +2769,7 @@ export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: R
       blending: THREE.NormalBlending, toneMapped: false,
     });
     mat.color.set('#e83cff').lerp(new THREE.Color('#160024'), Math.pow(f, 0.8));
-    mat.opacity = 0.5 * Math.pow(1 - f, 1.4);
+    mat.opacity = 0.8 * Math.pow(1 - f, 1.2);
     return mat;
   }), [PUFFS]);
   const puffJitter = useMemo(() => Array.from({ length: PUFFS }, () => ({
