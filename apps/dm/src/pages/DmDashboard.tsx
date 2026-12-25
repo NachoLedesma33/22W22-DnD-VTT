@@ -4566,7 +4566,7 @@ const startFogMode = useCallback(() => {
             type="range"
             aria-label={t('dm.resourceSize', 'Tamaño del recurso')}
             min={0.1}
-            max={10}
+            max={300}
             step={0.1}
             value={quickEditAsset.scale}
             onChange={(e) => {
@@ -4599,6 +4599,8 @@ const startFogMode = useCallback(() => {
             )
             return (
               <>
+                {/* En mode 'map' el asset puede llegar al tamaño del mapa base
+                    (map_scale máx 300 → ~3000 unidades) o superarlo. */}
                 <div className="mt-2">
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-[10px] text-white">{t('dm.itemMode', 'Modo')}</span>
@@ -4631,8 +4633,8 @@ const startFogMode = useCallback(() => {
                     </select>
                   </div>
                 )}
-                {imgSlider(t('dm.itemWidth', 'Ancho'), 'scaleX', 0.1, 5)}
-                {imgSlider(t('dm.itemHeight', 'Alto'), 'scaleY', 0.1, 5)}
+                {imgSlider(t('dm.itemWidth', 'Ancho'), 'scaleX', 0.1, 10)}
+                {imgSlider(t('dm.itemHeight', 'Alto'), 'scaleY', 0.1, 10)}
                 {isMap && (
                   <div className="mt-2">
                     <div className="flex items-center justify-between mb-1">
