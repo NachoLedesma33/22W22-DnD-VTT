@@ -10,6 +10,8 @@ interface FogRectCanvasProps {
   mapHeight: number
   onRect: (points: number[]) => void
   renderMode?: RenderMode
+  /** Altura mundo del plano del mapa (mapOffY); ver FogBrushCanvas. */
+  offsetY?: number
 }
 
 const MIN_RECT = 0.015
@@ -20,6 +22,7 @@ export default function FogRectCanvas({
   mapHeight,
   onRect,
   renderMode = '2d',
+  offsetY = 0,
 }: FogRectCanvasProps) {
   const draggingRef = useRef(false)
   const startRef = useRef<{ x: number; y: number } | null>(null)
@@ -131,7 +134,7 @@ export default function FogRectCanvas({
   }, [current, mapWidth, mapHeight, renderMode, Y.fogRectEdge])
 
   return (
-    <group>
+    <group position={[0, offsetY, 0]}>
       <mesh
         position={[0, 0, 0]}
         rotation={[-Math.PI / 2, 0, 0]}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { Billboard, Text } from '@react-three/drei'
 import * as THREE from 'three'
 import { SceneItem, ZoneMetadata, RoomMetadata, LightMetadata } from '@core/domain/types'
@@ -170,13 +170,16 @@ const WALL_MATERIAL_COLORS: Record<string, string> = {
 function ImageSprite({ item, isSelected, onClick, onContextMenu, renderMode = DEFAULT_RENDER_MODE, supportY = 0, onAspect, onDragStart }: { item: SceneItem; isSelected?: boolean; onClick?: () => void; onContextMenu?: (e: MouseEvent) => void; renderMode?: RenderMode; supportY?: number; onAspect?: (aspect: number) => void; onDragStart?: (e: { clientX: number; clientY: number }) => void }) {
   const [texture, setTexture] = useState<THREE.Texture | null>(null)
   const [aspect, setAspect] = useState(1)
+  const gl = useThree((s) => s.gl)
   const Y = getY(renderMode)
   const meta = item.metadata.type === 'image' ? item.metadata : null
   const isMap = meta?.mode === 'map'
   const horizontal = isMap || meta?.orientation === 'horizontal'
+  // Separación sobre el mapa/superficie inferior: 0.01 quedaba casi coplanar
+  // y hacía z-fighting al alejar la cámara; 0.02-0.03 la hace estable.
   const baseY = isMap
-    ? (meta?.surfaceHeight ?? 0) + 0.01
-    : supportY + Y.zoneFill + 0.002
+    ? (meta?.surfaceHeight ?? 0) + 0.02
+    : supportY + Y.zoneFill + 0.008
 
   useEffect(() => {
     if (!item.image) return
@@ -184,6 +187,11 @@ function ImageSprite({ item, isSelected, onClick, onContextMenu, renderMode = DE
     const tex = new THREE.TextureLoader().load(item.image, (t) => {
       if (!alive) return
       t.colorSpace = THREE.SRGBColorSpace
+      // Los assets pueden ser superficies enormes (modo mapa): sin anisotropía
+      // y mipmaps la textura minifica con moiré al alejar la cámara.
+      t.anisotropy = gl.capabilities.getMaxAnisotropy()
+      t.generateMipmaps = true
+      t.minFilter = THREE.LinearMipmapLinearFilter
       const img = t.image as { width?: number; height?: number } | undefined
       if (img && img.width && img.height) {
         const a = img.width / img.height
@@ -225,7 +233,7 @@ function ImageSprite({ item, isSelected, onClick, onContextMenu, renderMode = DE
       >
         <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[item.scale * sx, item.scale * sy, 1]} renderOrder={isMap ? 2 : 5}>
           {texture ? <planeGeometry args={[w, h]} /> : <circleGeometry args={[0.4, 32]} />}
-          <meshBasicMaterial map={texture ?? undefined} color="#ffffff" transparent opacity={item.opacity ?? 1} side={THREE.DoubleSide} toneMapped={false} depthWrite={false} />
+          <meshBasicMaterial map={texture ?? undefined} color="#ffffff" transparent opacity={item.opacity ?? 1} side={THREE.DoubleSide} toneMapped={false} depthWrite={false} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
         </mesh>
         {isSelected && (
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.005, 0]} scale={[item.scale * sx, item.scale * sy, 1]} renderOrder={6}>

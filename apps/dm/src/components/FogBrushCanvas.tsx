@@ -19,6 +19,10 @@ interface FogBrushCanvasProps {
    */
   onStroke: (points: number[]) => void
   renderMode?: RenderMode
+  /** Altura mundo del plano del mapa (mapOffY). Sin esto el hit-plane queda
+   * en y=0 y, con cámara inclinada y mapa elevado (skins con ancla), el rayo
+   * pega en un x/z corrido: la niebla se pinta desfasada del cursor. */
+  offsetY?: number
 }
 
 /** Muestreo mínimo del trazo, en espacio normalizado. */
@@ -31,6 +35,7 @@ export default function FogBrushCanvas({
   mapHeight,
   onStroke,
   renderMode = '2d',
+  offsetY = 0,
 }: FogBrushCanvasProps) {
   const draggingRef = useRef(false)
   const strokeRef = useRef<number[]>([])
@@ -91,7 +96,7 @@ export default function FogBrushCanvas({
   )
 
   return (
-    <group>
+    <group position={[0, offsetY, 0]}>
       <mesh
         position={[0, 0, 0]}
         rotation={[-Math.PI / 2, 0, 0]}

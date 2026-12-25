@@ -2072,6 +2072,7 @@ const SceneRendererImpl = function SceneRenderer({
           mapHeight={mapHeight}
           onStroke={onFogStroke}
           renderMode={renderMode}
+          offsetY={mapOffY}
         />
       )}
       {fogRect && onFogRect && (
@@ -2081,6 +2082,7 @@ const SceneRendererImpl = function SceneRenderer({
           mapHeight={mapHeight}
           onRect={onFogRect}
           renderMode={renderMode}
+          offsetY={mapOffY}
         />
       )}
       {lightPlace && onLightPlace && (
