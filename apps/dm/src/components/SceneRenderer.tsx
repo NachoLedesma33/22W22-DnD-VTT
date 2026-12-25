@@ -1155,11 +1155,16 @@ function StatusIconMarkers({
   const visible = statuses.filter((s) => STATUS_ICONS[s]).slice(0, 5);
   if (visible.length === 0) return null;
   const n = visible.length;
-  const markerScale = (s: string) => (s === 'cursed' ? 0.42 : 1) * tokenScale;
+  // Bendecido: el halo 3D flota ~0.22·height sobre la cabeza → el badge sube
+  // por encima de él con margen y se reduce al 65% para no competir.
+  const blessed = statuses.includes('blessed');
+  const badgeY = topY + (blessed ? topY * 0.22 + tokenScale * 0.2 : 0);
+  const badgeScale = blessed ? 0.65 : 1;
+  const markerScale = (s: string) => (s === 'cursed' ? 0.42 : 1) * tokenScale * badgeScale;
   return (
-    <Billboard position={[0, topY, 0]} userData={{ isVfx: true }}>
+    <Billboard position={[0, badgeY, 0]} userData={{ isVfx: true }}>
       {visible.map((s, i) => (
-        <group key={s} position={[(i - (n - 1) / 2) * 0.42 * tokenScale, 0, 0]}>
+        <group key={s} position={[(i - (n - 1) / 2) * 0.42 * tokenScale * badgeScale, 0, 0]}>
           <mesh renderOrder={60}>
             <circleGeometry args={[0.16 * markerScale(s), 24]} />
             <meshBasicMaterial
@@ -1257,7 +1262,7 @@ function StatusEffects({ statuses, tokenScale, topY, bounds, ghosted = false, ro
       {statuses.includes('petrified') && <PetrifiedFx scale={s} bounds={bounds} />}
       {statuses.includes('charmed') && <CharmedFx scale={s} bounds={bounds} />}
       {statuses.includes('silenced') && <SilencedFx scale={s} bounds={bounds} />}
-      {statuses.includes('blessed') && <BlessedFx scale={s} bounds={bounds} topY={topY} />}
+      {statuses.includes('blessed') && <BlessedFx bounds={bounds} rootRef={rootRef} />}
       {statuses.includes('restrained') && <RestrainedFx scale={s} bounds={bounds} />}
       {statuses.includes('prone') && <ProneFx scale={s} bounds={bounds} />}
     </group>

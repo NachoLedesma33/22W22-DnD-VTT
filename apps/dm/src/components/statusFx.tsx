@@ -2299,60 +2299,93 @@ export function CharmedFx({ scale, bounds }: { scale: number; bounds: TokenBound
 // ─────────────────────────────────────────────────────────────────────────────
 // Maldito / Bendecido: estados sobrenaturales con geometría propia.
 // ─────────────────────────────────────────────────────────────────────────────
-/** Bendecido: haces de luz divina + anillo rúnico dorado + halo + motas. */
-function LightShaft({ scale, bounds, tilt, delay }: { scale: number; bounds: TokenBounds; tilt: number; delay: number }) {
-  const mat = useMemo(() => new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    uniforms: { uTime: { value: 0 }, uSeed: { value: delay } },
-    vertexShader: `
-      varying vec2 vUv;
-      varying vec3 vN;
-      varying vec3 vV;
-      void main() {
-        vUv = uv;
-        vN = normalize(normalMatrix * normal);
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vV = normalize(-mv.xyz);
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      uniform float uSeed;
-      varying vec2 vUv;
-      varying vec3 vN;
-      varying vec3 vV;
-      void main() {
-        // borde suave (fresnel invertido: brillante al centro del haz)
-        float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.6);
-        // fade vertical: intenso arriba, se disuelve hacia el suelo
-        float vfade = smoothstep(0.0, 0.55, vUv.y) * (0.25 + 0.75 * vUv.y);
-        float shimmer = 0.8 + 0.2 * sin(uTime * 0.9 + uSeed + vUv.y * 6.0);
-        float a = edge * vfade * shimmer * 0.16;
-        vec3 col = mix(vec3(1.0, 0.85, 0.45), vec3(1.0, 0.97, 0.85), vUv.y);
-        gl_FragColor = vec4(col, a);
-      }
-    `,
-  }), [delay]);
-  useEffect(() => () => mat.dispose(), [mat]);
-  const h = bounds.headY + 0.55 * scale;
-  useFrame(({ clock }) => { mat.uniforms.uTime.value = clock.elapsedTime; });
-  return (
-    <mesh material={mat} position={[0, h * 0.55, 0]} rotation={[tilt, 0, tilt * 0.6]} renderOrder={55}>
-      <cylinderGeometry args={[0.07 * scale, 0.42 * scale, h, 20, 1, true]} />
-    </mesh>
-  );
+
+/** Sello sagrado 1024²: dos anillos finos, marcas radiales y arcos simétricos. */
+function blessedSealTexture(): THREE.Texture {
+  return cachedTex('blessedseal', () => canvasTexture(1024, (g) => {
+    const c = 512;
+    const ring = (r: number, w: number, style: string) => {
+      g.strokeStyle = style;
+      g.lineWidth = w;
+      g.beginPath();
+      g.arc(c, c, r, 0, Math.PI * 2);
+      g.stroke();
+    };
+    // dos anillos concéntricos delgados
+    ring(468, 4, 'rgba(245,184,65,0.9)');
+    ring(372, 3, 'rgba(255,233,168,0.75)');
+    // marcas radiales entre ambos anillos (ticks alternados)
+    g.lineWidth = 3;
+    for (let i = 0; i < 32; i++) {
+      const a = (i / 32) * Math.PI * 2;
+      const long = i % 4 === 0;
+      const r0 = long ? 384 : 396;
+      const r1 = 456;
+      g.strokeStyle = long ? 'rgba(255,233,168,0.85)' : 'rgba(245,184,65,0.6)';
+      g.beginPath();
+      g.moveTo(c + Math.cos(a) * r0, c + Math.sin(a) * r0);
+      g.lineTo(c + Math.cos(a) * r1, c + Math.sin(a) * r1);
+      g.stroke();
+    }
+    // arcos simétricos internos
+    for (let k = 0; k < 8; k++) {
+      const a0 = (k / 8) * Math.PI * 2;
+      g.strokeStyle = 'rgba(245,184,65,0.55)';
+      g.lineWidth = 3;
+      g.beginPath();
+      g.arc(c, c, 296, a0, a0 + Math.PI / 10);
+      g.stroke();
+    }
+    // centro: anillo pequeño + 4 puntos cardinales
+    ring(64, 3, 'rgba(255,233,168,0.8)');
+    g.fillStyle = 'rgba(255,233,168,0.9)';
+    for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]] as const) {
+      g.beginPath();
+      g.arc(c + dx * 108, c + dy * 108, 7, 0, Math.PI * 2);
+      g.fill();
+    }
+  }));
 }
 
-function BlessedRuneCircle({ bounds }: { bounds: TokenBounds }) {
-  const mat = useMemo(() => new THREE.ShaderMaterial({
+/** Sello de suelo: malla texturizada con pulso suave (líneas solamente). */
+function blessedSealMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    depthTest: true,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uMap: { value: blessedSealTexture() },
+      uOpacity: { value: 0.55 },
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        vec4 tex = texture2D(uMap, vUv);
+        float pulse = 0.85 + 0.15 * sin(uTime * 0.9);
+        vec3 grade = vec3(1.0, 0.92, 0.62);
+        gl_FragColor = vec4(tex.rgb * grade, tex.a * uOpacity * pulse);
+      }
+    `,
+  });
+}
+
+/** Halo ceremonial: núcleo delgado #fff5d6 + banda exterior difusa #d99226. */
+function blessedHaloMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
     uniforms: { uTime: { value: 0 } },
     vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
     fragmentShader: `
@@ -2360,80 +2393,236 @@ function BlessedRuneCircle({ bounds }: { bounds: TokenBounds }) {
       varying vec2 vUv;
       void main() {
         vec2 c = vUv - 0.5;
-        float r = length(c) * 2.0;
+        float r = length(c) * 2.0; // 0.55 (borde interno) → 1.0 (borde externo)
         float ang = atan(c.y, c.x);
-        if (r > 1.0) discard;
-        float rot = uTime * 0.1;
-        float rings = 0.0;
-        rings += smoothstep(0.03, 0.0, abs(r - 0.96));
-        rings += smoothstep(0.025, 0.0, abs(r - 0.8)) * 0.8;
-        rings += smoothstep(0.018, 0.0, abs(r - 0.58)) * 0.6;
-        rings += smoothstep(0.014, 0.0, abs(r - 0.34)) * 0.5;
-        // destellos geométricos: cruz/diana central + ticks lentos
-        float cross = smoothstep(0.05, 0.0, abs(c.x)) * smoothstep(0.5, 0.1, abs(c.y))
-                    + smoothstep(0.05, 0.0, abs(c.y)) * smoothstep(0.5, 0.1, abs(c.x));
-        float ticks = step(0.86, fract(ang / 6.2831 * 24.0 + rot * 3.0)) * step(fract(ang / 6.2831 * 24.0 + rot * 3.0), 0.9);
-        float tickR = smoothstep(0.12, 0.0, abs(r - 0.68));
-        float breathe = 0.8 + 0.2 * sin(uTime * 1.3);
-        float a = (rings + cross * 0.7 + ticks * tickR * 0.8) * breathe;
-        vec3 col = mix(vec3(1.0, 0.75, 0.25), vec3(1.0, 0.98, 0.88), rings * 0.5 + cross * 0.5);
-        gl_FragColor = vec4(col * (0.7 + 0.9 * a), a * 0.5);
+        // variación angular orgánica (ruido de senos, nada de alambre uniforme)
+        float n = sin(ang * 5.0 + uTime * 0.6) * 0.5
+                + sin(ang * 11.0 - uTime * 0.9) * 0.3
+                + sin(ang * 23.0 + uTime * 1.7) * 0.2;
+        n = n * 0.5 + 0.5;
+        // núcleo delgado luminoso
+        float core = smoothstep(0.70, 0.78, r) * (1.0 - smoothstep(0.80, 0.87, r));
+        // banda exterior difusa en ámbar
+        float band = (1.0 - smoothstep(0.85, 1.0, r)) * (0.30 + 0.35 * n);
+        float edgeIn = smoothstep(0.55, 0.62, r);
+        float breathe = 0.8 + 0.2 * sin(uTime * 1.1);
+        float a = (core * 0.95 + band) * edgeIn * breathe;
+        vec3 col = mix(vec3(0.85, 0.57, 0.15), vec3(1.0, 0.96, 0.84), core);
+        gl_FragColor = vec4(col * (0.75 + 0.5 * core), a * 0.85);
       }
     `,
-  }), []);
-  useEffect(() => () => mat.dispose(), [mat]);
-  useFrame(({ clock }) => { mat.uniforms.uTime.value = clock.elapsedTime; });
-  return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.015, 0]} scale={bounds.radius * 1.15} renderOrder={54}>
-      <circleGeometry args={[1, 64]} />
-      <primitive object={mat} attach="material" />
-    </mesh>
-  );
+  });
 }
 
-export function BlessedFx({ scale, bounds, topY }: { scale: number; bounds: TokenBounds; topY: number }) {
+/** Haz de contraluz diagonal: fade vertical en ambos extremos + bordes suaves. */
+function blessedBeamMaterial(seed: number, peak: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uSeed: { value: seed },
+      uOpacity: { value: peak },
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uSeed;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        // bordes laterales muy caídos
+        float ex = smoothstep(0.0, 0.35, vUv.x) * (1.0 - smoothstep(0.65, 1.0, vUv.x));
+        // fade vertical en ambos extremos (nace y muere en aire)
+        float vf = pow(sin(vUv.y * 3.14159), 1.6);
+        float shim = 0.8 + 0.2 * sin(uTime * 0.8 + uSeed + vUv.y * 5.0);
+        float a = ex * vf * shim * uOpacity;
+        vec3 col = mix(vec3(1.0, 0.82, 0.48), vec3(1.0, 0.97, 0.85), vUv.y);
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+  });
+}
+
+/**
+ * Bendecido (rebuild): sello sagrado en el suelo + halo elevado con aire +
+ * haces de contraluz tenues por detrás + motas en espiral + rim light.
+ * Todo en espacio mundo vía portal (getVisualTokenBounds), como CursedFx.
+ */
+export function BlessedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: React.RefObject<THREE.Group | null> }) {
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+  const portalRef = useRef<THREE.Group>(null);
+  const sealRef = useRef<THREE.Group>(null);
   const haloRef = useRef<THREE.Mesh>(null);
-  const haloMat = useRef<THREE.MeshBasicMaterial>(null);
+  const beamRefs = useRef<(THREE.Group | null)[]>([]);
   const lightRef = useRef<THREE.PointLight>(null);
-  const haloGeo = useMemo(() => new THREE.TorusGeometry(bounds.radius * 1.0, 0.005 * scale, 6, 48), [bounds.radius, scale]);
-  useEffect(() => () => haloGeo.dispose(), [haloGeo]);
+  const [vb, setVb] = useState<VisualTokenBounds | null>(null);
+  const vbRef = useRef<VisualTokenBounds | null>(null);
+  const groundYRef = useRef(0);
+  const frameRef = useRef(0);
+
+  const sealMat = useMemo(() => blessedSealMaterial(), []);
+  const haloMat = useMemo(() => blessedHaloMaterial(), []);
+  const beamMats = useMemo(() => [blessedBeamMaterial(0, 0.09), blessedBeamMaterial(2.1, 0.065)], []);
+  useEffect(() => () => {
+    sealMat.dispose();
+    haloMat.dispose();
+    beamMats.forEach((m) => m.dispose());
+    // texturas cachedTex: compartidas entre tokens, no disponer
+  }, [sealMat, haloMat, beamMats]);
+
+  // medidas derivadas de los bounds visuales (mundo → local del portal)
+  const isModel = vb ? !vb.isSpherical : bounds.isModel;
+  const radiusXZ = vb ? vb.radiusXZ : bounds.radius;
+  const height = vb ? vb.height : bounds.topY;
+  const sizeY = vb ? vb.worldSize.y : bounds.topY;
+  const sealR = radiusXZ * (isModel ? 1.55 : 1.5);
+  const haloR = radiusXZ * (isModel ? 0.62 : 0.72);
+  const beamH = Math.max(height, radiusXZ * 1.6);
+  const beamW = radiusXZ * 1.5;
+  const moteSize = Math.min(0.09, Math.max(0.035, radiusXZ * 0.08));
+  const groundLocalY = vb ? groundYRef.current - vb.worldCenter.y : -bounds.centerY;
+
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
-    const b = 0.75 + 0.25 * Math.sin(t * 0.9);
-    if (haloMat.current) haloMat.current.opacity = 0.28 * b + 0.08;
-    if (haloRef.current) haloRef.current.rotation.z = t * 0.3;
-    if (lightRef.current) lightRef.current.intensity = 1.0 * b;
+    sealMat.uniforms.uTime.value = t;
+    haloMat.uniforms.uTime.value = t;
+    beamMats.forEach((m) => { m.uniforms.uTime.value = t; });
+    // bounds vivos: recalcular cada ~12 frames (~5/s, solo con el estado activo)
+    frameRef.current += 1;
+    const root = rootRef?.current;
+    if (root && (frameRef.current % 12 === 1 || !vbRef.current)) {
+      const nvb = getVisualTokenBounds(root);
+      if (nvb) {
+        vbRef.current = nvb;
+        setVb(nvb);
+      } else if (!vbRef.current) {
+        const p = root.getWorldPosition(new THREE.Vector3());
+        groundYRef.current = p.y;
+        const fb: VisualTokenBounds = {
+          worldCenter: new THREE.Vector3(p.x, p.y + bounds.centerY, p.z),
+          worldSize: new THREE.Vector3(bounds.radius * 2, bounds.topY, bounds.radius * 2),
+          radiusXZ: bounds.radius,
+          height: bounds.topY,
+          isSpherical: !bounds.isModel,
+        };
+        vbRef.current = fb;
+        setVb(fb);
+      }
+    }
+    const cur = vbRef.current;
+    const portal = portalRef.current;
+    if (!cur || !portal) return;
+    portal.position.copy(cur.worldCenter);
+    if (root) groundYRef.current = root.getWorldPosition(_tmpV).y;
+    const gY = groundYRef.current - cur.worldCenter.y;
+    const maxY = cur.worldSize.y * 0.5;
+    const h = cur.height;
+    const r = cur.radiusXZ;
+    const mdl = !cur.isSpherical;
+
+    // sello: plano del tamaño del radio sellado, a ras del suelo, giro ultra lento
+    if (sealRef.current) {
+      sealRef.current.position.set(0, gY + 0.015, 0);
+      sealRef.current.rotation.y = t * 0.045;
+    }
+    // halo: por encima del punto más alto real + oscilación mínima
+    if (haloRef.current) {
+      const hy = mdl ? maxY + h * 0.22 : r * 1.38;
+      haloRef.current.position.set(0, hy + Math.sin(t * 0.8) * h * 0.025, 0);
+    }
+    // haces de contraluz: detrás y arriba respecto a la cámara (rim light)
+    _tmpV2.copy(camera.position).sub(cur.worldCenter);
+    _tmpV2.y = 0;
+    if (_tmpV2.lengthSq() > 1e-6) _tmpV2.normalize(); else _tmpV2.set(0, 0, 1);
+    const bx = -_tmpV2.x, bz = -_tmpV2.z; // dirección "hacia atrás"
+    const px = -bz, pz = bx;             // perpendicular horizontal
+    for (let i = 0; i < 2; i++) {
+      const g = beamRefs.current[i];
+      if (!g) continue;
+      const lat = (i === 0 ? -1 : 1) * r * 0.45;
+      const back = r * (0.8 + i * 0.3);
+      g.position.set(
+        bx * back + px * lat,
+        h * 0.38 + i * h * 0.06,
+        bz * back + pz * lat,
+      );
+    }
+    // rim light: un punto ámbar arriba y levemente detrás, respirando lento
+    if (lightRef.current) {
+      lightRef.current.position.set(bx * r * 0.35, maxY + h * 0.35, bz * r * 0.35);
+      lightRef.current.intensity = 0.55 + 0.3 * Math.sin(t * 1.4);
+    }
   });
-  const haloY = bounds.headY + 0.15 * scale;
-  return (
-    <group>
-      <LightShaft scale={scale} bounds={bounds} tilt={0.06} delay={0} />
-      <LightShaft scale={scale} bounds={bounds} tilt={-0.09} delay={2.1} />
-      <LightShaft scale={scale} bounds={bounds} tilt={0.12} delay={4.2} />
-      <BlessedRuneCircle bounds={bounds} />
-      {/* halo fino sobre la cabeza */}
-      <mesh ref={haloRef} geometry={haloGeo} position={[0, haloY, 0]} rotation={[Math.PI / 2.3, 0, 0]} renderOrder={56}>
-        <meshBasicMaterial ref={haloMat} color="#ffe9b0" transparent opacity={0.3} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+
+  return createPortal(
+    <group ref={portalRef}>
+      {/* 1. sello sagrado en el suelo */}
+      <group ref={sealRef}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} material={sealMat} renderOrder={53} scale={sealR}>
+          <planeGeometry args={[2, 2]} />
+        </mesh>
+      </group>
+      <mesh ref={haloRef} material={haloMat} rotation={[-Math.PI / 2, 0, 0]} renderOrder={55} scale={haloR}>
+        <ringGeometry args={[0.55, 1, 96]} />
       </mesh>
-      {/* motas de luz ascendiendo */}
-      <AmbientPoints
-        count={26}
-        scale={scale}
-        radius={(bounds.radius / scale) * 1.1}
-        baseY={0.05 * scale}
-        height={topY * 1.05}
-        dir={1}
-        rate={0.16}
-        sway={0.12}
-        turb={1.4}
-        size={0.04}
-        colors={[0xffd76a, 0xfff3c4, 0xffffff]}
-        opacity={0.9}
+      {/* 3. haces de contraluz diagonales (billboard + tilt en pantalla) */}
+      {[0, 1].map((i) => (
+        <group key={i} ref={(el) => { beamRefs.current[i] = el; }}>
+          <Billboard>
+            <mesh material={beamMats[i]} rotation={[0, 0, i === 0 ? 0.45 : -0.45]} renderOrder={54}>
+              <planeGeometry args={[beamW, beamH]} />
+            </mesh>
+          </Billboard>
+        </group>
+      ))}
+      {/* 4. motas ascendentes en el anillo exterior del sello */}
+      <ParticleField
+        count={20}
+        color="#ffd76a"
+        size={moteSize}
+        scale={1}
         additive
-        twinkle={0.6}
+        spawn={(p) => {
+          const a = Math.random() * Math.PI * 2;
+          p.phase = a;
+          p.vx = radiusXZ * (0.95 + Math.random() * 0.5); // radio del anillo
+          p.vz = (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.35); // omega
+          p.vy = height * (0.1 + Math.random() * 0.08);   // velocidad de subida
+          p.y = groundLocalY + 0.05 + Math.random() * 0.2; // altura base
+          p.maxLife = 6 + Math.random() * 4;
+          p.sizeMul = 0.6 + Math.random() * 0.6;
+        }}
+        step={(p, _dt, t) => {
+          const k = Math.min(p.age / p.maxLife, 1);
+          const ang = p.phase + p.age * p.vz;
+          const rad = p.vx * (1 + k * 0.3); // espiral abierta: el radio crece al subir
+          const wob = Math.sin(t * 1.3 + p.phase) * 0.06 * radiusXZ;
+          const s = Math.sin(Math.PI * k) * (0.7 + 0.3 * Math.sin(t * 3 + p.phase));
+          return {
+            x: Math.cos(ang) * rad + Math.cos(ang + Math.PI / 2) * wob,
+            y: p.y + p.age * p.vy,
+            z: Math.sin(ang) * rad + Math.sin(ang + Math.PI / 2) * wob,
+            s,
+          };
+        }}
       />
-      <pointLight ref={lightRef} color="#ffd98a" position={[0, haloY, 0]} distance={2.6 * scale} decay={2} intensity={1.0} />
-    </group>
+      {/* 5. rim light cálido arriba y detrás */}
+      <pointLight
+        ref={lightRef}
+        color="#ffcf73"
+        position={[0, sizeY * 0.5 + height * 0.35, 0]}
+        distance={Math.max(2.5, radiusXZ * 5)}
+        decay={2}
+        intensity={0.6}
+      />
+    </group>,
+    scene,
   );
 }
 
