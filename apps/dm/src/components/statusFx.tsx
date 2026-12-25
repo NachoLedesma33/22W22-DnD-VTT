@@ -2872,14 +2872,6 @@ export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: R
 
   return createPortal(
     <group ref={portalRef}>
-      {/* aura circular violeta oscuro en la base (suelo real del token) */}
-      <GroundDecal
-        radius={radiusXZ * 1.25}
-        color="#241040"
-        opacity={0.45}
-        roughness={1}
-        y={(vb ? groundYRef.current - vb.worldCenter.y : -bounds.centerY) + 0.01}
-      />
       {ghosts.map((_, i) => (
         <group key={i} ref={(el) => { ghostRefs.current[i] = el; }}>
           <Billboard>
