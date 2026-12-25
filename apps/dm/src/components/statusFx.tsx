@@ -2738,68 +2738,6 @@ function ghostMaskMaterial(): THREE.ShaderMaterial {
   });
 }
 
-/** Cinta de estela: tira plana en el plano orbital, ancho que se afina
- *  hasta 0 en la cola. uv.x: 0 cola → 1 cabeza. */
-function buildGhostRibbon(radius: number, arc: number, width: number, segs = 26): THREE.BufferGeometry {
-  const pos: number[] = [];
-  const uv: number[] = [];
-  const idx: number[] = [];
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    const a = -arc + t * arc;
-    const cx = Math.cos(a) * radius;
-    const cz = Math.sin(a) * radius;
-    const w = width * Math.pow(t, 1.4); // afina hacia la cola (t→0)
-    pos.push(cx - Math.cos(a) * w, 0, cz - Math.sin(a) * w);
-    pos.push(cx + Math.cos(a) * w, 0, cz + Math.sin(a) * w);
-    uv.push(t, 0, t, 1);
-    if (i < segs) {
-      const b = i * 2;
-      idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  return geo;
-}
-
-function ghostRibbonMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    depthTest: true,
-    blending: THREE.NormalBlending,
-    side: THREE.DoubleSide,
-    toneMapped: false,
-    uniforms: { uTime: { value: 0 } },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      varying vec2 vUv;
-      void main() {
-        // magenta brillante junto al fantasma → violeta → humo oscuro → 0
-        vec3 dark = vec3(0.086, 0.0, 0.14);
-        vec3 violet = vec3(0.29, 0.0, 0.45);
-        vec3 neon = vec3(0.91, 0.24, 1.0);
-        vec3 col = mix(dark, violet, smoothstep(0.0, 0.45, vUv.x));
-        col = mix(col, neon, smoothstep(0.5, 1.0, vUv.x));
-        float across = sin(vUv.y * 3.14159);
-        float tail = pow(vUv.x, 1.5);
-        float flow = 0.75 + 0.25 * sin(vUv.x * 22.0 - uTime * 2.5);
-        gl_FragColor = vec4(col * (0.7 + 0.6 * vUv.x) * flow, across * tail * 0.5);
-      }
-    `,
-  });
-}
-
 
 /** Maldito: 4 máscaras Ghostface en órbita 360° real alrededor del centro
  *  visual del token. Se renderiza vía portal en la escena (espacio mundo,
@@ -2810,7 +2748,6 @@ export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: R
   const camera = useThree((s) => s.camera);
   const portalRef = useRef<THREE.Group>(null);
   const ghostRefs = useRef<(THREE.Group | null)[]>([]);
-  const ribbonRefs = useRef<(THREE.Mesh | null)[]>([]);
   const lightRef = useRef<THREE.PointLight>(null);
   const [vb, setVb] = useState<VisualTokenBounds | null>(null);
   const vbRef = useRef<VisualTokenBounds | null>(null);
@@ -2818,16 +2755,34 @@ export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: R
   const frameRef = useRef(0);
 
   const maskMats = useMemo(() => [0, 1, 2, 3].map(() => ghostMaskMaterial()), []);
-  const ribbonMat = useMemo(() => ghostRibbonMaterial(), []);
   const haloMat = useMemo(() => new THREE.SpriteMaterial({
     map: cursedHaloTexture(), color: '#d946ef', transparent: true, opacity: 0.35,
     blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
   }), []);
+  // estela de humo: PUFFS sprites por fantasma, cabeza magenta → cola humo
+  // oscuro. Materiales compartidos por índice k entre los 4 fantasmas.
+  const PUFFS = 14;
+  const puffMats = useMemo(() => Array.from({ length: PUFFS }, (_, k) => {
+    const f = k / (PUFFS - 1);
+    const mat = new THREE.SpriteMaterial({
+      map: smokeTexture(), transparent: true, depthWrite: false, depthTest: true,
+      blending: THREE.NormalBlending, toneMapped: false,
+    });
+    mat.color.set('#e83cff').lerp(new THREE.Color('#160024'), Math.pow(f, 0.8));
+    mat.opacity = 0.5 * Math.pow(1 - f, 1.4);
+    return mat;
+  }), [PUFFS]);
+  const puffJitter = useMemo(() => Array.from({ length: PUFFS }, () => ({
+    jx: (Math.random() - 0.5) * 0.22,
+    jz: (Math.random() - 0.5) * 0.22,
+    ms: 0.8 + Math.random() * 0.5,
+  })), [PUFFS]);
+  const puffRefs = useRef<(THREE.Sprite | null)[]>([]);
   useEffect(() => () => {
     maskMats.forEach((m) => m.dispose());
-    ribbonMat.dispose();
     haloMat.dispose(); // la textura es cachedTex compartida: no disponerla
-  }, [maskMats, ribbonMat, haloMat]);
+    puffMats.forEach((m) => m.dispose());
+  }, [maskMats, haloMat, puffMats]);
 
   // medidas derivadas de los bounds visuales (mundo)
   const isModel = vb ? !vb.isSpherical : bounds.isModel;
@@ -2839,26 +2794,14 @@ export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: R
   const ghostH = isModel ? height * 0.28 : radiusXZ * 0.65;
   const ghostW = ghostH * 0.8;
 
-  // estela: una geometría compartida (misma órbita para los 4), se re-hace si
-  // cambian las medidas del token
-  const ribbonKeyR = Math.round(orbitR * 100);
-  const ribbonKeyH = Math.round(ghostH * 100);
-  const ribbonGeo = useMemo(
-    () => buildGhostRibbon(Math.max(orbitR, 0.05), 1.9, Math.max(ghostH * 0.55, 0.02)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ribbonKeyR, ribbonKeyH],
-  );
-  useEffect(() => () => ribbonGeo.dispose(), [ribbonGeo]);
-
   const ghosts = useMemo(() => [0, 1, 2, 3].map((i) => ({
     phase: (i / 4) * Math.PI * 2,
-    speed: 0.45 + i * 0.12,
+    speed: 0.85 + i * 0.14,
   })), []);
 
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
     maskMats.forEach((m) => { m.uniforms.uTime.value = t; });
-    ribbonMat.uniforms.uTime.value = t;
     // bounds vivos: recalcular cada ~12 frames (~5/s, solo con el estado activo)
     frameRef.current += 1;
     const root = rootRef?.current;
@@ -2896,11 +2839,24 @@ export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: R
       const ly = yOff + Math.sin(angle * 2 + g.phase) * vertWave;
       const gm = ghostRefs.current[i];
       if (gm) gm.position.set(lx, ly, lz);
-      // estela: mismo arco orbital, rotada para que la cabeza siga al fantasma
-      const rb = ribbonRefs.current[i];
-      if (rb) {
-        rb.rotation.y = -angle;
-        rb.position.y = ly;
+      // estela de humo: anillas de sprites detrás del fantasma sobre el mismo
+      // arco orbital; cada una con su ángulo/altura propios (oleaje orgánico)
+      for (let k = 0; k < PUFFS; k++) {
+        const sp = puffRefs.current[i * PUFFS + k];
+        if (!sp) continue;
+        const ak = angle - 0.16 * k;
+        const rr = orbitR * (0.965 - 0.05 * (k / PUFFS));
+        const j = puffJitter[k];
+        const py = yOff + Math.sin(ak * 2 + g.phase) * vertWave
+          + Math.sin(t * 1.3 + k * 2.1 + i * 1.7) * 0.035 * radiusXZ;
+        sp.position.set(
+          Math.cos(ak) * rr + j.jx * ghostH,
+          py,
+          Math.sin(ak) * rr + j.jz * ghostH,
+        );
+        const s = ghostH * (0.5 + 0.6 * (k / PUFFS)) * j.ms
+          * (1 + 0.08 * Math.sin(t * 2.2 + k * 1.3));
+        sp.scale.set(s, s, 1);
       }
       // dim al pasar por la mitad trasera respecto a la cámara
       _tmpV.set(lx, ly * 0.4, lz).normalize();
@@ -2934,10 +2890,17 @@ export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: R
           </Billboard>
         </group>
       ))}
-      {/* estelas de humo: hermanas de los fantasmas, centradas en el origen
-          de la órbita y rotadas para que la cabeza siga a cada máscara */}
+      {/* estelas de humo: 14 sprites por fantasma siguiendo el arco orbital */}
       {ghosts.map((_, i) => (
-        <mesh key={`r${i}`} ref={(el) => { ribbonRefs.current[i] = el; }} geometry={ribbonGeo} material={ribbonMat} />
+        <group key={`p${i}`}>
+          {Array.from({ length: PUFFS }, (_, k) => (
+            <sprite
+              key={k}
+              ref={(el) => { puffRefs.current[i * PUFFS + k] = el; }}
+              material={puffMats[k]}
+            />
+          ))}
+        </group>
       ))}
       {/* chispas de alma residuales (coords mundo) */}
       <AmbientPoints
