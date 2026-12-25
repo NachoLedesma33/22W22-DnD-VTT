@@ -2788,7 +2788,7 @@ export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: R
   const isModel = vb ? !vb.isSpherical : bounds.isModel;
   const radiusXZ = vb ? vb.radiusXZ : bounds.radius;
   const height = vb ? vb.height : bounds.topY;
-  const orbitR = radiusXZ * (isModel ? 1.18 : 1.24);
+  const orbitR = radiusXZ * (isModel ? 1.1 : 1.15);
   const yOff = isModel ? height * 0.08 : 0;
   const vertWave = isModel ? height * 0.14 : radiusXZ * 0.25;
   const ghostH = isModel ? height * 0.28 : radiusXZ * 0.65;
