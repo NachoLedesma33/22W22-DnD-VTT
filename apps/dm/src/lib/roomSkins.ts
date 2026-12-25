@@ -249,7 +249,31 @@ export const ROOM_SKINS: RoomSkin[] = [
 
 export const DEFAULT_ROOM_SKIN = 'none';
 
+/**
+ * Los fondos se dibujan ×N más grandes: una escena puede alojar varios mapas
+ * (assets en mode 'map') y el ambiente tiene que rodearlos a todos.
+ * 'a-forest-3-with-a-road-at-night-for-game' queda exento: es un ambiente
+ * largo tipo carretera que ya desborda cualquier boost.
+ */
+export const BACKGROUND_SCALE_BOOST = 10;
+const BACKGROUND_NO_BOOST = new Set(['none', 'a-forest-3-with-a-road-at-night-for-game']);
+
 export function getRoomSkin(id?: string | null): RoomSkin {
-  if (!id) return ROOM_SKINS.find((s) => s.id === DEFAULT_ROOM_SKIN) || ROOM_SKINS[0];
-  return ROOM_SKINS.find((s) => s.id === id) || ROOM_SKINS.find((s) => s.id === DEFAULT_ROOM_SKIN) || ROOM_SKINS[0];
+  const skin =
+    (id ? ROOM_SKINS.find((s) => s.id === id) : undefined) ??
+    ROOM_SKINS.find((s) => s.id === DEFAULT_ROOM_SKIN) ??
+    ROOM_SKINS[0];
+  if (!skin.modelUrl || BACKGROUND_NO_BOOST.has(skin.id)) return skin;
+  const b = BACKGROUND_SCALE_BOOST;
+  const anchorY = skin.mapAnchor?.y ?? 0;
+  return {
+    ...skin,
+    modelScale: (skin.modelScale ?? 40) * b,
+    // floorOffset se aplica en mundo después del scale. Se re-deriva para que
+    // el piso del modelo quede a la misma altura (mapAnchor.y) con el ×b.
+    floorOffset: anchorY * (1 - b) + (skin.floorOffset ?? 0) * b,
+    offsetX: (skin.offsetX ?? 0) * b,
+    offsetZ: (skin.offsetZ ?? 0) * b,
+    roomRadius: skin.roomRadius * b,
+  };
 }

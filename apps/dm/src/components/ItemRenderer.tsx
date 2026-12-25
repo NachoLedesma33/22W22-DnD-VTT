@@ -39,9 +39,15 @@ interface ItemRendererProps {
   rotationOverride?: number
   occluders?: import('@/lib/lightOcclusion').Occluder[]
   renderMode?: RenderMode
+  /** Altura de la superficie caminable bajo el item (assets parados encima). */
+  supportY?: number
+  /** El asset de imagen reporta su aspect real al cargar la textura. */
+  onAspect?: (aspect: number) => void
+  /** Pointer down sobre un asset de imagen: arranque de drag en el renderer. */
+  onDragStart?: (e: { clientX: number; clientY: number }) => void
 }
 
-export default function ItemRenderer({ item, isSelected, readOnly = false, showZones = false, onClick, onContextMenu, mapScale = 1, imageAspect = 1, positionOverride, rotationOverride, occluders, livePositions, renderMode = DEFAULT_RENDER_MODE }: ItemRendererProps) {
+export default function ItemRenderer({ item, isSelected, readOnly = false, showZones = false, onClick, onContextMenu, mapScale = 1, imageAspect = 1, positionOverride, rotationOverride, occluders, livePositions, renderMode = DEFAULT_RENDER_MODE, supportY = 0, onAspect, onDragStart }: ItemRendererProps) {
   const groupRef = useRef<THREE.Group>(null)
 
   useFrame((state) => {
@@ -82,7 +88,7 @@ export default function ItemRenderer({ item, isSelected, readOnly = false, showZ
   }
 
   if (item.metadata.type === 'image') {
-    return <ImageSprite item={item} isSelected={isSelected} onClick={onClick} onContextMenu={onContextMenu} renderMode={renderMode} />
+    return <ImageSprite item={item} isSelected={isSelected} onClick={onClick} onContextMenu={onContextMenu} renderMode={renderMode} supportY={supportY} onAspect={onAspect} onDragStart={onDragStart} />
   }
 
   if (item.image) {
@@ -161,11 +167,16 @@ const WALL_MATERIAL_COLORS: Record<string, string> = {
   magic: '#a855f7',
 }
 
-function ImageSprite({ item, isSelected, onClick, onContextMenu, renderMode = DEFAULT_RENDER_MODE }: { item: SceneItem; isSelected?: boolean; onClick?: () => void; onContextMenu?: (e: MouseEvent) => void; renderMode?: RenderMode }) {
+function ImageSprite({ item, isSelected, onClick, onContextMenu, renderMode = DEFAULT_RENDER_MODE, supportY = 0, onAspect, onDragStart }: { item: SceneItem; isSelected?: boolean; onClick?: () => void; onContextMenu?: (e: MouseEvent) => void; renderMode?: RenderMode; supportY?: number; onAspect?: (aspect: number) => void; onDragStart?: (e: { clientX: number; clientY: number }) => void }) {
   const [texture, setTexture] = useState<THREE.Texture | null>(null)
   const [aspect, setAspect] = useState(1)
   const Y = getY(renderMode)
-  const baseY = Y.zoneFill + 0.002
+  const meta = item.metadata.type === 'image' ? item.metadata : null
+  const isMap = meta?.mode === 'map'
+  const horizontal = isMap || meta?.orientation === 'horizontal'
+  const baseY = isMap
+    ? (meta?.surfaceHeight ?? 0) + 0.01
+    : supportY + Y.zoneFill + 0.002
 
   useEffect(() => {
     if (!item.image) return
@@ -174,38 +185,87 @@ function ImageSprite({ item, isSelected, onClick, onContextMenu, renderMode = DE
       if (!alive) return
       t.colorSpace = THREE.SRGBColorSpace
       const img = t.image as { width?: number; height?: number } | undefined
-      if (img && img.width && img.height) setAspect(img.width / img.height)
+      if (img && img.width && img.height) {
+        const a = img.width / img.height
+        setAspect(a)
+        onAspect?.(a)
+      }
       setTexture(t)
     })
     return () => {
       alive = false
       tex.dispose()
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.image])
 
   const w = 1
   const h = 1 / aspect
+  const yaw = (item.rotation * Math.PI) / 180
+  // escala no uniforme: sx/sy multiplican el scale maestro del item
+  const sx = meta?.scaleX ?? 1
+  const sy = meta?.scaleY ?? 1
 
-  return (
-    <group
-      position={[item.x, baseY, item.y]}
-      rotation={[0, (item.rotation * Math.PI) / 180, 0]}
-      scale={item.scale}
-      onClick={(e) => { e.stopPropagation(); onClick?.() }}
-      onContextMenu={(e) => { e.stopPropagation(); onContextMenu?.(e.nativeEvent) }}
-    >
-      <Billboard follow lockX={false} lockY={false} lockZ={false}>
-        <mesh position={[0, h / 2, 0]} renderOrder={5}>
+  const handlePointerDown = (e: { stopPropagation: () => void; nativeEvent: PointerEvent }) => {
+    e.stopPropagation()
+    onDragStart?.({ clientX: e.nativeEvent.clientX, clientY: e.nativeEvent.clientY })
+  }
+
+  if (horizontal) {
+    // Tumbado: el plano yace en XZ (se ve desde arriba). En mode 'map' es la
+    // superficie caminable a `surfaceHeight`; si no, es un asset horizontal.
+    return (
+      <group
+        position={[item.x, baseY, item.y]}
+        rotation={[0, yaw, 0]}
+        userData={{ itemId: item.id }}
+        onClick={(e) => { e.stopPropagation(); onClick?.() }}
+        onContextMenu={(e) => { e.stopPropagation(); onContextMenu?.(e.nativeEvent) }}
+        onPointerDown={handlePointerDown}
+      >
+        <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[item.scale * sx, item.scale * sy, 1]} renderOrder={isMap ? 2 : 5}>
           {texture ? <planeGeometry args={[w, h]} /> : <circleGeometry args={[0.4, 32]} />}
           <meshBasicMaterial map={texture ?? undefined} color="#ffffff" transparent opacity={item.opacity ?? 1} side={THREE.DoubleSide} toneMapped={false} depthWrite={false} />
         </mesh>
         {isSelected && (
-          <mesh position={[0, h / 2, -0.001]} renderOrder={6}>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.005, 0]} scale={[item.scale * sx, item.scale * sy, 1]} renderOrder={6}>
             <planeGeometry args={[w + 0.04, h + 0.04]} />
             <meshBasicMaterial color="#3b82f6" transparent opacity={0.25} side={THREE.DoubleSide} depthWrite={false} />
           </mesh>
         )}
-        <Text position={[0, h + 0.08, 0]} fontSize={0.15} color="white" outlineWidth={0.02} outlineColor="black" anchorX="center" anchorY="bottom">
+        {!isMap && (
+          <Billboard position={[0, 0.15, 0]}>
+            <Text fontSize={0.15} color="white" outlineWidth={0.02} outlineColor="black" anchorX="center" anchorY="bottom">
+              {item.name}
+            </Text>
+          </Billboard>
+        )}
+      </group>
+    )
+  }
+
+  return (
+    <group
+      position={[item.x, baseY, item.y]}
+      rotation={[0, yaw, 0]}
+      scale={item.scale}
+      userData={{ itemId: item.id }}
+      onClick={(e) => { e.stopPropagation(); onClick?.() }}
+      onContextMenu={(e) => { e.stopPropagation(); onContextMenu?.(e.nativeEvent) }}
+      onPointerDown={handlePointerDown}
+    >
+      <Billboard follow lockX={false} lockY={false} lockZ={false}>
+        <mesh position={[0, (h * sy) / 2, 0]} scale={[sx, sy, 1]} renderOrder={5}>
+          {texture ? <planeGeometry args={[w, h]} /> : <circleGeometry args={[0.4, 32]} />}
+          <meshBasicMaterial map={texture ?? undefined} color="#ffffff" transparent opacity={item.opacity ?? 1} side={THREE.DoubleSide} toneMapped={false} depthWrite={false} />
+        </mesh>
+        {isSelected && (
+          <mesh position={[0, (h * sy) / 2, -0.001]} scale={[sx, sy, 1]} renderOrder={6}>
+            <planeGeometry args={[w + 0.04, h + 0.04]} />
+            <meshBasicMaterial color="#3b82f6" transparent opacity={0.25} side={THREE.DoubleSide} depthWrite={false} />
+          </mesh>
+        )}
+        <Text position={[0, h * sy + 0.08, 0]} fontSize={0.15} color="white" outlineWidth={0.02} outlineColor="black" anchorX="center" anchorY="bottom">
           {item.name}
         </Text>
       </Billboard>

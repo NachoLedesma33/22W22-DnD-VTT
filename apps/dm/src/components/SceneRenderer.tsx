@@ -9,6 +9,7 @@ import RoomBackground from './RoomBackground';
 import { VfxBurst, VFX_AREA_RADIUS, type VfxEffect } from './VfxBurst';
 import { getRoomSkin } from '@/lib/roomSkins';
 import { tokenModelHeights } from '@/lib/tokenBounds';
+import { surfaceHeightAt } from '@/lib/surfaceHeight';
 import {
   ParticleField,
   FireParticles,
@@ -248,6 +249,11 @@ interface SceneRendererProps {
   onItemContextMenu?: (itemId: string, clientX: number, clientY: number) => void;
   onTokenDrop?: (sceneCharId: string, x: number, z: number) => void;
   onTokenDrag?: (sceneCharId: string, x: number, z: number) => void;
+  /** Drag de assets de imagen sobre el mapa (x,z mundo). */
+  onItemDrag?: (itemId: string, x: number, z: number) => void;
+  onItemDrop?: (itemId: string, x: number, z: number) => void;
+  /** Un asset reporta el aspect real de su imagen al cargarla. */
+  onItemAspect?: (itemId: string, aspect: number) => void;
   onTokenContextMenu?: (sceneCharId: string, clientX: number, clientY: number) => void;
   onTokenDoubleClick?: (sceneCharId: string, clientX: number, clientY: number) => void;
   onGroundContextMenu?: (x: number, z: number) => void;
@@ -531,6 +537,8 @@ function GridOverlay({ width, height, gridSize, renderMode = '2d' }: { width: nu
 function DragController({
   onTokenDrop,
   onTokenDrag,
+  onItemDrag,
+  onItemDrop,
   onTokenPlace,
   onAssetDrop,
   gridSize,
@@ -539,6 +547,8 @@ function DragController({
 }: {
   onTokenDrop?: (sceneCharId: string, x: number, z: number) => void;
   onTokenDrag?: (sceneCharId: string, x: number, z: number) => void;
+  onItemDrag?: (itemId: string, x: number, z: number) => void;
+  onItemDrop?: (itemId: string, x: number, z: number) => void;
   onTokenPlace?: (entityType: string, entityId: string, x: number, z: number) => void;
   onAssetDrop?: (asset: { name: string; url: string; assetId: string }, x: number, z: number) => void;
   gridSize?: number;
@@ -552,6 +562,8 @@ function DragController({
     pending: boolean;
     active: boolean;
     sceneCharId: string;
+    /** Presente cuando el drag es de un asset de imagen (no de un token). */
+    itemId?: string;
     offsetX: number;
     offsetZ: number;
     startClientX: number;
@@ -606,7 +618,9 @@ function DragController({
 
       hit.x += st.offsetX;
       hit.z += st.offsetZ;
-      return clampToBackground(hit);
+      // Los assets no se clampean al fondo: un asset en mode 'map' puede ser
+      // más grande que el fondo y tiene que poder sobresalir.
+      return st.itemId ? hit : clampToBackground(hit);
     };
 
     const onPointerMove = (e: PointerEvent) => {
@@ -641,11 +655,10 @@ function DragController({
       }
 
       scene.traverse((child: THREE.Object3D) => {
-        if (
-          child.userData?.sceneCharId === dragState.current?.sceneCharId &&
-          child instanceof THREE.Group &&
-          child.children.length > 0
-        ) {
+        const isTarget = st.itemId
+          ? child.userData?.itemId === st.itemId
+          : child.userData?.sceneCharId === st.sceneCharId;
+        if (isTarget && child instanceof THREE.Group && child.children.length > 0) {
           child.position.x = newPos.x;
           child.position.z = newPos.z;
         }
@@ -654,7 +667,8 @@ function DragController({
       const now = performance.now();
       if (now - lastDragSendAtRef.current >= 100) {
         lastDragSendAtRef.current = now;
-        onTokenDrag?.(st.sceneCharId, newPos.x, newPos.z);
+        if (st.itemId) onItemDrag?.(st.itemId, newPos.x, newPos.z);
+        else onTokenDrag?.(st.sceneCharId, newPos.x, newPos.z);
       }
     };
 
@@ -700,7 +714,8 @@ function DragController({
             }
           }
         }
-        onTokenDrop?.(st.sceneCharId, newPos.x, newPos.z);
+        if (st.itemId) onItemDrop?.(st.itemId, newPos.x, newPos.z);
+        else onTokenDrop?.(st.sceneCharId, newPos.x, newPos.z);
       }
 
       releaseDrag();
@@ -770,7 +785,7 @@ function DragController({
       canvas.removeEventListener('dragover', onDragOver);
       canvas.removeEventListener('drop', onDrop);
     };
-  }, [gl, getGroundPoint, clampToBackground, onTokenDrop, onTokenDrag, onTokenPlace, onAssetDrop, controls, scene, gridSize, gridSnap, otherTokens]);
+  }, [gl, getGroundPoint, clampToBackground, onTokenDrop, onTokenDrag, onItemDrag, onItemDrop, onTokenPlace, onAssetDrop, controls, scene, gridSize, gridSnap, otherTokens]);
 
   // Expose startDrag via a global function on the canvas.
   // Mutating the external DOM canvas node inside an effect is intentional:
@@ -780,6 +795,7 @@ function DragController({
   useEffect(() => {
     const canvas = gl.domElement as HTMLCanvasElement & {
       __startDrag?: DragStarter;
+      __startItemDrag?: (itemId: string, clientX?: number, clientY?: number, itemX?: number, itemZ?: number) => void;
       __isTokenDragging?: (sceneCharId: string) => boolean;
       __worldToScreen?: (x: number, y: number, z: number) => { x: number; y: number };
     };
@@ -806,9 +822,33 @@ function DragController({
       if (controls) controls.enabled = false;
       canvas.style.cursor = 'grabbing';
     };
+    canvas.__startItemDrag = (itemId, clientX?, clientY?, itemX = 0, itemZ = 0) => {
+      let offsetX = 0;
+      let offsetZ = 0;
+      if (clientX != null && clientY != null) {
+        const grabPoint = getGroundPoint(clientX, clientY);
+        if (grabPoint) {
+          offsetX = itemX - grabPoint.x;
+          offsetZ = itemZ - grabPoint.z;
+        }
+      }
+      dragState.current = {
+        pending: true,
+        active: false,
+        sceneCharId: '',
+        itemId,
+        offsetX,
+        offsetZ,
+        startClientX: clientX ?? 0,
+        startClientY: clientY ?? 0,
+        captured: false,
+      };
+      if (controls) controls.enabled = false;
+      canvas.style.cursor = 'grabbing';
+    };
     canvas.__isTokenDragging = (sceneCharId: string) => {
       const st = dragState.current;
-      return !!st && st.sceneCharId === sceneCharId && st.active;
+      return !!st && !st.itemId && st.sceneCharId === sceneCharId && st.active;
     };
     // Proyecta un punto del mundo a coordenadas CSS dentro del canvas. Lo usan
     // los e2e para clickear sobre geometria 3D (p.ej. el cuerpo de un billboard
@@ -823,6 +863,7 @@ function DragController({
     };
     return () => {
       canvas.__startDrag = undefined;
+      canvas.__startItemDrag = undefined;
       canvas.__isTokenDragging = undefined;
       canvas.__worldToScreen = undefined;
     };
@@ -1517,6 +1558,9 @@ const SceneRendererImpl = function SceneRenderer({
   onItemContextMenu,
   onTokenDrop,
   onTokenDrag,
+  onItemDrag,
+  onItemDrop,
+  onItemAspect,
   onTokenContextMenu,
   onTokenDoubleClick,
   onGroundContextMenu,
@@ -1877,6 +1921,8 @@ const SceneRendererImpl = function SceneRenderer({
         <DragController
           onTokenDrop={onTokenDrop}
           onTokenDrag={onTokenDrag}
+          onItemDrag={onItemDrag}
+          onItemDrop={onItemDrop}
           onTokenPlace={onTokenPlace}
           onAssetDrop={onAssetDrop}
           gridSize={gridSize}
@@ -1907,8 +1953,8 @@ const SceneRendererImpl = function SceneRenderer({
             key={ch.sceneCharId}
             entity={
               charsWithLight.has(ch.sceneCharId)
-                ? { ...ch, y: (ch.y ?? 0) + tokenOffY, brightness: Math.max(ch.brightness ?? 0, 0.45) }
-                : { ...ch, y: (ch.y ?? 0) + tokenOffY }
+                ? { ...ch, y: (ch.y ?? 0) + tokenOffY + surfaceHeightAt(ch.x, ch.z, renderItems), brightness: Math.max(ch.brightness ?? 0, 0.45) }
+                : { ...ch, y: (ch.y ?? 0) + tokenOffY + surfaceHeightAt(ch.x, ch.z, renderItems) }
             }
             isSelected={isMovable && selectedTokenId === ch.sceneCharId}
             isMovable={isMovable}
@@ -1941,6 +1987,14 @@ const SceneRendererImpl = function SceneRenderer({
           rotationOverride={item.metadata.type === 'light' ? attachedLight.get(item.id)?.rotation : undefined}
           occluders={occluders}
           renderMode={renderMode}
+          supportY={surfaceHeightAt(item.x, item.y, renderItems, item.id)}
+          onAspect={onItemAspect ? (a) => onItemAspect(item.id, a) : undefined}
+          onDragStart={readOnly ? undefined : (e) => {
+            const canvas = document.querySelector('canvas') as (HTMLCanvasElement & {
+              __startItemDrag?: (itemId: string, clientX?: number, clientY?: number, itemX?: number, itemZ?: number) => void;
+            }) | null;
+            canvas?.__startItemDrag?.(item.id, e.clientX, e.clientY, item.x, item.y);
+          }}
         />
       ))}
        </group>

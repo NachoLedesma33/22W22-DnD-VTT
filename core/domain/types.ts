@@ -255,6 +255,21 @@ export type ItemMetadata =
 export interface ImageMetadata {
   type: 'image'
   assetId: string
+  /**
+   * 'asset' = decorado (billboard vertical u horizontal según `orientation`).
+   * 'map' = superficie caminable: queda horizontal a `surfaceHeight` y los
+   * tokens/assets pueden pararse encima (segunda capa de mapa en la escena).
+   */
+  mode?: 'asset' | 'map'
+  /** Solo aplica en mode 'asset': 'vertical' mira a cámara, 'horizontal' tumbado. */
+  orientation?: 'vertical' | 'horizontal'
+  /** Multiplicadores no uniformes sobre `item.scale` (ancho / alto). */
+  scaleX?: number
+  scaleY?: number
+  /** Altura de la superficie cuando mode='map' (unidades mundo sobre el piso). */
+  surfaceHeight?: number
+  /** aspect (ancho/alto) de la imagen, cacheado al cargar la textura. */
+  aspect?: number
 }
 
 export interface TokenMetadata {

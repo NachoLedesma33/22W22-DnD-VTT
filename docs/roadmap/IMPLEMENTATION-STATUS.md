@@ -86,6 +86,7 @@ Reference: `ASSET-SYSTEM.md` (19,374 bytes)
 | Asset Manifest | Partial | `data/assets/` + `tts_config.json` |
 | Asset Loading | Implemented | Serving vía `/api/static` (imgs, audio, 3D) |
 | Asset Browser | Implemented | Drag-drop de recursos al mapa (item imagen) |
+| Assets de imagen: superficie/orientación/escala | Implemented | `ImageMetadata` gana `mode` (`asset`/`map`), `orientation` (vertical/horizontal), `scaleX`/`scaleY`, `surfaceHeight`, `aspect`. `ImageSprite` los renderiza (billboard vertical u horizontal tumbado, escala no uniforme, drag propio vía `__startItemDrag` en `DragController`, aspect cacheado con `onItemAspect`). En `mode:'map'` el plano es superficie caminable: `lib/surfaceHeight.ts` (`imageWorldSize` + `surfaceHeightAt` con contención rotada) eleva tokens y assets encima; quick-edit doble-click expone modo/orientación/ancho/alto/altura/rotación. `getRoomSkin` aplica `BACKGROUND_SCALE_BOOST` ×10 a todos los fondos salvo `a-forest-3-with-a-road-at-night-for-game` (re-deriva `floorOffset`/`offsetX/Z`/`roomRadius` para mantener el piso a `mapAnchor.y`). Visual-only: niebla/LOS/colisiones sin cambios |
 | AI Generation | Planned | Prompt-based asset creation |
 
 ## 3D Rendering

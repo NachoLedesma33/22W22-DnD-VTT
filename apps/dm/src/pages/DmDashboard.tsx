@@ -16,7 +16,7 @@ import { zonesToGeometry } from '@/components/ZonePortal';
 import { toggleZoneFog, type DmFogMode } from '@/lib/fogMask';
 import SegmentedControl, { type SegmentedOption } from '@/components/ui/SegmentedControl';
 import { createLightItem, LIGHT_PRESETS, attachLightToToken, detachLight, normalizeLightConfig, updateLightSource, FIRE_RADIUS_MIN, FIRE_RADIUS_MAX, FIRE_RADIUS_STEP, FIRE_RADIUS_DEFAULT } from '@/lib/light';
-import { LightMetadata } from '@core/domain/types';
+import { LightMetadata, ImageMetadata } from '@core/domain/types';
 import DmContextMenus from '@/components/dm/DmContextMenus';
 import DmCommandPalette from '@/components/dm/DmCommandPalette';
 import DmDock from '@/components/dm/DmDock';
@@ -2083,6 +2083,31 @@ const startFogMode = useCallback(() => {
     await sender.flush();
   }, [campaignId, activeScene, graphRef, mapAspect, push, getMoveSender]);
 
+  // Drag de assets de imagen: mismo commit que el quick-edit. El undo
+  // coalesce (<400ms) y el save debouncean (300ms) dentro de handleItemsChange.
+  const handleItemDrag = useCallback((itemId: string, x: number, z: number) => {
+    graphRef.updateItem(itemId, { x, y: z });
+    handleItemsChange(graphRef.getItems());
+  }, [graphRef, handleItemsChange]);
+
+  // La textura reporta su aspect real al cargar; se cachea en metadata para
+  // que el cálculo de escala no dependa de volver a medir la imagen.
+  const handleItemAspect = useCallback((itemId: string, aspect: number) => {
+    const item = graphRef.getItem(itemId);
+    if (!item || item.metadata.type !== 'image') return;
+    const meta = item.metadata as ImageMetadata;
+    if (meta.aspect === aspect) return;
+    graphRef.updateItem(itemId, { metadata: { ...meta, aspect } });
+    handleItemsChange(graphRef.getItems());
+  }, [graphRef, handleItemsChange]);
+
+  const handleImageMetaPatch = useCallback((itemId: string, patch: Partial<ImageMetadata>) => {
+    const item = graphRef.getItem(itemId);
+    if (!item || item.metadata.type !== 'image') return;
+    graphRef.updateItem(itemId, { metadata: { ...item.metadata, ...patch } });
+    handleItemsChange(graphRef.getItems());
+  }, [graphRef, handleItemsChange]);
+
   // Accesibilidad: flechas de teclado mueven el token seleccionado.
   useEffect(() => {
     if (!selectedTokenId || !activeScene) return;
@@ -4047,6 +4072,9 @@ const startFogMode = useCallback(() => {
                 onTokenDrop={handleTokenDrop}
                 onAssetDrop={handleAssetDrop}
                 onTokenDrag={handleTokenDrag}
+                onItemDrag={handleItemDrag}
+                onItemDrop={handleItemDrag}
+                onItemAspect={handleItemAspect}
                 onTokenContextMenu={handleTokenContextMenu}
                 onTokenDoubleClick={handleTokenDoubleClick}
                 onGroundContextMenu={(x, z) => {
@@ -4523,9 +4551,9 @@ const startFogMode = useCallback(() => {
         <div
           ref={quickEditRef}
           data-testid="asset-quick-edit"
-          className="fixed z-50 w-56 rounded-lg border border-[var(--bg-tertiary)] bg-[var(--bg-secondary)] px-3 py-2 shadow-xl animate-in fade-in"
+          className="fixed z-50 w-64 max-h-[80vh] overflow-y-auto rounded-lg border border-[var(--bg-tertiary)] bg-[var(--bg-secondary)] px-3 py-2 shadow-xl animate-in fade-in"
           style={{
-            left: Math.min(assetQuickEdit.x, window.innerWidth - 240),
+            left: Math.min(assetQuickEdit.x, window.innerWidth - 260),
             top: Math.max(8, Math.min(assetQuickEdit.y, window.innerHeight - 140)),
           }}
         >
@@ -4548,6 +4576,103 @@ const startFogMode = useCallback(() => {
             }}
             className="w-full h-1 accent-[var(--accent)]"
           />
+          {quickEditAsset.metadata.type === 'image' && (() => {
+            const meta = quickEditAsset.metadata as ImageMetadata
+            const isMap = meta.mode === 'map'
+            const imgSlider = (label: string, field: 'scaleX' | 'scaleY', min: number, max: number) => (
+              <div key={field} className="mt-2">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[10px] text-white">{label}</span>
+                  <span className="text-[10px] text-[var(--accent)] font-mono">{(meta[field] ?? 1).toFixed(2)}x</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label={label}
+                  min={min}
+                  max={max}
+                  step={0.05}
+                  value={meta[field] ?? 1}
+                  onChange={(e) => handleImageMetaPatch(quickEditAsset.id, { [field]: parseFloat(e.target.value) })}
+                  className="w-full h-1 accent-[var(--accent)]"
+                />
+              </div>
+            )
+            return (
+              <>
+                <div className="mt-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[10px] text-white">{t('dm.itemMode', 'Modo')}</span>
+                    <span className="text-[10px] text-[var(--accent)] font-mono">{isMap ? t('dm.itemModeMap', 'Mapa') : t('dm.itemModeAsset', 'Asset')}</span>
+                  </div>
+                  <select
+                    aria-label={t('dm.itemMode', 'Modo')}
+                    value={isMap ? 'map' : 'asset'}
+                    onChange={(e) => handleImageMetaPatch(quickEditAsset.id, { mode: e.target.value as 'asset' | 'map' })}
+                    className="w-full bg-[var(--bg-tertiary)] text-[var(--text-primary)] text-[10px] rounded px-1 py-0.5 border border-[var(--border)]"
+                  >
+                    <option value="asset">{t('dm.itemModeAsset', 'Asset')}</option>
+                    <option value="map">{t('dm.itemModeMap', 'Mapa')}</option>
+                  </select>
+                </div>
+                {!isMap && (
+                  <div className="mt-2">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[10px] text-white">{t('dm.itemOrientation', 'Orientación')}</span>
+                      <span className="text-[10px] text-[var(--accent)] font-mono">{meta.orientation === 'horizontal' ? t('dm.itemOrientationFlat', 'Horizontal') : t('dm.itemOrientationUpright', 'Vertical')}</span>
+                    </div>
+                    <select
+                      aria-label={t('dm.itemOrientation', 'Orientación')}
+                      value={meta.orientation === 'horizontal' ? 'horizontal' : 'vertical'}
+                      onChange={(e) => handleImageMetaPatch(quickEditAsset.id, { orientation: e.target.value as 'vertical' | 'horizontal' })}
+                      className="w-full bg-[var(--bg-tertiary)] text-[var(--text-primary)] text-[10px] rounded px-1 py-0.5 border border-[var(--border)]"
+                    >
+                      <option value="vertical">{t('dm.itemOrientationUpright', 'Vertical')}</option>
+                      <option value="horizontal">{t('dm.itemOrientationFlat', 'Horizontal')}</option>
+                    </select>
+                  </div>
+                )}
+                {imgSlider(t('dm.itemWidth', 'Ancho'), 'scaleX', 0.1, 5)}
+                {imgSlider(t('dm.itemHeight', 'Alto'), 'scaleY', 0.1, 5)}
+                {isMap && (
+                  <div className="mt-2">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[10px] text-white">{t('dm.itemSurfaceHeight', 'Altura de superficie')}</span>
+                      <span className="text-[10px] text-[var(--accent)] font-mono">{(meta.surfaceHeight ?? 0).toFixed(1)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label={t('dm.itemSurfaceHeight', 'Altura de superficie')}
+                      min={0}
+                      max={10}
+                      step={0.1}
+                      value={meta.surfaceHeight ?? 0}
+                      onChange={(e) => handleImageMetaPatch(quickEditAsset.id, { surfaceHeight: parseFloat(e.target.value) })}
+                      className="w-full h-1 accent-[var(--accent)]"
+                    />
+                  </div>
+                )}
+                <div className="mt-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[10px] text-white">{t('dm.itemRotation', 'Rotación')}</span>
+                    <span className="text-[10px] text-[var(--accent)] font-mono">{Math.round(quickEditAsset.rotation % 360)}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label={t('dm.itemRotation', 'Rotación')}
+                    min={0}
+                    max={360}
+                    step={1}
+                    value={quickEditAsset.rotation}
+                    onChange={(e) => {
+                      graphRef.updateItem(quickEditAsset.id, { rotation: parseFloat(e.target.value) });
+                      handleItemsChange(graphRef.getItems());
+                    }}
+                    className="w-full h-1 accent-[var(--accent)]"
+                  />
+                </div>
+              </>
+            )
+          })()}
         </div>
       )}
 
