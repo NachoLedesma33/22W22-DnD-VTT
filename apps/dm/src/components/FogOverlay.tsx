@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { FogRegion } from '../lib/fogMask'
 import type { PerceptionMask } from '../lib/playerPerception'
+import { getY, type RenderMode } from '../lib/overlayY'
 
 export const FOG_MASK_SIZE = 512
 
@@ -204,7 +205,7 @@ interface FogOverlayProps {
   color: string
   mapWidth: number
   mapHeight: number
-  renderMode?: import('@/lib/overlayY').RenderMode
+  renderMode?: RenderMode
   offsetY?: number
 }
 
@@ -218,9 +219,11 @@ export default function FogOverlay({
   renderMode = '2d',
   offsetY = 0,
 }: FogOverlayProps) {
-  void renderMode;
   const aspect = mapHeight > 0 ? mapWidth / mapHeight : 1
-  const fogY = offsetY + 0.08
+  // Altura por modo: en 2D la niebla va a y=0.08 (sobre zonas, bajo tokens);
+  // en 3D a y=6 (sobre muros y tokens). Hardcodear 0.08 dejaba el plano casi
+  // coplanar con el mapa → z-fighting: parpadeo y bandas al rotar/alejar.
+  const fogY = offsetY + getY(renderMode).fog
 
   // El tamaño va en la clave: si el aspect del mapa cambia (o se carga el fondo
   // tarde) es OTRA textura, con su propia subida correcta.
@@ -263,6 +266,11 @@ export default function FogOverlay({
         transparent
         depthWrite={false}
         depthTest={!paintsOverContent}
+        // Refuerzo anti-z-fighting: la niebla gana los empates de profundidad
+        // contra el mapa y las capas casi coplanares, a cualquier distancia.
+        polygonOffset
+        polygonOffsetFactor={-2}
+        polygonOffsetUnits={-2}
         toneMapped={false}
       />
     </mesh>
