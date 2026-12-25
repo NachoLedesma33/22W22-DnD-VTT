@@ -29,6 +29,7 @@ import {
   CharmedFx,
   CursedFx,
   BlessedFx,
+  DeadFx,
   type TokenBounds,
 } from './statusFx';
 import { extendGltfLoader } from '@/lib/gltf';
@@ -1155,10 +1156,15 @@ function StatusIconMarkers({
   const visible = statuses.filter((s) => STATUS_ICONS[s]).slice(0, 5);
   if (visible.length === 0) return null;
   const n = visible.length;
-  // Bendecido: el halo 3D flota ~0.22·height sobre la cabeza → el badge sube
-  // por encima de él con margen y se reduce al 65% para no competir.
+  // Bendecido/Muerto: el halo/las estelas flotan sobre la cabeza → el badge
+  // sube por encima con margen (Bendecido además se reduce al 65%).
   const blessed = statuses.includes('blessed');
-  const badgeY = topY + (blessed ? topY * 0.22 + tokenScale * 0.2 : 0);
+  const dead = statuses.includes('dead');
+  const badgeLift = Math.max(
+    blessed ? topY * 0.22 + tokenScale * 0.2 : 0,
+    dead ? topY * 0.20 + tokenScale * 0.2 : 0,
+  );
+  const badgeY = topY + badgeLift;
   const badgeScale = blessed ? 0.65 : 1;
   const markerScale = (s: string) => (s === 'cursed' ? 0.42 : 1) * tokenScale * badgeScale;
   return (
@@ -1227,33 +1233,8 @@ function StatusEffects({ statuses, tokenScale, topY, bounds, ghosted = false, ro
           }}
         />
       )}
-      {statuses.includes('dead') && (
-        <ParticleField
-          count={10}
-          color="#a5b4fc"
-          size={0.05}
-          scale={s}
-          spawn={(p, _t, scale) => {
-            const a = Math.random() * Math.PI * 2;
-            const r = Math.random() * 0.32 * scale;
-            p.x = Math.cos(a) * r;
-            p.z = Math.sin(a) * r;
-            p.y = 0.08 * scale + Math.random() * 0.5 * scale;
-            p.vx = (Math.random() - 0.5) * 0.04;
-            p.vy = 0.12 * scale + Math.random() * 0.08 * scale;
-            p.vz = (Math.random() - 0.5) * 0.04;
-            p.maxLife = 1.3 + Math.random() * 0.5;
-            p.sizeMul = 0.8 + Math.random() * 0.5;
-          }}
-          step={(p, dt, t, _s) => {
-            const a = Math.min(p.age / p.maxLife, 1);
-            p.x += (p.vx + Math.sin(t * 4 + p.phase) * 0.02) * dt;
-            p.y += p.vy * dt;
-            p.z += p.vz * dt;
-            return { x: p.x, y: p.y, z: p.z, s: Math.sin(Math.PI * a) * 0.85 };
-          }}
-        />
-      )}
+      {/* Muerto: siempre montado con `active` para disolver (~0.35s) al quitarlo */}
+      <DeadFx bounds={bounds} rootRef={rootRef} active={statuses.includes('dead')} />
       {statuses.includes('stunned') && <StunnedFx scale={s} bounds={bounds} />}
       {statuses.includes('shocked') && <ShockedFx scale={s} topY={topY} />}
       {statuses.includes('frozen') && <FrozenFx scale={s} topY={topY} />}

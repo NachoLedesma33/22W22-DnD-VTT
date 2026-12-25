@@ -2627,6 +2627,595 @@ export function BlessedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: 
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Muerto (rebuild): desaturación fría del token + escape del alma one-shot +
+// mancha de reposo + bruma baja + cenizas/ecos + luz fría. Espacio mundo vía
+// portal (getVisualTokenBounds), como CursedFx/BlessedFx.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const DEAD_ASH = new THREE.Color('#8a929e'); // tinte pizarra frío
+
+/** Mancha de reposo 512²: centro carbón con bordes orgánicos deshilachados. */
+function deadStainTexture(): THREE.Texture {
+  return cachedTex('deadstain', () => canvasTexture(512, (g) => {
+    const img = g.createImageData(512, 512);
+    for (let y = 0; y < 512; y++) {
+      for (let x = 0; x < 512; x++) {
+        const dx = (x - 256) / 256, dy = (y - 256) / 256;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        // ruido orgánico para bordes deshilachados
+        const n = Math.sin(x * 0.045) * Math.cos(y * 0.05) * 0.5
+                + Math.sin(x * 0.013 + y * 0.021) * 0.5;
+        const edge = 0.72 + n * 0.22;
+        const a = Math.max(0, 1 - d / edge);
+        const i = (y * 512 + x) * 4;
+        img.data[i] = 11;      // #0b0c10
+        img.data[i + 1] = 12;
+        img.data[i + 2] = 16;
+        img.data[i + 3] = Math.min(255, a * a * 200); // ~0.55 en el centro
+      }
+    }
+    g.putImageData(img, 0, 0);
+  }));
+}
+
+const DEAD_MIST_GLSL_NOISE = `
+float dHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float dNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(dHash(i), dHash(i + vec2(1,0)), f.x),
+             mix(dHash(i + vec2(0,1)), dHash(i + vec2(1,1)), f.x), f.y);
+}
+float dFbm(vec2 p) {
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) { v += a * dNoise(p); p *= 2.03; a *= 0.5; }
+  return v;
+}
+`;
+
+/** Bruma baja: quads billboard con fBm oscuro que se desplaza despacio. */
+function deadMistMaterial(seed: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uSeed: { value: seed },
+      uOpacity: { value: 0.3 },
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uSeed;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      ${DEAD_MIST_GLSL_NOISE}
+      void main() {
+        vec2 p = vUv * vec2(2.6, 1.5);
+        float n = dFbm(p + vec2(uSeed * 7.0 + uTime * 0.045, uSeed * 3.0 - uTime * 0.02));
+        float n2 = dFbm(p * 1.9 - vec2(uTime * 0.03, uSeed * 5.0));
+        float body = smoothstep(0.32, 0.78, n * 0.68 + n2 * 0.32);
+        // fade en los 4 bordes del quad
+        float ex = smoothstep(0.0, 0.3, vUv.x) * (1.0 - smoothstep(0.7, 1.0, vUv.x));
+        float ey = smoothstep(0.0, 0.35, vUv.y) * (1.0 - smoothstep(0.65, 1.0, vUv.y));
+        float a = body * ex * ey * uOpacity;
+        vec3 col = mix(vec3(0.11, 0.12, 0.15), vec3(0.36, 0.39, 0.44), n);
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+  });
+}
+
+/** Estela del alma: tubo sobre espiral ascendente, scroll + revelado por uProgress. */
+function deadTrailMaterial(seed: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uSeed: { value: seed },
+      uProgress: { value: 0 },
+      uOpacity: { value: 0.85 },
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uSeed;
+      uniform float uProgress;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        float along = vUv.x;
+        if (along > uProgress + 0.03) discard;
+        float lead = smoothstep(uProgress - 0.1, uProgress, along);
+        float tail = pow(1.0 - along, 1.5);
+        float flow = 0.65 + 0.35 * sin(along * 34.0 - uTime * 10.0 + uSeed);
+        float a = tail * lead * flow * uOpacity;
+        vec3 col = mix(vec3(0.416, 0.373, 0.659), vec3(0.859, 0.902, 1.0), pow(1.0 - along, 1.3));
+        gl_FragColor = vec4(col * 1.25, a);
+      }
+    `,
+  });
+}
+
+/** Tubo en espiral ascendente desde el origen local (y=0 = centro del portal). */
+function deadTrailGeometry(seed: number, radiusXZ: number, height: number): THREE.BufferGeometry {
+  const pts: THREE.Vector3[] = [];
+  const N = 30;
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    const ang = t * Math.PI * 2 * 1.7 + seed * 2.1;
+    const rad = radiusXZ * (1.05 * (1 - t) + 0.12);
+    pts.push(new THREE.Vector3(
+      Math.cos(ang) * rad,
+      t * height * 1.15,
+      Math.sin(ang) * rad,
+    ));
+  }
+  const curve = new THREE.CatmullRomCurve3(pts);
+  return new THREE.TubeGeometry(curve, 56, Math.max(0.016, radiusXZ * 0.045), 6, false);
+}
+
+interface DeadMatPair { orig: THREE.Material; clone: THREE.Material }
+interface DeadMatSnap { c: THREE.Color; e: THREE.Color; ei: number }
+interface DeadMatRecord { mesh: THREE.Mesh; pairs: DeadMatPair[]; wasArray: boolean }
+
+/**
+ * Muerto: `active` controla el estado; el componente queda montado para poder
+ * disolver (~0.35s) bruma/sombra/materiales al quitarlo. tiltOnDeath (off por
+ * defecto) ladea levemente el token y restaura su rotación exacta.
+ */
+export function DeadFx({
+  bounds,
+  rootRef,
+  active,
+  tiltOnDeath = false,
+}: {
+  bounds: TokenBounds;
+  rootRef?: React.RefObject<THREE.Group | null>;
+  active: boolean;
+  tiltOnDeath?: boolean;
+}) {
+  const scene = useThree((s) => s.scene);
+  const portalRef = useRef<THREE.Group>(null);
+  const stainRef = useRef<THREE.Mesh>(null);
+  const mistRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const trailRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const burstRef = useRef<THREE.InstancedMesh>(null);
+  const lightRef = useRef<THREE.PointLight>(null);
+  const [vb, setVb] = useState<VisualTokenBounds | null>(null);
+  const vbRef = useRef<VisualTokenBounds | null>(null);
+  const groundYRef = useRef(0);
+  const frameRef = useRef(0);
+  const [mounted, setMounted] = useState(false);
+
+  // desaturación: clones por mesh + snapshot de originales en WeakMap
+  const recordsRef = useRef(new Map<THREE.Mesh, DeadMatRecord>());
+  const snapsRef = useRef(new WeakMap<THREE.Material, DeadMatSnap>());
+  const amtRef = useRef(0);          // 0..1, fade de "se apaga la vida"
+  const wasActiveRef = useRef(false);
+  const burstTRef = useRef(-1);      // -1 = sin burst; 0..1.4s one-shot
+  const burstParts = useRef<Float32Array | null>(null);
+  const tiltRef = useRef<{ x: number; y: number; z: number } | null>(null);
+
+  const mistMats = useMemo(() => [0, 1, 2, 3, 4].map((i) => deadMistMaterial(i * 1.7)), []);
+  const trailMats = useMemo(() => [0, 1, 2].map((i) => deadTrailMaterial(i * 2.3)), []);
+  const stainMat = useMemo(() => new THREE.MeshBasicMaterial({
+    map: deadStainTexture(),
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+    depthTest: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    toneMapped: false,
+  }), []);
+  const burstGeo = useMemo(() => new THREE.SphereGeometry(1, 5, 4), []);
+  const burstMat = useMemo(() => new THREE.MeshBasicMaterial({
+    color: '#2b2e3a', transparent: true, opacity: 0.85,
+    depthWrite: false, toneMapped: false,
+  }), []);
+  useEffect(() => () => {
+    mistMats.forEach((m) => m.dispose());
+    trailMats.forEach((m) => m.dispose());
+    stainMat.dispose();
+    burstGeo.dispose();
+    burstMat.dispose();
+    restoreDeadMaterials(recordsRef.current);
+    // texturas cachedTex: compartidas, no disponer
+  }, [mistMats, trailMats, stainMat, burstGeo, burstMat]);
+
+  // medidas derivadas
+  const radiusXZ = vb ? vb.radiusXZ : bounds.radius;
+  const height = vb ? vb.height : bounds.topY;
+  const groundLocalY = vb ? groundYRef.current - vb.worldCenter.y : -bounds.centerY;
+  const trailRadius = vb?.radiusXZ ?? bounds.radius;
+  const trailHeight = vb?.height ?? bounds.topY;
+
+  /** Clona materiales del cuerpo del token (poda isVfx; meshes nuevos se agregan). */
+  const ensureRecords = () => {
+    const root = rootRef?.current;
+    if (!root) return;
+    const snaps = snapsRef.current;
+    const cloneOne = (m: THREE.Material): DeadMatPair => {
+      let snap = snaps.get(m);
+      if (!snap && 'color' in m) {
+        const std = m as THREE.MeshStandardMaterial;
+        snap = {
+          c: (std.color as THREE.Color).clone(),
+          e: std.emissive ? std.emissive.clone() : new THREE.Color(0, 0, 0),
+          ei: std.emissiveIntensity ?? 0,
+        };
+        snaps.set(m, snap);
+      }
+      const clone = m.clone();
+      clone.userData.deadClone = true;
+      return { orig: m, clone };
+    };
+    const walk = (obj: THREE.Object3D) => {
+      if (obj.userData?.isVfx) return; // poda: VFX, textos, proxies, sombras
+      const mesh = obj as THREE.Mesh;
+      if (recordsRef.current.has(mesh)) return;
+      if (mesh.isMesh && mesh.geometry && mesh.visible !== false) {
+        const src = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        if (src) {
+          if (Array.isArray(src)) {
+            const pairs = src.map(cloneOne);
+            recordsRef.current.set(mesh, { mesh, pairs, wasArray: true });
+            mesh.material = pairs.map((p) => p.clone) as unknown as THREE.Material[];
+          } else if (!src.userData?.deadClone) {
+            const pairs = [cloneOne(src)];
+            recordsRef.current.set(mesh, { mesh, pairs, wasArray: false });
+            mesh.material = pairs[0].clone;
+          }
+        }
+      }
+      for (const child of obj.children) walk(child);
+    };
+    walk(root);
+  };
+
+  /** Aplica el grado de "muerte" (amt 0..1) sobre los clones. */
+  const applyDeadLook = (amt: number) => {
+    if (recordsRef.current.size === 0) return;
+    const k = amt * amt * (3 - 2 * amt); // smoothstep
+    const tmp = _tmpC1, gray = _tmpC2, cold = _tmpC3;
+    recordsRef.current.forEach((rec) => {
+      rec.pairs.forEach((pair) => {
+        const snap = snapsRef.current.get(pair.orig);
+        const cm = pair.clone as THREE.MeshStandardMaterial;
+        if (!snap || !cm.color) return;
+        tmp.copy(snap.c);
+        const lum = tmp.r * 0.299 + tmp.g * 0.587 + tmp.b * 0.114;
+        gray.setScalar(lum);
+        tmp.lerp(gray, 0.8 * k);               // drenar saturación ~80%
+        tmp.lerp(cold.copy(DEAD_ASH), 0.16 * k); // tinte pizarra frío
+        tmp.multiplyScalar(1 - 0.15 * k);      // -15% brillo
+        cm.color.copy(tmp);
+        if (cm.emissive) {
+          cm.emissive.copy(snap.e).multiplyScalar(1 - 0.55 * k);
+          cm.emissiveIntensity = snap.ei * (1 - 0.5 * k);
+        }
+      });
+    });
+  };
+
+  const initBurst = () => {
+    const n = 14;
+    const arr = new Float32Array(n * 8); // x,y,z,vx,vy,vz,life,age
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = radiusXZ * (0.5 + Math.random() * 0.7);
+      const o = i * 8;
+      arr[o] = Math.cos(a) * r;
+      arr[o + 1] = groundLocalY + 0.05;
+      arr[o + 2] = Math.sin(a) * r;
+      const sp = (0.5 + Math.random() * 0.9) * radiusXZ;
+      arr[o + 3] = Math.cos(a) * sp;
+      arr[o + 4] = 0.8 + Math.random() * 1.4;
+      arr[o + 5] = Math.sin(a) * sp;
+      arr[o + 6] = 0.7 + Math.random() * 0.5;
+      arr[o + 7] = 0;
+    }
+    burstParts.current = arr;
+  };
+
+  useFrame(({ clock }, dt) => {
+    const d = Math.min(dt, 0.05);
+    const t = clock.elapsedTime;
+    mistMats.forEach((m) => { m.uniforms.uTime.value = t; });
+    trailMats.forEach((m) => { m.uniforms.uTime.value = t; });
+    stainMat.opacity = 0.9 * amtRef.current;
+
+    // bounds vivos: recalcular cada ~12 frames (~5/s)
+    frameRef.current += 1;
+    const root = rootRef?.current;
+    if (root && (frameRef.current % 12 === 1 || !vbRef.current)) {
+      const nvb = getVisualTokenBounds(root);
+      if (nvb) {
+        vbRef.current = nvb;
+        setVb(nvb);
+      } else if (!vbRef.current) {
+        const p = root.getWorldPosition(new THREE.Vector3());
+        groundYRef.current = p.y;
+        const fb: VisualTokenBounds = {
+          worldCenter: new THREE.Vector3(p.x, p.y + bounds.centerY, p.z),
+          worldSize: new THREE.Vector3(bounds.radius * 2, bounds.topY, bounds.radius * 2),
+          radiusXZ: bounds.radius,
+          height: bounds.topY,
+          isSpherical: !bounds.isModel,
+        };
+        vbRef.current = fb;
+        setVb(fb);
+      }
+    }
+
+    // máquina de estados: activación → fade-in 0.6s; quita → fade-out 0.35s
+    if (active && !wasActiveRef.current) {
+      ensureRecords();
+      initBurst();
+      burstTRef.current = 0;
+      if (tiltOnDeath && root && !tiltRef.current) {
+        const r = root.rotation;
+        tiltRef.current = { x: r.x, y: r.y, z: r.z };
+      }
+    }
+    wasActiveRef.current = active;
+
+    if (active) {
+      amtRef.current = Math.min(1, amtRef.current + d / 0.6);
+      // meshes que terminan de cargar a mitad del fade-in también se clonan
+      if (amtRef.current < 1) ensureRecords();
+      if (burstTRef.current >= 0 && burstTRef.current < 1.4) burstTRef.current += d;
+    } else if (amtRef.current > 0) {
+      amtRef.current = Math.max(0, amtRef.current - d / 0.35);
+      if (amtRef.current === 0) {
+        restoreDeadMaterials(recordsRef.current);
+        recordsRef.current.clear();
+        if (tiltRef.current && root) {
+          root.rotation.set(tiltRef.current.x, tiltRef.current.y, tiltRef.current.z);
+          tiltRef.current = null;
+        }
+        setMounted(false);
+      }
+    }
+    applyDeadLook(amtRef.current);
+
+    // tiltOnDeath: ladeo senoidal muy leve mientras dure el estado
+    if (tiltOnDeath && active && tiltRef.current && root) {
+      root.rotation.z = tiltRef.current.z + Math.sin(t * 0.9) * 0.045;
+      root.rotation.x = tiltRef.current.x + 0.05;
+    }
+
+    const cur = vbRef.current;
+    const portal = portalRef.current;
+    // burst de ceniza: corre aunque aún no haya bounds medidos
+    if (burstRef.current && burstParts.current && burstTRef.current >= 0 && burstTRef.current < 1.4) {
+      burstRef.current.visible = mounted;
+      updateBurst(burstRef.current, burstParts.current, burstTRef.current, d, _tmpO);
+    } else if (burstRef.current) {
+      burstRef.current.visible = false;
+    }
+    if (!cur || !portal || !mounted) return;
+    portal.position.copy(cur.worldCenter);
+    if (root) groundYRef.current = root.getWorldPosition(_tmpV).y;
+    const gY = groundYRef.current - cur.worldCenter.y;
+    const maxY = cur.worldSize.y * 0.5;
+    const h = cur.height;
+    const r = cur.radiusXZ;
+    const mdl = !cur.isSpherical;
+
+    // stain + bruma + estelas
+    if (stainRef.current) {
+      stainRef.current.position.set(0, gY + 0.012, 0);
+      stainRef.current.scale.setScalar(r * (mdl ? 1.45 : 1.38));
+    }
+    for (let i = 0; i < mistRefs.current.length; i++) {
+      const m = mistRefs.current[i];
+      if (!m) continue;
+      const a = (i / 4) * Math.PI * 2 + 0.6;
+      const rr = r * (0.75 + (i % 3) * 0.28);
+      m.position.set(Math.cos(a) * rr, gY + h * (0.04 + 0.055 * i), Math.sin(a) * rr);
+      const ms = r * (1.1 + (i % 2) * 0.5);
+      m.scale.set(ms, ms * 0.55, 1);
+    }
+    // estelas del burst: progreso 0→1 en ~1s, fade-out hasta 1.4s
+    const bt = burstTRef.current;
+    const prog = bt < 0 ? 0 : Math.min(1, bt / 1.0);
+    const fade = bt < 0 ? 0 : bt < 1.0 ? Math.min(1, bt / 0.12) : Math.max(0, 1 - (bt - 1.0) / 0.4);
+    trailRefs.current.forEach((m, i) => {
+      if (!m) return;
+      m.visible = mounted && fade > 0;
+      trailMats[i].uniforms.uProgress.value = prog;
+      trailMats[i].uniforms.uOpacity.value = 0.85 * fade;
+      if (m.visible) {
+        // cada estela nace desfasada desde la mitad del cuerpo
+        m.position.y = mdl ? maxY * 0.4 : r * 0.9;
+        m.rotation.y = i * 2.1;
+      }
+    });
+    // light frío junto a la base
+    if (lightRef.current) {
+      lightRef.current.position.set(0, gY + h * 0.25, 0);
+      lightRef.current.intensity = (0.35 + 0.2 * Math.sin(t * 0.7)) * amtRef.current;
+    }
+  });
+
+  const hasVb = vb != null;
+  const trailGeos = useMemo(() => {
+    if (!hasVb) return null;
+    return [0, 1, 2].map((i) => deadTrailGeometry(i, trailRadius, trailHeight));
+  }, [hasVb, trailRadius, trailHeight]);
+  useEffect(() => () => { trailGeos?.forEach((g) => g.dispose()); }, [trailGeos]);
+
+  useEffect(() => {
+    if (active) setMounted(true);
+  }, [active]);
+
+  if (!mounted) return null;
+
+  return createPortal(
+    <group ref={portalRef}>
+      {/* 3. mancha de reposo en el suelo */}
+      <mesh ref={stainRef} rotation={[-Math.PI / 2, 0, 0]} material={stainMat} renderOrder={52}>
+        <planeGeometry args={[2, 2]} />
+      </mesh>
+      {/* 4. bruma baja pesada (fBm, NormalBlending, tonos carbón/ceniza) */}
+      {mistMats.map((m, i) => (
+        <Billboard key={i}>
+          <mesh ref={(el) => { mistRefs.current[i] = el; }} material={m} renderOrder={53}>
+            <planeGeometry args={[1, 1]} />
+          </mesh>
+        </Billboard>
+      ))}
+      {/* 2. estelas del escape del alma (one-shot ~1.4s) */}
+      {trailGeos?.map((g, i) => (
+        <mesh
+          key={i}
+          ref={(el) => { trailRefs.current[i] = el; }}
+          geometry={g}
+          material={trailMats[i]}
+          renderOrder={56}
+          visible={false}
+        />
+      ))}
+      {/* ráfaga radial breve de ceniza desde la base */}
+      <instancedMesh
+        ref={burstRef}
+        args={[burstGeo, burstMat, 14]}
+        frustumCulled={false}
+        renderOrder={57}
+        visible={false}
+      />
+      {/* 5. cenizas en suspensión + ecos de alma */}
+      <ParticleField
+        count={22}
+        color="#8d97a8"
+        size={Math.min(0.07, Math.max(0.03, radiusXZ * 0.07))}
+        scale={1}
+        spawn={(p) => {
+          const a = Math.random() * Math.PI * 2;
+          const r = radiusXZ * (1.0 + Math.random() * 0.3);
+          p.phase = a;
+          p.vx = Math.cos(a) * r;
+          p.vz = Math.sin(a) * r;
+          p.vy = 0.92 + Math.random() * 0.08; // deriva hacia abajo muy lenta
+          p.y = groundLocalY + Math.random() * height * 0.75;
+          p.maxLife = 6 + Math.random() * 3;
+          p.sizeMul = 0.5 + Math.random() * 0.9;
+        }}
+        step={(p, _dt, t) => {
+          const k = Math.min(p.age / p.maxLife, 1);
+          const sway = Math.sin(t * 0.7 + p.phase) * 0.08 * radiusXZ;
+          const sway2 = Math.cos(t * 0.55 + p.phase * 1.3) * 0.08 * radiusXZ;
+          return {
+            x: p.vx + sway,
+            y: p.y - p.age * p.vy * height * 0.12,
+            z: p.vz + sway2,
+            s: Math.sin(Math.PI * k) * 0.8,
+          };
+        }}
+      />
+      <ParticleField
+        count={8}
+        color="#8c82e6"
+        size={Math.min(0.06, Math.max(0.025, radiusXZ * 0.06))}
+        scale={1}
+        additive
+        spawn={(p) => {
+          const a = Math.random() * Math.PI * 2;
+          const r = radiusXZ * (0.1 + Math.random() * 0.3);
+          p.phase = a;
+          p.vx = Math.cos(a) * r;
+          p.vz = Math.sin(a) * r;
+          p.vy = height * (0.45 + Math.random() * 0.2); // suben pero no superan la cabeza
+          p.y = groundLocalY + 0.1 + Math.random() * height * 0.2;
+          p.maxLife = 5 + Math.random() * 3;
+          p.sizeMul = 0.6 + Math.random() * 0.7;
+        }}
+        step={(p, _dt, t) => {
+          const k = Math.min(p.age / p.maxLife, 1);
+          const wob = Math.sin(t * 1.1 + p.phase) * 0.05 * radiusXZ;
+          return {
+            x: p.vx + Math.cos(p.phase + Math.PI / 2) * wob,
+            y: p.y + k * p.vy,
+            z: p.vz + Math.sin(p.phase + Math.PI / 2) * wob,
+            s: Math.sin(Math.PI * k) * (0.6 + 0.4 * Math.sin(t * 2.4 + p.phase)),
+          };
+        }}
+      />
+      {/* 6. luz fría tenue junto a la base */}
+      <pointLight
+        ref={lightRef}
+        color="#6f7ea8"
+        position={[0, groundLocalY + height * 0.25, 0]}
+        distance={Math.max(2.5, radiusXZ * 4)}
+        decay={2}
+        intensity={0.4}
+      />
+    </group>,
+    scene,
+  );
+}
+
+function restoreDeadMaterials(records: Map<THREE.Mesh, DeadMatRecord>) {
+  records.forEach((rec) => {
+    if (rec.wasArray) {
+      rec.mesh.material = rec.pairs.map((p) => p.orig) as unknown as THREE.Material[];
+    } else {
+      rec.mesh.material = rec.pairs[0].orig;
+    }
+    rec.pairs.forEach((p) => p.clone.dispose());
+  });
+  records.clear();
+}
+
+function updateBurst(
+  mesh: THREE.InstancedMesh,
+  parts: Float32Array,
+  burstT: number,
+  dt: number,
+  dummy: THREE.Object3D,
+) {
+  if (burstT < 0 || burstT >= 1.4) {
+    mesh.visible = false;
+    return;
+  }
+  mesh.visible = true;
+  const n = parts.length / 8;
+  for (let i = 0; i < n; i++) {
+    const o = i * 8;
+    parts[o + 7] += dt;
+    const age = parts[o + 7];
+    const life = parts[o + 6];
+    if (age < life) {
+      parts[o] += parts[o + 3] * dt;
+      parts[o + 1] += parts[o + 4] * dt;
+      parts[o + 2] += parts[o + 5] * dt;
+      parts[o + 4] -= 1.4 * dt; // gravedad suave: la ceniza cae
+    }
+    const k = Math.min(age / life, 1);
+    const s = 0.05 * (1 - k * 0.7);
+    dummy.position.set(parts[o], parts[o + 1], parts[o + 2]);
+    dummy.scale.setScalar(Math.max(s, 0.0001));
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+}
+
+const _tmpO = new THREE.Object3D();
+const _tmpC1 = new THREE.Color();
+const _tmpC2 = new THREE.Color();
+const _tmpC3 = new THREE.Color('#8a929e');
 // Aturdido (rebuild): orbitadores-estela dorados coronando la cabeza.
 // Cada orbitador = sprite de estrella (núcleo + spikes de difracción) con un
 // tubo de estela que lo sigue por su plano orbital inclinado.
