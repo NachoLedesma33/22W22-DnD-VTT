@@ -2761,7 +2761,7 @@ export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: R
   }), []);
   // estela de humo: PUFFS sprites por fantasma, cabeza magenta → cola humo
   // oscuro. Materiales compartidos por índice k entre los 4 fantasmas.
-  const PUFFS = 14;
+  const PUFFS = 18;
   const puffMats = useMemo(() => Array.from({ length: PUFFS }, (_, k) => {
     const f = k / (PUFFS - 1);
     const mat = new THREE.SpriteMaterial({
@@ -2769,7 +2769,7 @@ export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: R
       blending: THREE.NormalBlending, toneMapped: false,
     });
     mat.color.set('#e83cff').lerp(new THREE.Color('#160024'), Math.pow(f, 0.8));
-    mat.opacity = 0.8 * Math.pow(1 - f, 1.2);
+    mat.opacity = 0.95 * Math.pow(1 - f, 1.1);
     return mat;
   }), [PUFFS]);
   const puffJitter = useMemo(() => Array.from({ length: PUFFS }, () => ({
@@ -2844,7 +2844,7 @@ export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: R
       for (let k = 0; k < PUFFS; k++) {
         const sp = puffRefs.current[i * PUFFS + k];
         if (!sp) continue;
-        const ak = angle - 0.16 * k;
+        const ak = angle - 0.13 * k;
         const rr = orbitR * (0.965 - 0.05 * (k / PUFFS));
         const j = puffJitter[k];
         const py = yOff + Math.sin(ak * 2 + g.phase) * vertWave
