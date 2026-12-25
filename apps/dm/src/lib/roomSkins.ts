@@ -272,5 +272,12 @@ export function getRoomSkin(id?: string | null): RoomSkin {
   if (!skin.modelUrl || BACKGROUND_NO_BOOST.has(skin.id)) return skin;
   // El boost lo aplica RoomBackground con anclaje de piso (ver scaleBoost):
   // modelScale/floorOffset quedan como están y el modelo crece desde su base.
-  return { ...skin, scaleBoost: BACKGROUND_SCALE_BOOST, roomRadius: skin.roomRadius * BACKGROUND_SCALE_BOOST };
+  // roomRadius alimenta el límite de zoom (maxDistance ≈ radius·0.9): se
+  // multiplica por el boost pero se topa en 100000 para no pasar el `far`
+  // de la cámara (200000) y romper el depth buffer.
+  return {
+    ...skin,
+    scaleBoost: BACKGROUND_SCALE_BOOST,
+    roomRadius: Math.min(skin.roomRadius * BACKGROUND_SCALE_BOOST, 100000),
+  };
 }

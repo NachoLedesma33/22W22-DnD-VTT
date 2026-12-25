@@ -336,6 +336,11 @@ function SceneBackgroundVideo({ url, mapScale = 1, offsetX = 0, offsetZ = 0, off
     const tex = new THREE.VideoTexture(video);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = gl.capabilities.getMaxAnisotropy();
+    // Mipmaps explícitos: sin ellos la textura minifica mal al alejarse
+    // (moiré/temblor en el fondo del mapa).
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     textureRef.current = tex;
     const onMeta = () => {
       if (video.videoWidth && video.videoHeight) {
@@ -389,6 +394,9 @@ function SceneBackgroundImage({ url, mapScale = 1, offsetX = 0, offsetZ = 0, off
     });
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = gl.capabilities.getMaxAnisotropy();
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     return () => {
       alive = false;
     };
@@ -1817,7 +1825,10 @@ const SceneRendererImpl = function SceneRenderer({
       <Canvas
         dpr={readOnly ? 1 : [1, 2]}
         gl={{ powerPreference: 'high-performance', antialias: !readOnly }}
-        camera={{ position: [skin.camera?.x ?? 0, skin.camera?.y ?? 8, skin.camera?.z ?? 8], fov: 50, near: 0.1, far: 1000000 }}
+        // near/far ajustados: el far gigante (1e6) destruía la precisión del
+      // depth buffer y las texturas minificadas hacían moiré al zoom out.
+      // 200000 cubre el maxDistance de los skins (roomRadius tope 100000).
+      camera={{ position: [skin.camera?.x ?? 0, skin.camera?.y ?? 8, skin.camera?.z ?? 8], fov: 50, near: 0.5, far: 200000 }}
         onCreated={({ gl }) => { gl.setClearColor('#0b1020', 1); }}
         style={{ width: '100%', height: '100%' }}
         onPointerMissed={handleCanvasPointerMissed}
