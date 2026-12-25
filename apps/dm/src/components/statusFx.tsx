@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFrame, useThree, createPortal } from '@react-three/fiber';
+import { getVisualTokenBounds, type VisualTokenBounds } from '@/lib/tokenBounds';
 import { Billboard } from '@react-three/drei';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -2706,7 +2707,7 @@ function ghostMaskMaterial(): THREE.ShaderMaterial {
     depthTest: true,
     toneMapped: false,
     side: THREE.DoubleSide,
-    uniforms: { uTime: { value: 0 }, uMap: { value: ghostfaceTexture() } },
+    uniforms: { uTime: { value: 0 }, uMap: { value: ghostfaceTexture() }, uOpacity: { value: 1 } },
     vertexShader: `
       uniform float uTime;
       varying vec2 vUv;
@@ -2723,6 +2724,7 @@ function ghostMaskMaterial(): THREE.ShaderMaterial {
     fragmentShader: `
       uniform sampler2D uMap;
       uniform float uTime;
+      uniform float uOpacity;
       varying vec2 vUv;
       void main() {
         vec4 tex = texture2D(uMap, vUv);
@@ -2730,7 +2732,7 @@ function ghostMaskMaterial(): THREE.ShaderMaterial {
         // la base de la capucha se deshace en humo
         float edge = smoothstep(0.0, 0.12, vUv.y + sin(vUv.x * 34.0 + uTime * 2.4) * 0.025);
         float shimmer = 0.92 + 0.08 * sin(uTime * 2.0 + vUv.y * 18.0);
-        gl_FragColor = vec4(tex.rgb, tex.a * edge * shimmer);
+        gl_FragColor = vec4(tex.rgb, tex.a * edge * shimmer * uOpacity);
       }
     `,
   });
@@ -2798,104 +2800,175 @@ function ghostRibbonMaterial(): THREE.ShaderMaterial {
   });
 }
 
-/** Maldito: 4 máscaras Ghostface espectrales orbitando el token. */
-export function CursedFx({ scale, bounds }: { scale: number; bounds: TokenBounds }) {
-  const spinRefs = useRef<(THREE.Group | null)[]>([]);
-  const bobRefs = useRef<(THREE.Group | null)[]>([]);
-  const lightRef = useRef<THREE.PointLight>(null);
-  const maskMat = useMemo(() => ghostMaskMaterial(), []);
-  const ribbonMat = useMemo(() => ghostRibbonMaterial(), []);
-  const haloTex = useMemo(() => cursedHaloTexture(), []);
-  const haloMat = useMemo(() => new THREE.SpriteMaterial({
-    map: haloTex, color: '#d946ef', transparent: true, opacity: 0.35,
-    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
-  }), [haloTex]);
-  useEffect(() => () => {
-    maskMat.dispose(); ribbonMat.dispose(); haloMat.dispose();
-  }, [maskMat, ribbonMat, haloMat]);
 
-  const isModel = bounds.isModel;
-  const ghostH = isModel ? bounds.topY * 0.32 : bounds.radius * 0.72;
+/** Maldito: 4 máscaras Ghostface en órbita 360° real alrededor del centro
+ *  visual del token. Se renderiza vía portal en la escena (espacio mundo,
+ *  escala 1) para que la posición/tamaño salgan de getVisualTokenBounds y la
+ *  oclusión sea la del depth buffer, no de renderOrder. */
+export function CursedFx({ bounds, rootRef }: { bounds: TokenBounds; rootRef?: React.RefObject<THREE.Group | null> }) {
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+  const portalRef = useRef<THREE.Group>(null);
+  const ghostRefs = useRef<(THREE.Group | null)[]>([]);
+  const ribbonRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const lightRef = useRef<THREE.PointLight>(null);
+  const [vb, setVb] = useState<VisualTokenBounds | null>(null);
+  const vbRef = useRef<VisualTokenBounds | null>(null);
+  const groundYRef = useRef(0);
+  const frameRef = useRef(0);
+
+  const maskMats = useMemo(() => [0, 1, 2, 3].map(() => ghostMaskMaterial()), []);
+  const ribbonMat = useMemo(() => ghostRibbonMaterial(), []);
+  const haloMat = useMemo(() => new THREE.SpriteMaterial({
+    map: cursedHaloTexture(), color: '#d946ef', transparent: true, opacity: 0.35,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  }), []);
+  useEffect(() => () => {
+    maskMats.forEach((m) => m.dispose());
+    ribbonMat.dispose();
+    haloMat.dispose(); // la textura es cachedTex compartida: no disponerla
+  }, [maskMats, ribbonMat, haloMat]);
+
+  // medidas derivadas de los bounds visuales (mundo)
+  const isModel = vb ? !vb.isSpherical : bounds.isModel;
+  const radiusXZ = vb ? vb.radiusXZ : bounds.radius;
+  const height = vb ? vb.height : bounds.topY;
+  const orbitR = radiusXZ * (isModel ? 1.18 : 1.24);
+  const yOff = isModel ? height * 0.08 : 0;
+  const vertWave = isModel ? height * 0.14 : radiusXZ * 0.25;
+  const ghostH = isModel ? height * 0.28 : radiusXZ * 0.65;
   const ghostW = ghostH * 0.8;
 
-  const ghosts = useMemo(() => Array.from({ length: 4 }, (_, i) => {
-    const orbR = bounds.radius * (isModel ? 1.15 + i * 0.05 : 1.18 + i * 0.045);
-    return {
-      orbR,
-      speed: (0.5 + i * 0.13) * (i % 2 === 0 ? 1 : -1),
-      phase: i * 1.9,
-      tiltX: 0.5 + (i % 3) * 0.3,
-      tiltZ: (i - 1.5) * 0.22,
-      yBase: isModel
-        ? bounds.centerY + (bounds.headY - bounds.centerY) * (0.25 + i * 0.18)
-        : bounds.centerY,
-      yAmp: isModel ? bounds.radius * 0.08 : bounds.radius * 0.28,
-      ySpeed: 0.5 + i * 0.15,
-      ribbon: buildGhostRibbon(orbR, 1.9, ghostH * 0.55),
-    };
-  }), [bounds.radius, bounds.centerY, bounds.headY, isModel, ghostH]);
-  useEffect(() => () => ghosts.forEach((g2) => g2.ribbon.dispose()), [ghosts]);
+  // estela: una geometría compartida (misma órbita para los 4), se re-hace si
+  // cambian las medidas del token
+  const ribbonKeyR = Math.round(orbitR * 100);
+  const ribbonKeyH = Math.round(ghostH * 100);
+  const ribbonGeo = useMemo(
+    () => buildGhostRibbon(Math.max(orbitR, 0.05), 1.9, Math.max(ghostH * 0.55, 0.02)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ribbonKeyR, ribbonKeyH],
+  );
+  useEffect(() => () => ribbonGeo.dispose(), [ribbonGeo]);
+
+  const ghosts = useMemo(() => [0, 1, 2, 3].map((i) => ({
+    phase: (i / 4) * Math.PI * 2,
+    speed: 0.45 + i * 0.12,
+  })), []);
 
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
-    maskMat.uniforms.uTime.value = t;
+    maskMats.forEach((m) => { m.uniforms.uTime.value = t; });
     ribbonMat.uniforms.uTime.value = t;
-    ghosts.forEach((g2, i) => {
-      const spin = spinRefs.current[i];
-      if (spin) spin.rotation.y = t * g2.speed + g2.phase;
-      const bob = bobRefs.current[i];
-      if (bob) bob.position.y = g2.yBase + Math.sin(t * g2.ySpeed + g2.phase * 2.0) * g2.yAmp;
+    // bounds vivos: recalcular cada ~12 frames (~5/s, solo con el estado activo)
+    frameRef.current += 1;
+    const root = rootRef?.current;
+    if (root && (frameRef.current % 12 === 1 || !vbRef.current)) {
+      const nvb = getVisualTokenBounds(root);
+      if (nvb) {
+        vbRef.current = nvb;
+        setVb(nvb);
+      } else if (!vbRef.current) {
+        // fallback proxy: raíz del token + bounds calculados a mano
+        const p = root.getWorldPosition(new THREE.Vector3());
+        groundYRef.current = p.y;
+        const fb: VisualTokenBounds = {
+          worldCenter: new THREE.Vector3(p.x, p.y + bounds.centerY, p.z),
+          worldSize: new THREE.Vector3(bounds.radius * 2, bounds.topY, bounds.radius * 2),
+          radiusXZ: bounds.radius,
+          height: bounds.topY,
+          isSpherical: !bounds.isModel,
+        };
+        vbRef.current = fb;
+        setVb(fb);
+      }
+    }
+    const cur = vbRef.current;
+    const portal = portalRef.current;
+    if (!cur || !portal) return;
+    portal.position.copy(cur.worldCenter);
+    if (root) groundYRef.current = root.getWorldPosition(_tmpV).y;
+    const camDir = _tmpV2.copy(camera.position).sub(cur.worldCenter).normalize();
+
+    ghosts.forEach((g, i) => {
+      const angle = g.phase + t * g.speed;
+      const lx = Math.cos(angle) * orbitR;
+      const lz = Math.sin(angle) * orbitR;
+      const ly = yOff + Math.sin(angle * 2 + g.phase) * vertWave;
+      const gm = ghostRefs.current[i];
+      if (gm) gm.position.set(lx, ly, lz);
+      // estela: mismo arco orbital, rotada para que la cabeza siga al fantasma
+      const rb = ribbonRefs.current[i];
+      if (rb) {
+        rb.rotation.y = -angle;
+        rb.position.y = ly;
+      }
+      // dim al pasar por la mitad trasera respecto a la cámara
+      _tmpV.set(lx, ly * 0.4, lz).normalize();
+      const behind = _tmpV.dot(camDir) < 0;
+      const target = behind ? 0.78 : 1;
+      const u = maskMats[i].uniforms.uOpacity;
+      u.value += (target - u.value) * 0.08;
     });
     if (lightRef.current) {
       lightRef.current.intensity = 0.7 + Math.sin(t * 1.8) * 0.25 + Math.sin(t * 4.3) * 0.1;
     }
   });
 
-  return (
-    <group>
-      {/* aura circular violeta oscuro en la base */}
-      <GroundDecal radius={bounds.radius * 1.25} color="#241040" opacity={0.45} roughness={1} y={0.01} />
-      {ghosts.map((g2, i) => (
-        <group key={i} rotation={[g2.tiltX, 0, g2.tiltZ]}>
-          <group ref={(el) => { spinRefs.current[i] = el; }}>
-            {/* grupo de altura: bob vertical compartido por máscara y estela */}
-            <group ref={(el) => { bobRefs.current[i] = el; }}>
-              {/* estela de humo: cinta que se afina hacia la cola, centrada
-                  en el origen de la órbita */}
-              <mesh geometry={g2.ribbon} material={ribbonMat} renderOrder={54} />
-              <group position={[g2.orbR, 0, 0]}>
-                <Billboard>
-                  {/* halo espectral detrás de la máscara */}
-                  <sprite material={haloMat} scale={[ghostH * 1.5, ghostH * 1.9, 1]} renderOrder={55} />
-                  {/* máscara Ghostface: NormalBlending, depthTest activo */}
-                  <mesh material={maskMat} renderOrder={56}>
-                    <planeGeometry args={[ghostW, ghostH]} />
-                  </mesh>
-                </Billboard>
-              </group>
-            </group>
-          </group>
+  return createPortal(
+    <group ref={portalRef}>
+      {/* aura circular violeta oscuro en la base (suelo real del token) */}
+      <GroundDecal
+        radius={radiusXZ * 1.25}
+        color="#241040"
+        opacity={0.45}
+        roughness={1}
+        y={(vb ? groundYRef.current - vb.worldCenter.y : -bounds.centerY) + 0.01}
+      />
+      {ghosts.map((_, i) => (
+        <group key={i} ref={(el) => { ghostRefs.current[i] = el; }}>
+          <Billboard>
+            <sprite material={haloMat} scale={[ghostH * 1.5, ghostH * 1.9, 1]} />
+            <mesh material={maskMats[i]}>
+              <planeGeometry args={[ghostW, ghostH]} />
+            </mesh>
+          </Billboard>
         </group>
       ))}
-      {/* chispas de alma residuales */}
+      {/* estelas de humo: hermanas de los fantasmas, centradas en el origen
+          de la órbita y rotadas para que la cabeza siga a cada máscara */}
+      {ghosts.map((_, i) => (
+        <mesh key={`r${i}`} ref={(el) => { ribbonRefs.current[i] = el; }} geometry={ribbonGeo} material={ribbonMat} />
+      ))}
+      {/* chispas de alma residuales (coords mundo) */}
       <AmbientPoints
         count={14}
-        scale={scale}
-        radius={(bounds.radius / scale) * 1.1}
-        baseY={bounds.centerY}
-        height={(bounds.headY - bounds.centerY) * 1.1}
+        scale={1}
+        radius={radiusXZ * 1.1}
+        baseY={(vb ? groundYRef.current - vb.worldCenter.y : -bounds.centerY) + 0.05}
+        height={Math.max(height, radiusXZ) * 1.1}
         dir={1}
         rate={0.28}
-        sway={0.2}
+        sway={0.1}
         turb={2.4}
         orbit={1.1}
-        size={0.032}
+        size={0.045}
         colors={[0xd946ef, 0xf0abfc, 0x7c3aed]}
         opacity={0.65}
         additive
         twinkle={0.5}
       />
-      <pointLight ref={lightRef} color="#d946ef" position={[0, bounds.centerY + (bounds.headY - bounds.centerY) * 0.6, 0]} distance={2.8 * scale} decay={2} intensity={0.7} />
-    </group>
+      <pointLight
+        ref={lightRef}
+        color="#d946ef"
+        position={[0, isModel ? height * 0.45 : 0, 0]}
+        distance={Math.max(2.2, radiusXZ * 4)}
+        decay={2}
+        intensity={0.7}
+      />
+    </group>,
+    scene,
   );
 }
+
+const _tmpV = new THREE.Vector3();
+const _tmpV2 = new THREE.Vector3();

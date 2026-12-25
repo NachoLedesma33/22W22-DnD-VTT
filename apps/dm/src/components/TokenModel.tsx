@@ -179,6 +179,7 @@ const TokenModel = memo(function TokenModel({
     if (!petrified || shellRef.current || !cloneRef.current) return;
     const shell = cloneRef.current.clone(true);
     shell.scale.setScalar(1.015); // leve volumen de costra sobre la superficie
+    shell.userData.isVfx = true; // la costra no cuenta para bounds visuales
     shell.traverse((c) => {
       if (c instanceof THREE.Mesh && c.material instanceof THREE.Material) {
         (c as unknown as { raycast: () => void }).raycast = () => {};
@@ -289,7 +290,7 @@ const TokenModel = memo(function TokenModel({
         </group>
 
         {isSelected && (
-          <mesh position={[0, 0.02 * tokenScale, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <mesh position={[0, 0.02 * tokenScale, 0]} rotation={[-Math.PI / 2, 0, 0]} userData={{ isVfx: true }}>
             <ringGeometry args={[0.35 * tokenScale, 0.42 * tokenScale, 32]} />
             <meshBasicMaterial color="#60a5fa" />
           </mesh>
@@ -297,7 +298,7 @@ const TokenModel = memo(function TokenModel({
 
         {/* Proxy de hit: cilindro low-poly invisible (opacity 0). Recibe raycast
             del puntero en vez del GLTF — hover/drag sin tocar la malla pesada. */}
-        <mesh position={[0, (hitHeightRef.current * tokenScale) / 2, 0]}>
+        <mesh position={[0, (hitHeightRef.current * tokenScale) / 2, 0]} userData={{ isVfx: true }}>
           <cylinderGeometry args={[0.38 * tokenScale, 0.38 * tokenScale, Math.max(hitHeightRef.current * tokenScale, 0.15), 16, 1]} />
           <meshBasicMaterial transparent opacity={0} depthWrite={false} />
         </mesh>
@@ -305,20 +306,24 @@ const TokenModel = memo(function TokenModel({
 
       {/* Escombros y polvo siguiendo el borde de la disolución del petrificado */}
       {dissolving && (
-        <PetrifyDebris scale={tokenScale} radius={0.42 * tokenScale} info={dissolveInfo.current} />
+        <group userData={{ isVfx: true }}>
+          <PetrifyDebris scale={tokenScale} radius={0.42 * tokenScale} info={dissolveInfo.current} />
+        </group>
       )}
 
-      <Text
-        position={[0, -0.2 * tokenScale, 0]}
-        fontSize={0.15 * tokenScale}
-        color="#ffffff"
-        anchorX="center"
-        anchorY="middle"
-        outlineWidth={0.02 * tokenScale}
-        outlineColor="#000000"
-      >
-        {name}
-      </Text>
+      <group userData={{ isVfx: true }}>
+        <Text
+          position={[0, -0.2 * tokenScale, 0]}
+          fontSize={0.15 * tokenScale}
+          color="#ffffff"
+          anchorX="center"
+          anchorY="middle"
+          outlineWidth={0.02 * tokenScale}
+          outlineColor="#000000"
+        >
+          {name}
+        </Text>
+      </group>
     </group>
   );
 });

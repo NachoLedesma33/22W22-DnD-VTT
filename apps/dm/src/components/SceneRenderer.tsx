@@ -1088,6 +1088,7 @@ function DraggableToken({
         topY={topY}
         bounds={bounds}
         ghosted={invisible}
+        rootRef={groupRef}
       />
     </group>
   );
@@ -1107,7 +1108,7 @@ function StatusIconMarkers({
   const n = visible.length;
   const markerScale = (s: string) => (s === 'cursed' ? 0.42 : 1) * tokenScale;
   return (
-    <Billboard position={[0, topY, 0]}>
+    <Billboard position={[0, topY, 0]} userData={{ isVfx: true }}>
       {visible.map((s, i) => (
         <group key={s} position={[(i - (n - 1) / 2) * 0.42 * tokenScale, 0, 0]}>
           <mesh renderOrder={60}>
@@ -1136,10 +1137,10 @@ function StatusIconMarkers({
   );
 }
 
-function StatusEffects({ statuses, tokenScale, topY, bounds, ghosted = false }: { statuses: string[]; tokenScale: number; topY: number; bounds: TokenBounds; ghosted?: boolean }) {
+function StatusEffects({ statuses, tokenScale, topY, bounds, ghosted = false, rootRef }: { statuses: string[]; tokenScale: number; topY: number; bounds: TokenBounds; ghosted?: boolean; rootRef?: React.RefObject<THREE.Group | null> }) {
   const s = tokenScale;
   return (
-    <group>
+    <group userData={{ isVfx: true }}>
       {statuses.includes('bleeding') && <BleedingFx scale={s} topY={topY} />}
       {statuses.includes('burning') && <BurningFx scale={s} topY={topY} />}
       {statuses.includes('poisoned') && <PoisonedFx scale={s} topY={topY} />}
@@ -1202,7 +1203,7 @@ function StatusEffects({ statuses, tokenScale, topY, bounds, ghosted = false }: 
       {statuses.includes('stunned') && <StunnedFx scale={s} bounds={bounds} />}
       {statuses.includes('shocked') && <ShockedFx scale={s} topY={topY} />}
       {statuses.includes('frozen') && <FrozenFx scale={s} topY={topY} />}
-      {statuses.includes('cursed') && <CursedFx scale={s} bounds={bounds} />}
+      {statuses.includes('cursed') && <CursedFx bounds={bounds} rootRef={rootRef} />}
       {statuses.includes('sick') && <SickFx scale={s} topY={topY} />}
       {statuses.includes('petrified') && <PetrifiedFx scale={s} bounds={bounds} />}
       {statuses.includes('charmed') && <CharmedFx scale={s} bounds={bounds} />}

@@ -107,31 +107,35 @@ export default function TokenSprite({
             </mesh>
           )}
           {!texture && (
-            <Text
-              position={[0, 0.6 * tokenScale, 0.01]}
-              fontSize={fontSize}
-              color="#000000"
-              anchorX="center"
-              anchorY="middle"
-              fontWeight="bold"
-            >
-              {initials}
-            </Text>
+            <group userData={{ isVfx: true }}>
+              <Text
+                position={[0, 0.6 * tokenScale, 0.01]}
+                fontSize={fontSize}
+                color="#000000"
+                anchorX="center"
+                anchorY="middle"
+                fontWeight="bold"
+              >
+                {initials}
+              </Text>
+            </group>
           )}
         </group>
-        <Text
-          position={[0, 0.05, 0]}
-          fontSize={nameFontSize}
-          color="#ffffff"
-          anchorX="center"
-          anchorY="middle"
-          outlineWidth={0.02 * tokenScale}
-          outlineColor="#000000"
-        >
-          {name}
-        </Text>
+        <group userData={{ isVfx: true }}>
+          <Text
+            position={[0, 0.05, 0]}
+            fontSize={nameFontSize}
+            color="#ffffff"
+            anchorX="center"
+            anchorY="middle"
+            outlineWidth={0.02 * tokenScale}
+            outlineColor="#000000"
+          >
+            {name}
+          </Text>
+        </group>
         {isSelected && (
-          <mesh position={[0, 0.6 * tokenScale, -0.01]}>
+          <mesh position={[0, 0.6 * tokenScale, -0.01]} userData={{ isVfx: true }}>
             <ringGeometry args={[radius + 0.02, radius + 0.08, 32]} />
             <meshBasicMaterial color="#60a5fa" />
           </mesh>
