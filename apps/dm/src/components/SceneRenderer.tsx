@@ -1826,7 +1826,7 @@ const SceneRendererImpl = function SceneRenderer({
         <ShaderWarmup />
         {skin.modelUrl && (
           <Suspense fallback={null}>
-            <RoomBackground modelUrl={skin.modelUrl} modelScale={skin.modelScale ?? 40} floorOffset={skin.floorOffset ?? 0} offsetX={skin.offsetX ?? 0} offsetZ={skin.offsetZ ?? 0} />
+            <RoomBackground modelUrl={skin.modelUrl} modelScale={skin.modelScale ?? 40} scaleBoost={skin.scaleBoost} floorOffset={skin.floorOffset ?? 0} offsetX={skin.offsetX ?? 0} offsetZ={skin.offsetZ ?? 0} />
           </Suspense>
         )}
         <group position={[mapOffX, mapOffY, mapOffZ]}>

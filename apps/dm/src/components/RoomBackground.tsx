@@ -10,15 +10,28 @@ useGLTF.setDecoderPath('/draco/');
 interface RoomBgProps {
   modelUrl: string;
   modelScale?: number;
+  /**
+   * Multiplicador extra sobre modelScale. El modelo crece ×boost **anclado a
+   * su base**: la posición Y se compensa con la mitad del alto escalado para
+   * que el fondo del bounding box quede a la misma altura que sin boost.
+   */
+  scaleBoost?: number;
   floorOffset?: number;
   offsetX?: number;
   offsetZ?: number;
 }
 
-function GlbBg({ modelUrl, modelScale, floorOffset, offsetX, offsetZ }: RoomBgProps) {
+/** Posición Y que deja la base del modelo (min.y del Box3) en el mismo mundo
+ * que tendría con scaleBoost=1: el ambiente crece hacia arriba, no se hunde. */
+function boostedPositionY(box: THREE.Box3, modelScale: number, scaleBoost: number, floorOffset: number): number {
+  const sizeY = box.max.y - box.min.y;
+  return floorOffset + (sizeY * modelScale * (scaleBoost - 1)) / 2;
+}
+
+function GlbBg({ modelUrl, modelScale = 40, scaleBoost = 1, floorOffset = 0, offsetX = 0, offsetZ = 0 }: RoomBgProps) {
   const gltf = useGLTF(modelUrl, true, true, extendGltfLoader) as { scene: THREE.Group };
   const scene = gltf.scene;
-  const cloned = useMemo(() => {
+  const { cloned, posY } = useMemo(() => {
     const c = scene.clone(true);
     const box = new THREE.Box3().setFromObject(c);
     const center = box.getCenter(new THREE.Vector3());
@@ -31,14 +44,14 @@ function GlbBg({ modelUrl, modelScale, floorOffset, offsetX, offsetZ }: RoomBgPr
         mesh.raycast = () => {};
       }
     });
-    return c;
-  }, [scene]);
-  return <primitive object={cloned} scale={modelScale} position={[offsetX ?? 0, floorOffset ?? 0, offsetZ ?? 0]} />;
+    return { cloned: c, posY: boostedPositionY(box, modelScale, scaleBoost, floorOffset) };
+  }, [scene, modelScale, scaleBoost, floorOffset]);
+  return <primitive object={cloned} scale={modelScale * scaleBoost} position={[offsetX, posY, offsetZ]} />;
 }
 
-function FbxBg({ modelUrl, modelScale, floorOffset, offsetX, offsetZ }: RoomBgProps) {
+function FbxBg({ modelUrl, modelScale = 40, scaleBoost = 1, floorOffset = 0, offsetX = 0, offsetZ = 0 }: RoomBgProps) {
   const fbx = useLoader(FBXLoader, modelUrl) as THREE.Group;
-  const cloned = useMemo(() => {
+  const { cloned, posY } = useMemo(() => {
     const c = fbx.clone(true);
     const box = new THREE.Box3().setFromObject(c);
     const center = box.getCenter(new THREE.Vector3());
@@ -51,9 +64,9 @@ function FbxBg({ modelUrl, modelScale, floorOffset, offsetX, offsetZ }: RoomBgPr
         mesh.raycast = () => {};
       }
     });
-    return c;
-  }, [fbx]);
-  return <primitive object={cloned} scale={modelScale} position={[offsetX ?? 0, floorOffset ?? 0, offsetZ ?? 0]} />;
+    return { cloned: c, posY: boostedPositionY(box, modelScale, scaleBoost, floorOffset) };
+  }, [fbx, modelScale, scaleBoost, floorOffset]);
+  return <primitive object={cloned} scale={modelScale * scaleBoost} position={[offsetX, posY, offsetZ]} />;
 }
 
 function RoomBackground(props: RoomBgProps) {

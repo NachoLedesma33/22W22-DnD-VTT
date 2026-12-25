@@ -3,6 +3,12 @@ export type RoomSkin = {
   label: string;
   modelUrl?: string;
   modelScale?: number;
+  /**
+   * Multiplicador extra sobre `modelScale` (los fondos crecen ×N para alojar
+   * varios mapas por escena). Lo aplica RoomBackground anclando la base del
+   * modelo: el piso queda fijo y el ambiente crece hacia arriba/afuera.
+   */
+  scaleBoost?: number;
   floorOffset?: number;
   offsetX?: number;
   offsetZ?: number;
@@ -264,16 +270,7 @@ export function getRoomSkin(id?: string | null): RoomSkin {
     ROOM_SKINS.find((s) => s.id === DEFAULT_ROOM_SKIN) ??
     ROOM_SKINS[0];
   if (!skin.modelUrl || BACKGROUND_NO_BOOST.has(skin.id)) return skin;
-  const b = BACKGROUND_SCALE_BOOST;
-  const anchorY = skin.mapAnchor?.y ?? 0;
-  return {
-    ...skin,
-    modelScale: (skin.modelScale ?? 40) * b,
-    // floorOffset se aplica en mundo después del scale. Se re-deriva para que
-    // el piso del modelo quede a la misma altura (mapAnchor.y) con el ×b.
-    floorOffset: anchorY * (1 - b) + (skin.floorOffset ?? 0) * b,
-    offsetX: (skin.offsetX ?? 0) * b,
-    offsetZ: (skin.offsetZ ?? 0) * b,
-    roomRadius: skin.roomRadius * b,
-  };
+  // El boost lo aplica RoomBackground con anclaje de piso (ver scaleBoost):
+  // modelScale/floorOffset quedan como están y el modelo crece desde su base.
+  return { ...skin, scaleBoost: BACKGROUND_SCALE_BOOST, roomRadius: skin.roomRadius * BACKGROUND_SCALE_BOOST };
 }
