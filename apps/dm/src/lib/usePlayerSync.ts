@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
-import type { Character, PlayerSceneToken } from '@/lib/api';
+import type {
+  Character,
+  PendingInitiativeResponse,
+  PlayerSceneToken,
+} from '@/lib/api';
 import i18n from '@/lib/i18n';
 import type { SceneItem } from '@core/domain/types';
 import { wsReconnectDelay } from './wsBackoff';
 
-/**
- * Frecuencia del poll de revisiones. 16ms (~62/s) porque cada respuesta es un
- * GET chico contra localhost; con el WS abierto el tick no llega a ejecutarse.
- */
-/**
- * Respaldo del WS. Con WS sano NO se hace HTTP poll de revision: el server
- * pushea revision/realtime por WS. Poll HTTP solo cuando WS caido.
- */
+/** Poll HTTP de respaldo con backoff; las revisiones normales llegan por WS. */
 const POLL_FAST_MS = 2000;
 const POLL_SLOW_MS = 10000;
 const POLL_LIVE_MS = 30000;
@@ -74,7 +71,10 @@ export interface UsePlayerSyncRefs {
   wasdTargetRef: MutableRefObject<{ x: number; z: number; rotation: number } | null>;
   onMarker?: (m: { x: number; z: number; color?: string; ttl_ms?: number }) => void;
   onVfx?: (v: { type: string; from: [number, number, number]; to: [number, number, number] }) => void;
-  onCombatPending?: (p: { combat_id: string; campaign_id: string; scene_id: string; entity_type: string; entity_id: string } | null) => void;
+  onCombatPending?: (
+    pending: PendingInitiativeResponse['combatants'] | null,
+    characterId: string | null
+  ) => void;
   onAssetShared?: () => void;
   /** Tirada en vivo (de cualquier POV) empujada por WS, sin esperar el poll. */
   onDiceRoll?: (roll: import('@/lib/api').DiceRollResponse) => void;
@@ -402,6 +402,7 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
             type?: string;
             revision?: string;
             scene_id?: string;
+            character_id?: string;
             characters?: unknown[];
              x?: number;
              z?: number;
@@ -432,7 +433,12 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
           } else if (msg.type === 'combat_pending') {
             setLive(true);
             const p = (msg as { pending?: unknown }).pending;
-            onCombatPendingRef.current?.(p as { combat_id: string; campaign_id: string; scene_id: string; entity_type: string; entity_id: string } | null);
+            onCombatPendingRef.current?.(
+              Array.isArray(p)
+                ? p as PendingInitiativeResponse['combatants']
+                : null,
+              typeof msg.character_id === 'string' ? msg.character_id : null
+            );
           } else if (msg.type === 'asset_shared') {
             setLive(true);
             onAssetSharedRef.current?.();

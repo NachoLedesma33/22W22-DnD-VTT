@@ -2138,5 +2138,46 @@ EXTENSIBLE
 platforma capaz de transformar una campaña de rol en una experiencia
 visual y narrativa inmersiva.
 
+---
+
+# 121. Auditoría local del estado actual
+
+La revisión cubrió DM y jugador mediante lectura del flujo de render/sync,
+diagnósticos React, pruebas E2E dirigidas y build de producción. No equivale a
+un perfil de FPS/CPU/GPU/RAM sobre hardware real ni a una prueba de sesión larga.
+
+## Evidencia y cambios
+
+- El loop WASD del jugador programaba un timeout cada 33 ms aun en reposo. Ahora
+  solo agenda ticks mientras hay una tecla de movimiento presionada. El E2E
+  verifica cero timeouts de 33 ms en reposo durante 150 ms, que los ticks
+  aparezcan al moverse y que cesen al soltar la tecla.
+- El jugador recibe revisiones por WebSocket; HTTP queda como respaldo con
+  backoff de 2 a 10 s y reconciliación cada 30 s cuando el socket está vivo.
+  DM consulta posiciones cada 3 s si el WebSocket cae o cada 15 s si sigue vivo.
+- El POV del jugador renderiza con DPR 1 y sin antialias; el DM usa DPR 1–2 y
+  antialias. Esta diferencia reduce el coste GPU del POV de solo lectura.
+
+## Hallazgo medido: presupuesto de JavaScript
+
+`npm run perf:budget` suma todos los chunks JavaScript del build, incluidos los
+lazy. El build produjo **1,507.3 KB gzip** frente al presupuesto de **600 KB**;
+`three-vendor` representa **1,059.0 KB gzip** por sí solo. El chequeo falla.
+Este total no representa el peso de la primera carga de una ruta: para eso hay
+que medir el waterfall de cada POV. La advertencia de Vite también señala el
+chunk Three.js por superar 500 KB sin comprimir.
+
+## Riesgos por medir antes de optimizar
+
+- Durante movimiento, el jugador recalcula geometría de muros, zonas y portales
+  a cada tick de 33 ms. Su coste depende del tamaño de la escena y no se midió
+  con una escena de estrés.
+- El drag del renderer recorre el árbol Three.js por cada movimiento del puntero;
+  el clamp de fichas también recorre el árbol. No se midió el impacto con muchas
+  entidades.
+- No se capturaron FPS/frame time, heap, memoria GPU ni crecimiento durante una
+  sesión prolongada. El E2E headless no sustituye esa medición en las máquinas
+  objetivo.
+
 La complejidad debe crecer únicamente cuando la experiencia obtenida
 justifique el coste computacional y de desarrollo.
