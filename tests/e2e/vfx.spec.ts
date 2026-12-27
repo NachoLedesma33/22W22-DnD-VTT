@@ -123,8 +123,15 @@ test.describe('VFX', () => {
       { timeout: 15_000 },
     ).then((r) => { posted = true; return r; });
 
-    const box = await player.locator('canvas').first().boundingBox();
-    expect(box).not.toBeNull();
+    // SceneRenderer se carga en un chunk lazy y la POV muestra "Cargando escena..."
+    // hasta que monta; medir el canvas enseguida devolvia null y el test fallaba
+    // solo por timing (mas marcado en el runner lento del CI).
+    const canvas = player.locator('canvas').first();
+    await expect(canvas).toBeVisible({ timeout: 30_000 });
+    await expect
+      .poll(async () => (await canvas.boundingBox())?.width ?? 0, { timeout: 30_000 })
+      .toBeGreaterThan(0);
+    const box = (await canvas.boundingBox())!;
     for (const fx of [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8]) {
       if (posted) break;
       for (const fy of [0.4, 0.5, 0.6, 0.7]) {

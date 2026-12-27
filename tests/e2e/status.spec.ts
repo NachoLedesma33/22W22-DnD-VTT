@@ -27,21 +27,22 @@ async function openTokenMenu(
     await page.getByLabel('Escena activa').selectOption(sceneId);
   }
   const canvas = page.locator('canvas').first();
-  await expect(canvas).toBeVisible({ timeout: 15_000 });
+  await expect(canvas).toBeVisible({ timeout: 30_000 });
   await page.waitForFunction(
     () =>
       !Array.from(document.querySelectorAll('div')).some(
         (d) => d.textContent === 'Loading 3D scene...' && d.className.includes('w-full'),
       ) && !!document.querySelector('canvas'),
     undefined,
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   );
   await page.waitForTimeout(700);
   // El canvas puede estar "visible" y aun asi no tener caja: la escena 3D todavia
   // no se posiciono. El assert puntual fallaba ahi y el click del token se
-  // iba al vacio (el flake de S1).
+  // iba al vacio (el flake de S1). En el runner del CI (mas lento, vite dev con
+  // chunks lazy sin cache) la escena tarda bastante mas en montar: 10s no alcanzaba.
   await expect
-    .poll(async () => (await canvas.boundingBox())?.width ?? 0, { timeout: 10_000 })
+    .poll(async () => (await canvas.boundingBox())?.width ?? 0, { timeout: 30_000 })
     .toBeGreaterThan(0);
   const box = await canvas.boundingBox();
   expect(box).not.toBeNull();
