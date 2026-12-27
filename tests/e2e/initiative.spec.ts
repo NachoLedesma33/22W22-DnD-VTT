@@ -5,6 +5,7 @@ import {
   createScene,
   generateInviteCode,
   PNG_1PX,
+  putSceneItems,
   seedTokens,
   uploadBackground,
   updateScene,
@@ -17,15 +18,22 @@ async function openEmptyCombat(
   request: import('@playwright/test').APIRequestContext,
   charA: { id: string },
   charB: { id: string },
+  extraChars: { id: string }[] = [],
 ) {
   await seedTokens(request, campaignId, sceneId, [
     { entityType: 'character', entityId: charA.id, x: 0, z: 0 },
     { entityType: 'character', entityId: charB.id, x: 1, z: 1 },
+    ...extraChars.map((character, index) => ({
+      entityType: 'character' as const,
+      entityId: character.id,
+      x: index + 2,
+      z: index + 2,
+    })),
   ]);
 
   await page.goto(`/campaigns/${campaignId}`);
   await page.getByTestId('fichas-toggle').click();
-  await expect(page.getByText('En escena (2)')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(`En escena (${2 + extraChars.length})`)).toBeVisible({ timeout: 10_000 });
   await page.getByTitle('Acciones del DM').hover();
   await page.getByTitle('Iniciativa').click();
   await expect(page.getByRole('button', { name: 'Iniciar combate' })).toBeVisible();
@@ -33,7 +41,7 @@ async function openEmptyCombat(
   await expect(page.getByText('Ronda 1 — Turno 0/0')).toBeVisible();
 }
 
-async function clickMapToken(
+async function worldToScreen(
   page: import('@playwright/test').Page,
   point: { x: number; y: number; z: number },
 ) {
@@ -46,20 +54,57 @@ async function clickMapToken(
       return !!sceneCanvas.__worldToScreen?.(target.x, target.y, target.z);
     }, point), { timeout: 15_000 })
     .toBe(true);
-  const screen = await canvas.evaluate((element, target) => {
+  return canvas.evaluate((element, target) => {
     const sceneCanvas = element as HTMLCanvasElement & {
       __worldToScreen: (x: number, y: number, z: number) => { x: number; y: number };
     };
     return sceneCanvas.__worldToScreen(target.x, target.y, target.z);
   }, point);
+}
+
+async function dragSelectMapTokens(
+  page: import('@playwright/test').Page,
+  points: { x: number; y: number; z: number }[],
+) {
+  const canvas = page.locator('canvas').first();
+  const projected = await Promise.all(points.map((point) =>
+    worldToScreen(page, point)
+  ));
   const box = await canvas.boundingBox();
   if (!box) throw new Error('canvas sin boundingBox');
+  const startX = Math.min(...projected.map((point) => point.x)) - 36;
+  const startY = Math.min(...projected.map((point) => point.y)) - 36;
+  const endX = Math.max(...projected.map((point) => point.x)) + 36;
+  const endY = Math.max(...projected.map((point) => point.y)) + 36;
   await page.keyboard.down('Control');
   try {
-    await page.mouse.click(box.x + screen.x, box.y + screen.y);
+    await page.mouse.move(box.x + startX, box.y + startY);
+    await page.mouse.down();
+    await page.mouse.move(box.x + endX, box.y + endY, { steps: 8 });
+    const marquee = page.getByTestId('initiative-selection-marquee');
+    await expect(marquee).toBeVisible();
+    await expect(marquee).toHaveCSS('border-top-width', '3px');
+    await page.mouse.up();
   } finally {
     await page.keyboard.up('Control');
   }
+}
+
+async function rollInitiativeDice(page: import('@playwright/test').Page) {
+  const tray = page.getByTestId('dice-tray');
+  await expect(tray).toBeVisible({ timeout: 10_000 });
+  const saved = page.waitForResponse(
+    (response) => {
+      const method = response.request().method();
+      return (
+        (response.url().includes('/initiative-roll') && method === 'POST') ||
+        (response.url().includes('/combatants') && (method === 'POST' || method === 'PATCH'))
+      );
+    },
+    { timeout: 30_000 },
+  );
+  await tray.getByTestId('initiative-dice-roll').click();
+  expect((await saved).ok()).toBe(true);
 }
 
 test.describe('Initiative Tracker', () => {
@@ -98,7 +143,7 @@ test.describe('Initiative Tracker', () => {
     await expect(page.getByText('En espera')).toHaveCount(2);
   });
 
-  test('I12: el DM selecciona fichas con Ctrl+clic y les tira iniciativa en grupo', async ({
+  test('I12: el DM selecciona un área sin mover cámara ni duplicar combatientes', async ({
     page,
     campaign,
     request,
@@ -111,17 +156,58 @@ test.describe('Initiative Tracker', () => {
     });
     const aria = await createCharacter(request, campaign.id, { name: 'Aria' });
     const borin = await createCharacter(request, campaign.id, { name: 'Borin' });
+    const celia = await createCharacter(request, campaign.id, { name: 'Celia' });
+    await putSceneItems(request, campaign.id, scene.id, [{
+      id: 'initiative-selection-image',
+      name: 'Imagen sobre el mapa',
+      x: 0.5,
+      y: 0.5,
+      rotation: 0,
+      scale: 1,
+      width: 1,
+      height: 1,
+      layer: 1,
+      zIndex: 0,
+      visible: true,
+      locked: false,
+      attachmentIds: [],
+      disableAttachmentBehavior: [],
+      image: `data:image/png;base64,${PNG_1PX.toString('base64')}`,
+      metadata: {
+        type: 'image',
+        mode: 'asset',
+        orientation: 'horizontal',
+        aspect: 1,
+        scaleX: 1,
+        scaleY: 1,
+        surfaceHeight: 0,
+      },
+    }]);
 
-    await openEmptyCombat(page, campaign.id, scene.id, request, aria, borin);
+    await openEmptyCombat(page, campaign.id, scene.id, request, aria, borin, [celia]);
+    await page.getByRole('checkbox', { name: 'Agregar Aria' }).check();
+    await page.getByRole('button', { name: 'Agregar (1)' }).click();
+    await expect(page.getByTestId('combatant-row')).toHaveCount(1);
+
     await page.getByRole('button', { name: 'Seleccionar en mapa' }).click();
     await expect(page.getByTestId('initiative-map-selection-hint')).toContainText(
-      'Ctrl/Cmd + clic',
+      'arrastrá un rectángulo',
     );
 
-    await clickMapToken(page, { x: 0, y: 1.2, z: 0 });
-    await clickMapToken(page, { x: 1, y: 1.2, z: 1 });
+    const cameraAnchorBefore = await worldToScreen(page, { x: 0, y: 1.2, z: 0 });
+    await dragSelectMapTokens(page, [
+      { x: 0, y: 1.2, z: 0 },
+      { x: 1, y: 1.2, z: 1 },
+      { x: 2, y: 1.2, z: 2 },
+    ]);
+    const cameraAnchorAfter = await worldToScreen(page, { x: 0, y: 1.2, z: 0 });
+    expect(Math.abs(cameraAnchorAfter.x - cameraAnchorBefore.x)).toBeLessThan(1);
+    expect(Math.abs(cameraAnchorAfter.y - cameraAnchorBefore.y)).toBeLessThan(1);
     await expect(page.getByTestId('initiative-map-selection-count')).toHaveText(
-      '2 fichas seleccionadas',
+      '2 nuevas para agregar',
+    );
+    await expect(page.getByTestId('initiative-map-selection-skipped')).toContainText(
+      '1 ficha ya estaba',
     );
 
     const addResponse = page.waitForResponse(
@@ -132,10 +218,11 @@ test.describe('Initiative Tracker', () => {
     await page.getByRole('button', { name: 'Agregar al combate' }).click();
     const added = await addResponse;
     expect(added.status()).toBe(200);
-    await expect(page.getByText('En espera')).toHaveCount(2);
+    await expect(page.getByTestId('combatant-row')).toHaveCount(3);
+    await expect(page.getByText('En espera')).toHaveCount(3);
 
-    await page.getByRole('checkbox', { name: 'Seleccionar Aria' }).check();
     await page.getByRole('checkbox', { name: 'Seleccionar Borin' }).check();
+    await page.getByRole('checkbox', { name: 'Seleccionar Celia' }).check();
     const rollResponse = page.waitForResponse(
       (response) =>
         response.url().endsWith('/combatants') &&
@@ -144,13 +231,14 @@ test.describe('Initiative Tracker', () => {
     await page.getByRole('button', {
       name: 'Tirada grupal d6 para 2 combatientes',
     }).click();
+    await rollInitiativeDice(page);
     const rolled = await rollResponse;
     expect(rolled.status()).toBe(200);
 
     const body = await rolled.json();
     const roster = body.combatants.filter(
       (combatant: { entity_id: string }) =>
-        combatant.entity_id === aria.id || combatant.entity_id === borin.id,
+        combatant.entity_id === borin.id || combatant.entity_id === celia.id,
     );
     expect(roster).toHaveLength(2);
     expect(roster.every(
@@ -162,7 +250,6 @@ test.describe('Initiative Tracker', () => {
     expect(new Set(roster.map(
       (combatant: { roll_seq: number }) => combatant.roll_seq,
     )).size).toBe(2);
-    expect(body.current_combatant_id).toBe(roster[0].id);
   });
 
   test('I2: DM tira d6 por combatiente y persiste via API', async ({ page, campaign, request }) => {
@@ -178,6 +265,7 @@ test.describe('Initiative Tracker', () => {
     );
 
     await page.getByTitle('Tirar d6').first().click();
+    await rollInitiativeDice(page);
 
     const res = await postPromise;
     const body = await res.json();
@@ -211,6 +299,7 @@ test.describe('Initiative Tracker', () => {
 
     await openWithTwoCombatants(page, campaign.id, scene.id, request, aria, borin);
     await page.getByTitle('Tirar d6').first().click();
+    await rollInitiativeDice(page);
     await expect(page.locator('input[aria-label^="Iniciativa de"]').first()).toHaveValue(/^[1-6]$/);
     await page.getByRole('button', { name: 'Siguiente turno' }).click();
     await expect(page.getByText('Ronda 1 — Turno 2/2')).toBeVisible();
@@ -274,12 +363,16 @@ test.describe('Initiative Tracker', () => {
     await player.goto(`/campaigns/join/${code}`);
     await player.getByRole('button', { name: /Aria/ }).click();
     await expect(player.getByTestId('initiative-prompt')).toBeVisible({ timeout: 10_000 });
+    const playerTray = player.getByTestId('dice-tray');
+    await expect(playerTray).toBeVisible();
+    await expect(playerTray.getByText('d6 ×1')).toBeVisible();
+    await expect(playerTray.getByRole('button', { name: 'd20' })).toHaveCount(0);
 
     const [resp] = await Promise.all([
       player.waitForResponse(
         (r) => r.url().includes('/initiative-roll') && r.request().method() === 'POST',
       ),
-      player.getByTestId('initiative-roll-btn').click(),
+      playerTray.getByTestId('initiative-dice-roll').click(),
     ]);
     const body = await resp.json();
     const ariaCc = body.combatants.find((c: { entity_id: string }) => c.entity_id === aria.id);
@@ -336,9 +429,11 @@ test.describe('Initiative Tracker', () => {
     const waitB = pB.waitForResponse(
       (r) => r.url().includes('/initiative-roll') && r.request().method() === 'POST',
     );
+    await expect(pA.getByTestId('dice-tray')).toBeVisible();
+    await expect(pB.getByTestId('dice-tray')).toBeVisible();
     await Promise.all([
-      pA.getByTestId('initiative-roll-btn').click(),
-      pB.getByTestId('initiative-roll-btn').click(),
+      pA.getByTestId('initiative-dice-roll').click(),
+      pB.getByTestId('initiative-dice-roll').click(),
     ]);
     const [ra] = await Promise.all([waitA, waitB]);
     expect(ra.status()).toBe(200);
@@ -434,10 +529,15 @@ test.describe('Initiative Tracker', () => {
     await expect(player.getByTestId('initiative-prompt')).toHaveCount(3, {
       timeout: 10_000,
     });
-    await player.getByRole('button', { name: 'Tirar iniciativa de Aria (2)' }).click();
+    await expect(player.getByTestId('dice-tray')).toBeVisible();
+    await rollInitiativeDice(player);
     await expect(player.getByTestId('initiative-prompt')).toHaveCount(2);
-    await player.getByRole('button', { name: 'Tirar iniciativa de Aria (3)' }).click();
+    await expect(player.getByTestId('dice-tray')).toBeVisible();
+    await rollInitiativeDice(player);
     await expect(player.getByTestId('initiative-prompt')).toHaveCount(1);
+    await expect(player.getByTestId('dice-tray')).toBeVisible();
+    await rollInitiativeDice(player);
+    await expect(player.getByTestId('initiative-prompt')).toHaveCount(0);
     await playerContext.close();
   });
 
@@ -460,8 +560,10 @@ test.describe('Initiative Tracker', () => {
     await openWithTwoCombatants(page, campaign.id, scene.id, request, aria, borin);
 
     await page.getByTitle('Tirar d6').first().click();
+    await rollInitiativeDice(page);
     await expect(page.getByTestId('active-turn-indicator')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Tirar iniciativa de Borin' }).click();
+    await page.getByTitle('Tirar d6').last().click();
+    await rollInitiativeDice(page);
 
     const marker = page.getByTestId('active-turn-indicator');
     await expect(marker).toBeVisible({ timeout: 10_000 });

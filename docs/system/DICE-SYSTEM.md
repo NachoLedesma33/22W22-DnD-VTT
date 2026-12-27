@@ -383,7 +383,17 @@ mayor iniciativa. Los empates respetan el orden de llegada de las tiradas. El
 HUD permite seleccionar fichas y elegir cuántas instancias agregar de cada una.
 También permite activar la selección en el mapa con Ctrl/Cmd + clic y agregar
 varias fichas de forma discontinua. La tirada grupal asigna un d6 independiente
-a cada combatiente seleccionado; no suma los resultados.
+a cada combatiente seleccionado; no suma los resultados. La selección en mapa
+usa Ctrl/Cmd + arrastre para encerrar un área: la cámara queda fija mientras
+está activo el modo, solo entran fichas visibles (nunca assets) y se omiten
+fuentes ya presentes en iniciativa o repetidas dentro del área.
+
+Las tiradas de iniciativa del DM y del jugador se hacen en la bandeja física
+3D, bloqueada a d6. El resultado que se persiste es el que muestra el dado al
+asentarse. Cuando aparece un pedido al jugador, la bandeja se abre sola; el
+jugador puede volver a abrirla desde el aviso si la cerró. Las tiradas grupales
+mantienen un d6 por combatiente y, si exceden 15 dados, se resuelven en tandas
+consecutivas para no truncar el grupo.
 El DM ve el turno activo marcado sobre la ficha del tablero; el marcador aparece
 solo cuando todas las tiradas están resueltas y permanece visible al cerrar el
 HUD de iniciativa.

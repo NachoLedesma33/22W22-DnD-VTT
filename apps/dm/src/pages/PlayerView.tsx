@@ -6,7 +6,7 @@ import i18n from '@/lib/i18n';
 import { BookOpen, CalendarDays, Dices, Flame, Flashlight, FolderOpen, Target, Volume2, VolumeX, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, RotateCcw, RotateCw, Printer, Download, Activity, Package, Sparkles, Image as ImageIcon, StickyNote, ChevronDown, Users } from 'lucide-react';
 const SceneRenderer = lazy(() => import('@/components/SceneRenderer'));
 import AssetTray from '@/components/AssetTray';
-import { rollDice } from '@/components/DiceRoller';
+import { InitiativeDiceTray } from '@/components/DiceRoller';
 const DiceRoller = lazy(() => import('@/components/DiceRoller'));
 import { PlayerPanelToggles, PlayerPanels, type PlayerPanelId, type PlayerPanelToggle } from '@/components/player/PlayerPanels';
 import HudPanel from '@/components/HudPanel';
@@ -180,6 +180,54 @@ export default function PlayerView() {
     PendingInitiativeResponse['combatants']
   >([]);
   const [rollingInit, setRollingInit] = useState(false);
+  const [initiativeRollTarget, setInitiativeRollTarget] = useState<
+    PendingInitiativeResponse['combatants'][number] | null
+  >(null);
+  const [initiativeRollError, setInitiativeRollError] = useState<string | null>(null);
+  const autoOpenedInitiativeIds = useRef(new Set<string>());
+  const pendingRollsRef = useRef<PendingInitiativeResponse['combatants']>([]);
+  const initiativeRollTargetRef = useRef<
+    PendingInitiativeResponse['combatants'][number] | null
+  >(null);
+  const setPendingInitiativeRolls = useCallback((
+    pending: PendingInitiativeResponse['combatants'],
+    characterId: string | null
+  ) => {
+    pendingRollsRef.current = pending;
+    setPendingRolls(pending);
+    if (!characterId || initiativeRollTargetRef.current) return;
+    const nextPending = pending.find(
+      (item) => !autoOpenedInitiativeIds.current.has(item.combatant_id)
+    );
+    if (!nextPending) return;
+    autoOpenedInitiativeIds.current.add(nextPending.combatant_id);
+    initiativeRollTargetRef.current = nextPending;
+    setInitiativeRollError(null);
+    setShowDiceRoller(false);
+    setInitiativeRollTarget(nextPending);
+  }, []);
+  const openInitiativeRoll = useCallback((
+    pending: PendingInitiativeResponse['combatants'][number]
+  ) => {
+    autoOpenedInitiativeIds.current.add(pending.combatant_id);
+    initiativeRollTargetRef.current = pending;
+    setInitiativeRollError(null);
+    setShowDiceRoller(false);
+    setInitiativeRollTarget(pending);
+  }, []);
+  const closeInitiativeRollAndContinue = useCallback(() => {
+    initiativeRollTargetRef.current = null;
+    setInitiativeRollTarget(null);
+    const nextPending = pendingRollsRef.current.find(
+      (item) => !autoOpenedInitiativeIds.current.has(item.combatant_id)
+    );
+    if (!nextPending) return;
+    autoOpenedInitiativeIds.current.add(nextPending.combatant_id);
+    initiativeRollTargetRef.current = nextPending;
+    setInitiativeRollError(null);
+    setShowDiceRoller(false);
+    setInitiativeRollTarget(nextPending);
+  }, []);
   const [wasdTarget, setWasdTarget] = useState<{ x: number; z: number; rotation: number } | null>(null);
   const [draggingCharId, setDraggingCharId] = useState<string | null>(null);
   const [shareLight, setShareLight] = useState(() => {
@@ -249,8 +297,9 @@ export default function PlayerView() {
   }, onCombatPending: (pending, messageCharacterId) => {
     const charId = choiceRef.current?.kind === 'character' ? choiceRef.current.id : null;
     if (charId && charId === messageCharacterId) {
-      setPendingRolls(
-        (pending ?? []).filter((item) => item.entity_id === charId)
+      setPendingInitiativeRolls(
+        (pending ?? []).filter((item) => item.entity_id === charId),
+        charId
       );
     }
   }, onAssetShared: () => {
@@ -412,8 +461,12 @@ export default function PlayerView() {
   // poll HTTP; solo fallback lento si WS cae.
   const charChoiceId = choice?.kind === 'character' ? choice.id : null;
   useEffect(() => {
+    pendingRollsRef.current = [];
     setPendingRolls([]);
-  }, [charChoiceId]);
+    closeInitiativeRollAndContinue();
+    setInitiativeRollError(null);
+    autoOpenedInitiativeIds.current.clear();
+  }, [charChoiceId, closeInitiativeRollAndContinue]);
 
   useEffect(() => {
     if (charChoiceId == null || !data?.campaign_id || !data.scene_id) return;
@@ -428,7 +481,7 @@ export default function PlayerView() {
         if (document.visibilityState !== 'hidden') {
           const p = await api.combat.getPendingRoll(campaignId, sceneId, charChoiceId);
           if (cancelled) return;
-          setPendingRolls(p?.combatants ?? []);
+          setPendingInitiativeRolls(p?.combatants ?? [], charChoiceId);
           if (!wsOpen) nextDelay = p ? 1500 : 5000;
         }
       } catch {
@@ -442,15 +495,31 @@ export default function PlayerView() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [charChoiceId, data?.campaign_id, data?.scene_id, wsOpen]);
+  }, [
+    charChoiceId,
+    data?.campaign_id,
+    data?.scene_id,
+    setPendingInitiativeRolls,
+    wsOpen,
+  ]);
 
   const handleInitiativeRoll = useCallback(async (
-    pending: PendingInitiativeResponse['combatants'][number]
-  ) => {
-    if (choice?.kind !== 'character') return;
-    const { results } = rollDice(6, 1);
+    pending: PendingInitiativeResponse['combatants'][number],
+    results: number[]
+  ): Promise<boolean> => {
+    if (choice?.kind !== 'character') return false;
     const value = results[0];
+    if (
+      results.length !== 1 ||
+      !Number.isInteger(value) ||
+      value < 1 ||
+      value > 6
+    ) {
+      setInitiativeRollError('El tablero no devolvió un resultado válido de d6.');
+      return false;
+    }
     setRollingInit(true);
+    setInitiativeRollError(null);
     try {
       await api.combat.initiativeRoll(pending.campaign_id, pending.combat_id, {
         combatant_id: pending.combatant_id,
@@ -469,15 +538,29 @@ export default function PlayerView() {
           created_at: new Date().toISOString(),
         } as DiceRollResponse)
       );
-      setPendingRolls((current) =>
-        current.filter((item) => item.combatant_id !== pending.combatant_id)
+      setPendingInitiativeRolls(
+        pendingRollsRef.current.filter(
+          (item) => item.combatant_id !== pending.combatant_id
+        ),
+        choice.id
       );
-    } catch {
-      // Keep the prompt until the next sync confirms whether the roll was saved.
+      return true;
+    } catch (rollError) {
+      setInitiativeRollError(
+        rollError instanceof Error
+          ? rollError.message
+          : 'No se pudo guardar la iniciativa. Podés reintentar el mismo resultado.'
+      );
+      return false;
     } finally {
       setRollingInit(false);
     }
-  }, [choice, myChar, push]);
+  }, [
+    choice,
+    myChar,
+    push,
+    setPendingInitiativeRolls,
+  ]);
 
   // Keep refs in sync
   useEffect(() => { myCharRef.current = myChar; }, [myChar]);
@@ -1421,7 +1504,7 @@ export default function PlayerView() {
       <div className="flex-1 relative min-h-0 min-w-0" data-hud-stage>
         {choice?.kind === 'character' && (
           <div
-            className="absolute bottom-3 left-3 z-20 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)]/95 border border-[var(--border)] shadow-lg select-none"
+            className="absolute bottom-3 left-3 z-20 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[0_10px_40px_rgba(0,0,0,0.8)] select-none"
             data-testid="pv-speed-control"
             title={t('pv.moveSpeed', 'Velocidad de movimiento de tu ficha')}
           >
@@ -1457,20 +1540,26 @@ export default function PlayerView() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => void handleInitiativeRoll(pending)}
+                  onClick={() => openInitiativeRoll(pending)}
                   disabled={rollingInit}
                   className="text-sm px-2.5 py-1 rounded bg-[var(--warning)] text-black font-semibold hover:brightness-110 disabled:opacity-40 transition-colors"
                   data-testid="initiative-roll-btn"
                   aria-label={
-                    pending.instance_name
-                      ? `Tirar iniciativa de ${pending.instance_name}`
-                      : t('pv.rollInitiative', '¡Tirá iniciativa!')
+                    `Abrir dado 3D para ${pending.instance_name ?? myChar?.name ?? 'tu personaje'}`
                   }
                 >
-                  🎲 d6
+                  {initiativeRollTarget?.combatant_id === pending.combatant_id
+                    ? 'Dado 3D abierto'
+                    : 'Abrir dado 3D'}
                 </button>
               </div>
             ))}
+            <p
+              role="status"
+              className="rounded bg-[var(--bg-surface)] px-2 py-1 text-[10px] text-[var(--text-secondary)]"
+            >
+              El tablero 3D se abre para que veas cada lanzamiento.
+            </p>
           </div>
         )}
         {data.background_path ? (
@@ -2086,6 +2175,19 @@ export default function PlayerView() {
             }}
           />
         </Suspense>
+      )}
+
+      {initiativeRollTarget && myChar && (
+        <InitiativeDiceTray
+          key={initiativeRollTarget.combatant_id}
+          count={1}
+          entityKey={`char:${myChar.id}`}
+          title={`Iniciativa — ${initiativeRollTarget.instance_name ?? myChar.name}`}
+          error={initiativeRollError}
+          onError={setInitiativeRollError}
+          onRoll={(results) => handleInitiativeRoll(initiativeRollTarget, results)}
+          onClose={closeInitiativeRollAndContinue}
+        />
       )}
 
       {data && (

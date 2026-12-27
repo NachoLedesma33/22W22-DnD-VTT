@@ -127,6 +127,9 @@ test.describe('Player View', () => {
     await page.getByRole('button', { name: /Borin/ }).click();
     await expect(playerSheet(page)).toBeVisible();
     await expect(playerSheet(page)).toContainText('18/18 PV');
+    await expect(page.getByTestId('pv-speed-control')).toHaveClass(
+      /bg-\[var\(--bg-surface\)\]/,
+    );
 
     await updateCharacter(request, campaign.id, mia.id, { current_pv: 7 });
     await expect(playerSheet(page)).toContainText('7/18 PV', {

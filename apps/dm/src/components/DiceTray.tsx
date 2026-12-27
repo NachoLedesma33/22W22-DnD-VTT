@@ -242,20 +242,37 @@ function DieBody({
     const body = ref.current
     register(index, body)
     if (body) {
-      // Lanzamiento con suficiente fuerza para rodar varias veces contra la mesa.
-      // speed y angvel aumentados + damping reducido para que no se detenga al primer roce.
+      const initialRotation = new THREE.Euler(
+        (Math.random() - 0.5) * Math.PI,
+        Math.random() * Math.PI * 2,
+        (Math.random() - 0.5) * Math.PI,
+      )
+      body.setRotation(
+        new THREE.Quaternion().setFromEuler(initialRotation),
+        true,
+      )
       const ang = Math.random() * Math.PI * 2
-      const speed = 6 + Math.random() * 6      // 6..12 (antes 3..8)
+      const speed = 8 + Math.random() * 5
       body.setLinvel(
         {
           x: Math.cos(ang) * speed,
-          y: 3 + Math.random() * 2,   // lift inicial más alto (antes 1..2.6)
+          y: 4 + Math.random() * 2,
           z: Math.sin(ang) * speed,
         },
         true,
       )
+      const spinAxis = new THREE.Vector3(
+        Math.random() * 2 - 1,
+        Math.random() * 2 - 1,
+        Math.random() * 2 - 1,
+      ).normalize()
+      const spinSpeed = 90 + Math.random() * 60
       body.setAngvel(
-        { x: (Math.random() - 0.5) * 120, y: (Math.random() - 0.5) * 120, z: (Math.random() - 0.5) * 120 },  // spin más fuerte (antes 70)
+        {
+          x: spinAxis.x * spinSpeed,
+          y: spinAxis.y * spinSpeed,
+          z: spinAxis.z * spinSpeed,
+        },
         true,
       )
     }
@@ -271,7 +288,7 @@ function DieBody({
       restitution={0.3}
       friction={0.8}
       linearDamping={0.4}
-      angularDamping={0.8}
+      angularDamping={0.4}
       ccd
       onCollisionEnter={() => {
         const body = ref.current
@@ -428,13 +445,28 @@ export default function DiceTray({
   onClose,
   entities = [],
   fixedEntityKey,
+  fixedDice,
+  title,
+  disabled = false,
+  forcePhysical = false,
 }: {
   onRolled: (result: DiceTrayResult, ctx: { entityKey: string; skill: string }) => void
   onClose: () => void
   entities?: DiceEntity[]
   fixedEntityKey?: string
+  fixedDice?: { form: RollForm; count: number }
+  title?: string
+  disabled?: boolean
+  forcePhysical?: boolean
 }) {
-  const [pool, setPool] = useState<PoolEntry[]>([{ key: 'd0', form: 6 }])
+  const [pool, setPool] = useState<PoolEntry[]>(() =>
+    fixedDice
+      ? Array.from({ length: fixedDice.count }, (_, index) => ({
+          key: `fixed-${index}`,
+          form: fixedDice.form,
+        }))
+      : [{ key: 'd0', form: 6 }]
+  )
   const [phase, setPhase] = useState<Phase>('aim')
   const [throwId, setThrowId] = useState(0)
   const [results, setResults] = useState<LogicalResult[] | null>(null)
@@ -517,29 +549,29 @@ export default function DiceTray({
   }
 
   const addStd = (type: DieType) => {
-    if (phase === 'rolling') return
+    if (phase === 'rolling' || fixedDice || disabled) return
     setResults(null)
     setPhase('aim')
     setPool((p) => (expandPool(p).length + 1 > MAX_DICE ? p : [...p, { key: 'd' + keyRef.current++, form: type }]))
   }
 
   const addD100 = () => {
-    if (phase === 'rolling') return
+    if (phase === 'rolling' || fixedDice || disabled) return
     setResults(null)
     setPhase('aim')
     setPool((p) => (expandPool(p).length + 2 > MAX_DICE ? p : [...p, { key: 'd' + keyRef.current++, form: 100 }]))
   }
 
   const removeLast = () => {
-    if (phase === 'rolling') return
+    if (phase === 'rolling' || fixedDice || disabled) return
     setResults(null)
     setPhase('aim')
     setPool((p) => p.slice(0, -1))
   }
 
   const doThrow = () => {
-    if (phys.length === 0 || phase === 'rolling') return
-    if (reductionMotion) {
+    if (phys.length === 0 || phase === 'rolling' || disabled) return
+    if (reductionMotion && !forcePhysical) {
       finish(phys.map((p) => Math.floor(Math.random() * p.type) + 1))
       return
     }
@@ -550,15 +582,26 @@ export default function DiceTray({
   }
 
   const clearTray = () => {
-    if (phase === 'rolling') return
+    if (phase === 'rolling' || fixedDice || disabled) return
     setResults(null)
     setPhase('aim')
     setPool([])
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" data-phase={phase}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+      data-phase={phase}
+      data-testid="dice-tray"
+    >
       <div className="flex h-[560px] max-h-[92vh] w-[820px] max-w-[95vw] flex-col overflow-hidden rounded-lg border border-[var(--bg-tertiary)] bg-[var(--bg-primary)] shadow-2xl">
+        {title && (
+          <header className="shrink-0 border-b border-[var(--bg-tertiary)] px-4 py-2">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              {title}
+            </h2>
+          </header>
+        )}
         {!fixedEntityKey && (
           <div className="flex shrink-0 items-center gap-2 border-b border-[var(--bg-tertiary)] p-2">
             <span className="text-[10px] uppercase tracking-wide text-[var(--text-secondary)]">Tirada para</span>
@@ -606,7 +649,14 @@ export default function DiceTray({
         <aside className="w-24 shrink-0 overflow-y-auto border-r border-[var(--bg-tertiary)] p-2">
           <p className="mb-2 text-[10px] uppercase tracking-wide text-[var(--text-secondary)]">Dados</p>
           <div className="flex flex-col gap-1">
-            {TRAY_DICE_TYPES.map((type) => {
+            {fixedDice ? (
+              <div
+                className="rounded border border-[var(--accent)] px-2 py-2 text-center font-mono text-sm font-bold text-[var(--accent)]"
+                aria-label={`${fixedDice.count} dados de seis caras`}
+              >
+                d6 ×{fixedDice.count}
+              </div>
+            ) : TRAY_DICE_TYPES.map((type) => {
               const n = pool.filter((e) => e.form === type).length
               return (
                 <button
@@ -623,7 +673,7 @@ export default function DiceTray({
                 </button>
               )
             })}
-            {(() => {
+            {!fixedDice && (() => {
               const n = pool.filter((e) => e.form === 100).length
               return (
                 <button
@@ -728,21 +778,23 @@ export default function DiceTray({
             <div className="flex gap-2">
               <button
                 onClick={removeLast}
-                disabled={phase === 'rolling' || phys.length === 0}
+                disabled={phase === 'rolling' || phys.length === 0 || !!fixedDice || disabled}
                 className="rounded bg-[var(--bg-tertiary)] px-3 py-1.5 text-xs text-[var(--text-secondary)] disabled:opacity-40"
               >
                 Quitar último
               </button>
               <button
                 onClick={clearTray}
-                disabled={phase === 'rolling' || phys.length === 0}
+                disabled={phase === 'rolling' || phys.length === 0 || !!fixedDice || disabled}
                 className="rounded bg-[var(--bg-tertiary)] px-3 py-1.5 text-xs text-[var(--text-secondary)] disabled:opacity-40"
               >
                 Vaciar
               </button>
               <button
                 onClick={doThrow}
-                disabled={phase === 'rolling' || phys.length === 0}
+                disabled={phase === 'rolling' || phys.length === 0 || disabled}
+                aria-label={title?.toLowerCase().includes('iniciativa') ? 'Tirar iniciativa con d6' : undefined}
+                data-testid={title?.toLowerCase().includes('iniciativa') ? 'initiative-dice-roll' : undefined}
                 className="rounded bg-[var(--accent)] px-5 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
               >
                 {phase === 'rolling' ? 'Tirando...' : 'Tirar'}

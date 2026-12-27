@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import HudPanel from './HudPanel';
-import { rollDice } from './DiceRoller';
+import { InitiativeDiceTray } from './DiceRoller';
 import { api, type CombatantResponse, type CombatResponse } from '@/lib/api';
 import InitiativeCombatantRow from './InitiativeCombatantRow';
 
@@ -17,6 +17,12 @@ interface CombatantSource {
 interface MapCombatantSelection {
   entityId: string;
   entityType: CombatantSource['type'];
+}
+
+interface PendingInitiativeDiceRoll {
+  combatantIds: string[];
+  title: string;
+  entityKey: string;
 }
 
 interface InitiativeTrackerProps {
@@ -60,6 +66,10 @@ export default function InitiativeTracker({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [pendingDiceRoll, setPendingDiceRoll] =
+    useState<PendingInitiativeDiceRoll | null>(null);
+  const initiativeSavedRolls = useRef(new Set<string>());
+  const persistedRollIndexes = useRef(new Map<string, Set<number>>());
 
   const sources = useMemo(
     () => new Map(combatants.map((c) => [keyOf(c.type, c.id), c])),
@@ -76,6 +86,28 @@ export default function InitiativeTracker({
   );
 
   const poolCandidates = combatants;
+  const mapSelection = useMemo(() => {
+    const alreadyInCombat = new Set(
+      (combat?.combatants ?? []).map((combatant) =>
+        keyOf(combatant.entity_type, combatant.entity_id)
+      )
+    );
+    const seen = new Set<string>();
+    const fresh: MapCombatantSelection[] = [];
+    let skipped = 0;
+
+    for (const candidate of mapSelectedCombatants) {
+      const key = keyOf(candidate.entityType, candidate.entityId);
+      if (alreadyInCombat.has(key) || seen.has(key)) {
+        skipped += 1;
+        continue;
+      }
+      seen.add(key);
+      fresh.push(candidate);
+    }
+
+    return { fresh, skipped };
+  }, [combat, mapSelectedCombatants]);
   const selectedQuantities = selPool.map((key) =>
     Number(quantityBySource[key] ?? '1')
   );
@@ -136,21 +168,17 @@ export default function InitiativeTracker({
   const persistRoll = useCallback(
     (cc: CombatantResponse, value: number) => {
       const src = sources.get(keyOf(cc.entity_type, cc.entity_id));
-      api.rolls
-        .create(campaignId, {
-          entity_type: cc.entity_type,
-          entity_id: cc.entity_id,
-          entity_name: cc.instance_name ?? src?.name,
-          roller_name: 'DM',
-          dice_type: 6,
-          count: 1,
-          results: [value],
-          total: value,
-          label: 'Iniciativa',
-        })
-        .catch((e: unknown) => {
-          setError(e instanceof Error ? e.message : 'No se pudo guardar la tirada');
-        });
+      return api.rolls.create(campaignId, {
+        entity_type: cc.entity_type,
+        entity_id: cc.entity_id,
+        entity_name: cc.instance_name ?? src?.name,
+        roller_name: 'DM',
+        dice_type: 6,
+        count: 1,
+        results: [value],
+        total: value,
+        label: 'Iniciativa',
+      });
     },
     [campaignId, sources]
   );
@@ -196,14 +224,14 @@ export default function InitiativeTracker({
   }, [combat, campaignId, selPool, quantityBySource]);
 
   const handleAddMapSelection = useCallback(async () => {
-    if (!combat || mapSelectedCombatants.length === 0) return;
+    if (!combat || mapSelection.fresh.length === 0) return;
     setBusy(true);
     setError(null);
     try {
       const updated = await api.combat.addCombatants(
         campaignId,
         combat.id,
-        mapSelectedCombatants.map(({ entityId, entityType }) => ({
+        mapSelection.fresh.map(({ entityId, entityType }) => ({
           entity_type: entityType,
           entity_id: entityId,
           quantity: 1,
@@ -220,63 +248,109 @@ export default function InitiativeTracker({
   }, [
     campaignId,
     combat,
-    mapSelectedCombatants,
+    mapSelection.fresh,
     onClearMapSelection,
     onMapSelectionModeChange,
   ]);
 
-  const handleRoll = useCallback(
-    async (cc: CombatantResponse) => {
-      if (!combat) return;
-      const { results } = rollDice(6, 1);
-      const value = results[0];
-      persistRoll(cc, value);
-      setBusy(true);
-      setError(null);
-      try {
-        const updated = await api.combat.updateCombatant(
-          campaignId,
-          combat.id,
-          cc.id,
-          { initiative: value }
-        );
-        setCombat(updated);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'No se pudo tirar');
-      } finally {
-        setBusy(false);
-      }
-    },
-    [combat, campaignId, persistRoll]
-  );
-
-  const handleRollBatch = useCallback(async () => {
-    if (!combat || selected.length === 0) return;
-    const byId = new Map(combat.combatants.map((c) => [c.id, c]));
-    const { results } = rollDice(6, selected.length);
-    const items = selected.flatMap((combatantId, i) => {
-      const cc = byId.get(combatantId);
-      if (!cc) return [];
-      persistRoll(cc, results[i]);
-      return {
-        entity_type: cc.entity_type,
-        entity_id: cc.entity_id,
-        combatant_id: cc.id,
-        initiative: results[i],
-      };
+  const handleRoll = useCallback((cc: CombatantResponse) => {
+    if (!combat) return;
+    const source = sources.get(keyOf(cc.entity_type, cc.entity_id));
+    setError(null);
+    setPendingDiceRoll({
+      combatantIds: [cc.id],
+      title: `Iniciativa de ${cc.instance_name ?? source?.name ?? 'combatiente'}`,
+      entityKey: `initiative:${combat.id}:${cc.id}`,
     });
+  }, [combat, sources]);
+
+  const handleRollBatch = useCallback(() => {
+    if (!combat || selected.length === 0) return;
+    setError(null);
+    setPendingDiceRoll({
+      combatantIds: selected,
+      title: `Tirada grupal de iniciativa · ${selected.length} combatientes`,
+      entityKey: `initiative:${combat.id}:group`,
+    });
+  }, [combat, selected]);
+
+  const handleInitiativeDiceRoll = useCallback(async (
+    results: number[]
+  ): Promise<boolean> => {
+    if (!combat || !pendingDiceRoll) return false;
+    const byId = new Map(combat.combatants.map((combatant) => [combatant.id, combatant]));
+    const targets = pendingDiceRoll.combatantIds.map((id) => byId.get(id));
+    const combatantsToRoll: CombatantResponse[] = [];
+    for (const target of targets) {
+      if (!target) {
+        setError('La lista de combatientes cambió. Cerrá el tablero y volvé a iniciar la tirada.');
+        return false;
+      }
+      combatantsToRoll.push(target);
+    }
+    if (
+      results.length !== combatantsToRoll.length ||
+      results.some((value) => !Number.isInteger(value) || value < 1 || value > 6)
+    ) {
+      setError('El tablero no devolvió un d6 válido por combatiente.');
+      return false;
+    }
+    const rollKey = `${combat.id}:${pendingDiceRoll.combatantIds.join(',')}:${results.join(',')}`;
+    const savedIndexes = persistedRollIndexes.current.get(rollKey) ?? new Set<number>();
+    persistedRollIndexes.current.set(rollKey, savedIndexes);
     setBusy(true);
     setError(null);
     try {
-      const updated = await api.combat.addCombatants(campaignId, combat.id, items);
-      setCombat(updated);
+      if (!initiativeSavedRolls.current.has(rollKey)) {
+        const updated = combatantsToRoll.length === 1
+          ? await api.combat.updateCombatant(
+              campaignId,
+              combat.id,
+              combatantsToRoll[0].id,
+              { initiative: results[0] }
+            )
+          : await api.combat.addCombatants(
+              campaignId,
+              combat.id,
+              combatantsToRoll.map((combatant, index) => ({
+                entity_type: combatant.entity_type,
+                entity_id: combatant.entity_id,
+                combatant_id: combatant.id,
+                initiative: results[index],
+              }))
+            );
+        setCombat(updated);
+        initiativeSavedRolls.current.add(rollKey);
+      }
+
+      const unsavedIndexes = combatantsToRoll.flatMap((_, index) =>
+        savedIndexes.has(index) ? [] : [index]
+      );
+      const rollSaves = await Promise.allSettled(
+        unsavedIndexes.map((index) =>
+          persistRoll(combatantsToRoll[index], results[index])
+        )
+      );
+      rollSaves.forEach((save, index) => {
+        if (save.status === 'fulfilled') {
+          savedIndexes.add(unsavedIndexes[index]);
+        }
+      });
+      const failedSave = rollSaves.find((save) => save.status === 'rejected');
+      if (failedSave?.status === 'rejected') throw failedSave.reason;
+
+      initiativeSavedRolls.current.delete(rollKey);
+      persistedRollIndexes.current.delete(rollKey);
+      setPendingDiceRoll(null);
       setSelected([]);
+      return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'No se pudo tirar en lote');
+      setError(e instanceof Error ? e.message : 'No se pudo guardar la tirada de iniciativa');
+      return false;
     } finally {
       setBusy(false);
     }
-  }, [combat, campaignId, selected, persistRoll]);
+  }, [combat, campaignId, pendingDiceRoll, persistRoll]);
 
   const handleNext = useCallback(async () => {
     if (!combat) return;
@@ -433,6 +507,7 @@ export default function InitiativeTracker({
   if (!isOpen) return null;
 
   return (
+    <>
     <HudPanel
       title={`Iniciativa — Ronda ${combat ? combat.round : '-'}`}
       panelId="initiative"
@@ -511,7 +586,7 @@ export default function InitiativeTracker({
                   data-testid="initiative-map-selection-hint"
                   className="text-[10px] text-[var(--text-secondary)]"
                 >
-                  Ctrl/Cmd + clic en cada ficha para seleccionarla.
+                  Ctrl/Cmd + arrastrá un rectángulo para incluir varias fichas.
                 </p>
               )}
               {mapSelectedCombatants.length > 0 && (
@@ -522,14 +597,13 @@ export default function InitiativeTracker({
                     data-testid="initiative-map-selection-count"
                     className="text-[10px] text-[var(--text-primary)]"
                   >
-                    {mapSelectedCombatants.length}{' '}
-                    {mapSelectedCombatants.length === 1 ? 'ficha' : 'fichas'} seleccionadas
+                    {mapSelection.fresh.length} nuevas para agregar
                   </span>
                   <div className="flex gap-1">
                     <button
                       type="button"
                       onClick={() => void handleAddMapSelection()}
-                      disabled={busy}
+                      disabled={busy || mapSelection.fresh.length === 0}
                       className="rounded border border-[var(--accent)] px-2 py-1 text-[10px] text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
                     >
                       Agregar al combate
@@ -544,6 +618,18 @@ export default function InitiativeTracker({
                     </button>
                   </div>
                 </div>
+              )}
+              {mapSelection.skipped > 0 && (
+                <p
+                  role="status"
+                  data-testid="initiative-map-selection-skipped"
+                  className="text-[10px] text-[var(--text-secondary)]"
+                >
+                  {mapSelection.skipped}{' '}
+                  {mapSelection.skipped === 1
+                    ? 'ficha ya estaba en iniciativa o repetida; se omitirá.'
+                    : 'fichas ya estaban en iniciativa o repetidas; se omitirán.'}
+                </p>
               )}
             </div>
 
@@ -708,5 +794,17 @@ export default function InitiativeTracker({
         )}
       </div>
     </HudPanel>
+    {pendingDiceRoll && (
+      <InitiativeDiceTray
+        count={pendingDiceRoll.combatantIds.length}
+        entityKey={pendingDiceRoll.entityKey}
+        title={pendingDiceRoll.title}
+        error={error}
+        onError={setError}
+        onRoll={handleInitiativeDiceRoll}
+        onClose={() => setPendingDiceRoll(null)}
+      />
+    )}
+    </>
   );
 }

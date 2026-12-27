@@ -155,6 +155,9 @@ import FogBrushCanvas from './FogBrushCanvas';
 import FogRectCanvas from './FogRectCanvas';
 import LightPlaceCanvas from './LightPlaceCanvas';
 import TokenPlaceCanvas from './TokenPlaceCanvas';
+import InitiativeSelectionController, {
+  type InitiativeMarqueeRect,
+} from './InitiativeSelectionController';
 import type { FogRegion } from '../lib/fogMask';
 import type { PerceptionMask } from '../lib/playerPerception';
 import type { DmFogMode } from '@core/domain/types';
@@ -225,6 +228,7 @@ interface SceneRendererProps {
   selectedTokenId?: string | null;
   initiativeSelectionMode?: boolean;
   initiativeSelectedTokenIds?: ReadonlySet<string>;
+  onTokenAreaSelect?: (sceneCharIds: string[]) => void;
   // Camera follow intentionally removed: caused perf issues in player POV.
   selectedItemIds?: string[];
   readOnly?: boolean;
@@ -1120,6 +1124,12 @@ function DraggableToken({
     (e: THREE.Event) => {
       (e as unknown as { stopPropagation?: () => void }).stopPropagation?.();
       const native = (e as unknown as { nativeEvent?: PointerEvent }).nativeEvent;
+      if (
+        initiativeSelectionMode &&
+        (native?.ctrlKey || native?.metaKey)
+      ) {
+        return;
+      }
       if (isMovable && !initiativeSelectionMode) {
         const canvas = document.querySelector('canvas') as (HTMLCanvasElement & {
           __startDrag?: DragStarter;
@@ -1648,6 +1658,7 @@ const SceneRendererImpl = function SceneRenderer({
   selectedTokenId,
   initiativeSelectionMode = false,
   initiativeSelectedTokenIds,
+  onTokenAreaSelect,
   selectedItemIds = [],
   readOnly = false,
   showZones = false,
@@ -1712,6 +1723,8 @@ const SceneRendererImpl = function SceneRenderer({
   localTargetRef,
 }: SceneRendererProps) {
   const weatherIntensityK = clampWeatherIntensity(weatherIntensity);
+  const [initiativeMarquee, setInitiativeMarquee] =
+    useState<InitiativeMarqueeRect | null>(null);
   // Offset en vivo del mapa de juego (para probar posicionamiento).
   const skin = getRoomSkin(roomSkinId);
   void (_roomBackgroundSkin);
@@ -1917,7 +1930,7 @@ const SceneRendererImpl = function SceneRenderer({
 
   const handleTokenClickWrap = useCallback((
     id: string,
-    modifiers: { ctrlKey: boolean; metaKey: boolean }
+    modifiers?: { ctrlKey: boolean; metaKey: boolean }
   ) => {
     justSelectedRef.current = true;
     setTimeout(() => { justSelectedRef.current = false; }, 0);
@@ -1974,6 +1987,15 @@ const SceneRendererImpl = function SceneRenderer({
         <SceneLighting mode={effectiveLighting} />
         <FocusedMapCamera item={focusedMap} mapOffY={mapOffY} />
         <ShaderWarmup />
+        <InitiativeSelectionController
+          active={initiativeSelectionMode}
+          tokens={visibleCharsVisual}
+          tokenOffsetY={tokenOffY}
+          items={items}
+          onTokenClick={handleTokenClickWrap}
+          onTokenAreaSelect={onTokenAreaSelect}
+          onMarqueeChange={setInitiativeMarquee}
+        />
         {skin.modelUrl && (
           <Suspense fallback={null}>
             <RoomBackground
@@ -2306,10 +2328,10 @@ const SceneRendererImpl = function SceneRenderer({
       <OrbitControls
         makeDefault
         target={[mapOffX, mapOffY, mapOffZ]}
-        enabled={!drawing}
-        enablePan={!drawing}
-        enableZoom={!drawing}
-        enableRotate={!drawing}
+        enabled={!drawing && !initiativeSelectionMode}
+        enablePan={!drawing && !initiativeSelectionMode}
+        enableZoom={!drawing && !initiativeSelectionMode}
+        enableRotate={!drawing && !initiativeSelectionMode}
         maxPolarAngle={Math.PI / 2.2}
         minDistance={3}
         maxDistance={maxDistance}
@@ -2319,6 +2341,19 @@ const SceneRendererImpl = function SceneRenderer({
           carisimo en GPUs debiles. Los efectos emissive igual se ven, sin el halo. */}
       {hasGlow && !readOnly && <BloomPass />}
       </Canvas>
+      {initiativeMarquee && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute z-40 border-[3px] border-[var(--accent-secondary)] bg-[var(--accent-secondary)]/20 shadow-[0_0_0_2px_var(--bg-surface),0_0_14px_var(--accent-secondary)]"
+          data-testid="initiative-selection-marquee"
+          style={{
+            left: initiativeMarquee.left,
+            top: initiativeMarquee.top,
+            width: initiativeMarquee.width,
+            height: initiativeMarquee.height,
+          }}
+        />
+      )}
       {/* Coordenadas debug ocultas (solo para ajuste manual) */}
     </div>
   );

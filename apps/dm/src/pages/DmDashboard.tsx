@@ -2008,6 +2008,12 @@ const startFogMode = useCallback(() => {
     setSelectedTokenId((prev) => prev === tokenId ? null : tokenId);
   }, [distanceFrom, attachLightMode, handleAttachComplete, initiativeMapSelectionMode, pendingVfx, selectedTokenId, activeScene, push, t]);
 
+  const handleTokenAreaSelect = useCallback((tokenIds: string[]) => {
+    setInitiativeMapSelectedTokenIds((current) => [
+      ...new Set([...current, ...tokenIds]),
+    ]);
+  }, []);
+
   const getMoveSender = useCallback((sceneCharId: string) => {
     const wsMode = wsOpenRef.current ? 'ws' : 'http';
     const key = `${sceneCharId}:${wsMode}`;
@@ -4205,6 +4211,7 @@ const startFogMode = useCallback(() => {
                 activeCombatant={activeCombatantMarker}
                 initiativeSelectionMode={initiativeMapSelectionMode}
                 initiativeSelectedTokenIds={initiativeSelectedTokenIdSet}
+                onTokenAreaSelect={handleTokenAreaSelect}
                 characters={sceneChars
                   .filter((sc) => !hiddenPlayerIds.has(sc.id))
                   .map((sc) => {
