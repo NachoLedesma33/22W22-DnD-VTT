@@ -11,7 +11,6 @@ from schemas import (
     CombatantDeleteIn,
     CombatantIn,
     CombatantOrderIn,
-    CombatantResponse,
     CombatantUpdate,
     CombatResponse,
     InitiativeRollIn,
