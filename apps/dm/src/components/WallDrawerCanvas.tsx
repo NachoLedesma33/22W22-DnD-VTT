@@ -11,6 +11,8 @@ interface WallDrawerCanvasProps {
   onDrawMove: (point: { x: number; y: number }) => void
   onDrawEnd: () => void
   renderMode?: RenderMode
+  /** Altura mundo del plano del mapa (mapOffY); ver FogBrushCanvas. */
+  offsetY?: number
 }
 
 export default function WallDrawerCanvas({
@@ -19,6 +21,7 @@ export default function WallDrawerCanvas({
   onDrawMove,
   onDrawEnd,
   renderMode = '2d',
+  offsetY = 0,
 }: WallDrawerCanvasProps) {
   const planeRef = useRef<THREE.Mesh>(null)
   const { camera, raycaster } = useThree()
@@ -71,7 +74,7 @@ export default function WallDrawerCanvas({
     : null
 
   return (
-    <group>
+    <group position={[0, offsetY, 0]}>
       <mesh
         ref={planeRef}
         position={[0, 0, 0]}

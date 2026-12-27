@@ -5,12 +5,15 @@ interface TokenPlaceCanvasProps {
   mapWidth: number
   mapHeight: number
   onPlace: (point: { x: number; z: number }) => void
+  /** Altura mundo del plano del mapa (mapOffY); ver FogBrushCanvas. */
+  offsetY?: number
 }
 
 export default function TokenPlaceCanvas({
   mapWidth,
   mapHeight,
   onPlace,
+  offsetY = 0,
 }: TokenPlaceCanvasProps) {
   const hoverRef = useRef<{ x: number; z: number } | null>(null)
   const [hover, setHover] = useState<{ x: number; z: number } | null>(null)
@@ -57,7 +60,7 @@ export default function TokenPlaceCanvas({
   )
 
   return (
-    <group>
+    <group position={[0, offsetY, 0]}>
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[0, PLANE_Y, 0]}

@@ -4,6 +4,7 @@ import { useLoader } from '@react-three/fiber';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { memo, useMemo } from 'react';
 import { extendGltfLoader } from '@/lib/gltf';
+import { fitRoomBackgroundScale } from '@/lib/roomSkins';
 
 useGLTF.setDecoderPath('/draco/');
 
@@ -19,54 +20,64 @@ interface RoomBgProps {
   floorOffset?: number;
   offsetX?: number;
   offsetZ?: number;
+  requiredWidth: number;
+  requiredDepth: number;
 }
 
-/** Posición Y que deja la base del modelo (min.y del Box3) en el mismo mundo
- * que tendría con scaleBoost=1: el ambiente crece hacia arriba, no se hunde. */
-function boostedPositionY(box: THREE.Box3, modelScale: number, scaleBoost: number, floorOffset: number): number {
-  const sizeY = box.max.y - box.min.y;
-  return floorOffset + (sizeY * modelScale * (scaleBoost - 1)) / 2;
+function prepareRoomBackground(
+  source: THREE.Object3D,
+) {
+  const cloned = source.clone(true);
+  const box = new THREE.Box3().setFromObject(cloned);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  cloned.position.sub(center);
+  cloned.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (mesh.isMesh) {
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      mesh.raycast = () => {};
+    }
+  });
+  return { cloned, size };
 }
 
-function GlbBg({ modelUrl, modelScale = 40, scaleBoost = 1, floorOffset = 0, offsetX = 0, offsetZ = 0 }: RoomBgProps) {
+function GlbBg({
+  modelUrl,
+  modelScale = 40,
+  scaleBoost = 1,
+  floorOffset = 0,
+  offsetX = 0,
+  offsetZ = 0,
+  requiredWidth,
+  requiredDepth,
+}: RoomBgProps) {
   const gltf = useGLTF(modelUrl, true, true, extendGltfLoader) as { scene: THREE.Group };
   const scene = gltf.scene;
-  const { cloned, posY } = useMemo(() => {
-    const c = scene.clone(true);
-    const box = new THREE.Box3().setFromObject(c);
-    const center = box.getCenter(new THREE.Vector3());
-    c.position.sub(center);
-    c.traverse((child) => {
-      const mesh = child as THREE.Mesh;
-      if (mesh.isMesh) {
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        mesh.raycast = () => {};
-      }
-    });
-    return { cloned: c, posY: boostedPositionY(box, modelScale, scaleBoost, floorOffset) };
-  }, [scene, modelScale, scaleBoost, floorOffset]);
-  return <primitive object={cloned} scale={modelScale * scaleBoost} position={[offsetX, posY, offsetZ]} />;
+  const prepared = useMemo(() => prepareRoomBackground(scene), [scene]);
+  const baseScale = modelScale * scaleBoost;
+  const scale = fitRoomBackgroundScale(baseScale, prepared.size.x, prepared.size.z, requiredWidth, requiredDepth);
+  const posY = floorOffset + (prepared.size.y * (scale - baseScale)) / 2;
+  return <primitive object={prepared.cloned} scale={scale} position={[offsetX, posY, offsetZ]} />;
 }
 
-function FbxBg({ modelUrl, modelScale = 40, scaleBoost = 1, floorOffset = 0, offsetX = 0, offsetZ = 0 }: RoomBgProps) {
+function FbxBg({
+  modelUrl,
+  modelScale = 40,
+  scaleBoost = 1,
+  floorOffset = 0,
+  offsetX = 0,
+  offsetZ = 0,
+  requiredWidth,
+  requiredDepth,
+}: RoomBgProps) {
   const fbx = useLoader(FBXLoader, modelUrl) as THREE.Group;
-  const { cloned, posY } = useMemo(() => {
-    const c = fbx.clone(true);
-    const box = new THREE.Box3().setFromObject(c);
-    const center = box.getCenter(new THREE.Vector3());
-    c.position.sub(center);
-    c.traverse((child) => {
-      const mesh = child as THREE.Mesh;
-      if (mesh.isMesh) {
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        mesh.raycast = () => {};
-      }
-    });
-    return { cloned: c, posY: boostedPositionY(box, modelScale, scaleBoost, floorOffset) };
-  }, [fbx, modelScale, scaleBoost, floorOffset]);
-  return <primitive object={cloned} scale={modelScale * scaleBoost} position={[offsetX, posY, offsetZ]} />;
+  const prepared = useMemo(() => prepareRoomBackground(fbx), [fbx]);
+  const baseScale = modelScale * scaleBoost;
+  const scale = fitRoomBackgroundScale(baseScale, prepared.size.x, prepared.size.z, requiredWidth, requiredDepth);
+  const posY = floorOffset + (prepared.size.y * (scale - baseScale)) / 2;
+  return <primitive object={prepared.cloned} scale={scale} position={[offsetX, posY, offsetZ]} />;
 }
 
 function RoomBackground(props: RoomBgProps) {

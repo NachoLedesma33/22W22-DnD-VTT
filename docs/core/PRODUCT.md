@@ -8,7 +8,7 @@ sources: [docs/core/CONTEXT.md]
 
 ## Estado Actual
 
-22W22 está en **fase VTT funcional** — el core del mapa, tokens, iluminación dinámica, niebla de guerra, y visión por conos funciona. Falta el layer de combate, dados, y UI de jugador completa.
+22W22 está en **fase VTT funcional** — el core del mapa, tokens, iluminación dinámica, niebla de guerra, visión por conos y tracker de iniciativa funciona. La UI de jugador y el resto del sistema de dados siguen en evolución.
 
 ## Features Implementadas
 
@@ -36,8 +36,8 @@ sources: [docs/core/CONTEXT.md]
 
 20. ❌ **Condition Icons** — estados sobre tokens (envenenado, ciego, prone, etc.)
 21. ❌ **Token HP Bars visuales** — barra de HP sobre el token en SceneRenderer
-22. ❌ **Round counter** — contador de rounds en InitiativeTracker
-23. ❌ **HP sync** — sincronizar HP entre character sheets y combat tracker
+22. ✅ **Round counter** — ronda persistida y visible en InitiativeTracker
+23. ✅ **HP sync en combate** — PV/PM sincronizados con las fichas; las copias mantienen valores independientes
 
 > **Nota**: InitiativeTracker, DiceRoller, y VidaDisplay ya existen como componentes.
 > Están integrados en DmDashboard y PlayerView. Falta polish y features faltantes arriba.

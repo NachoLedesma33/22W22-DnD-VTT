@@ -414,7 +414,10 @@ async def invite_ws(
             return
         scene_id = msg.get("scene_id")
         character_id = msg.get("character_id")
+        scene_character_id = msg.get("scene_character_id")
         if not isinstance(scene_id, str) or not isinstance(character_id, str):
+            return
+        if scene_character_id is not None and not isinstance(scene_character_id, str):
             return
         try:
             x = float(msg.get("x", 0.0))
@@ -431,6 +434,7 @@ async def invite_ws(
                     campaign_id=campaign.id,
                     scene_id=scene_id,
                     character_id=character_id,
+                    scene_character_id=scene_character_id,
                     x=x,
                     z=z,
                     rotation=rotation,
@@ -511,7 +515,10 @@ async def campaign_ws(
             return
         scene_id = msg.get("scene_id")
         character_id = msg.get("character_id")
+        scene_character_id = msg.get("scene_character_id")
         if not isinstance(scene_id, str) or not isinstance(character_id, str):
+            return
+        if scene_character_id is not None and not isinstance(scene_character_id, str):
             return
         try:
             x = float(msg.get("x", 0.0))
@@ -528,6 +535,7 @@ async def campaign_ws(
                     campaign_id=campaign.id,
                     scene_id=scene_id,
                     character_id=character_id,
+                    scene_character_id=scene_character_id,
                     x=x,
                     z=z,
                     rotation=rotation,

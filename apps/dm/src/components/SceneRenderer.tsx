@@ -1,15 +1,16 @@
 import { Suspense, useMemo, useRef, useCallback, useEffect, useState, memo } from 'react';
 import { Canvas, useThree, useFrame, useLoader } from '@react-three/fiber';
-import { Billboard, OrbitControls, Text, useGLTF } from '@react-three/drei';
+import { Billboard, Html, OrbitControls, Text, useGLTF } from '@react-three/drei';
 
 useGLTF.setDecoderPath('/draco/');
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import * as THREE from 'three';
 import RoomBackground from './RoomBackground';
 import { VfxBurst, VFX_AREA_RADIUS, type VfxEffect } from './VfxBurst';
-import { getRoomSkin } from '@/lib/roomSkins';
+import { getRoomSkin, roomBoundsForScene } from '@/lib/roomSkins';
 import { tokenModelHeights } from '@/lib/tokenBounds';
-import { surfaceHeightAt } from '@/lib/surfaceHeight';
+import { isFocusedMapSurface, imageMeta, imageWorldSize, mapSurfaceAt, surfaceHeightAt } from '@/lib/surfaceHeight';
+import { isNewMapFocus } from '@/lib/mapFocus';
 import {
   ParticleField,
   FireParticles,
@@ -167,6 +168,7 @@ import { STATUS_COLORS, STATUS_ICONS } from '@/lib/statusMarkers';
 interface SceneEntity {
   id: string;
   sceneCharId: string;
+  entityId?: string;
   name: string;
   type: string;
   x: number;
@@ -188,7 +190,14 @@ interface SceneEntity {
 interface SceneRendererProps {
   backgroundUrl: string;
   characters: SceneEntity[];
+  activeCombatant?: {
+    entityId: string;
+    entityType: string;
+    label: string;
+  } | null;
   items?: SceneItem[];
+  /** ID persistido en metadata.focused del asset-mapa que debe recibir el foco. */
+  focusedMapId?: string | null;
   /**
    * Muros, puertas y zonas que cortan la luz, en coordenadas world. Lo calcula
    * el padre con `buildOccluders`: el render no decide qué tapa una luz.
@@ -514,6 +523,30 @@ function SceneLighting({ mode }: { mode: string }) {
   }
 }
 
+function FocusedMapCamera({ item, mapOffY }: {
+  item: SceneItem | null;
+  mapOffY: number;
+}) {
+  const camera = useThree((s) => s.camera);
+  const controls = useThree((s) => s.controls) as { target: THREE.Vector3 } | null;
+  const lastFocusedMapId = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!item) {
+      lastFocusedMapId.current = null;
+      return;
+    }
+    if (!controls || !isNewMapFocus(lastFocusedMapId.current, item.id)) return;
+    lastFocusedMapId.current = item.id;
+    const meta = imageMeta(item);
+    const surfaceY = mapOffY + (meta?.surfaceHeight ?? 0);
+    controls.target.set(item.x, surfaceY, item.y);
+    camera.position.set(item.x, surfaceY + 12, item.y + 12);
+  }, [camera, controls, item, mapOffY]);
+
+  return null;
+}
+
 function GridOverlay({ width, height, gridSize, renderMode = '2d' }: { width: number; height: number; gridSize: number; renderMode?: import('@/lib/overlayY').RenderMode }) {
   const gridY = renderMode === '2d' ? 0.015 : 0.02;
   const lines = useMemo(() => {
@@ -544,6 +577,7 @@ function GridOverlay({ width, height, gridSize, renderMode = '2d' }: { width: nu
 // groundPlane se define dentro del componente.
 
 function DragController({
+  items,
   onTokenDrop,
   onTokenDrag,
   onItemDrag,
@@ -554,6 +588,7 @@ function DragController({
   gridSnap,
   otherTokens,
 }: {
+  items: SceneItem[];
   onTokenDrop?: (sceneCharId: string, x: number, z: number) => void;
   onTokenDrag?: (sceneCharId: string, x: number, z: number) => void;
   onItemDrag?: (itemId: string, x: number, z: number) => void;
@@ -599,6 +634,7 @@ function DragController({
 
   const clampToBackground = useCallback(
     (v: THREE.Vector3) => {
+      if (mapSurfaceAt(v.x, v.z, items)) return v;
       const tokenRadius = 0.4;
       scene.traverse((o) => {
         if (o.name === 'scene-background' && o instanceof THREE.Mesh) {
@@ -612,7 +648,7 @@ function DragController({
       });
       return v;
     },
-    [scene]
+    [items, scene]
   );
 
   useEffect(() => {
@@ -882,8 +918,70 @@ function DragController({
   return null;
 }
 
+function ActiveTurnMarker({
+  label,
+  tokenScale,
+  topY,
+}: {
+  label: string;
+  tokenScale: number;
+  topY: number;
+}) {
+  return (
+    <>
+      <mesh
+        position={[0, 0.035, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        renderOrder={80}
+      >
+        <ringGeometry args={[0.56 * tokenScale, 0.68 * tokenScale, 48]} />
+        <meshBasicMaterial
+          color="#4cc2ff"
+          depthTest={false}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh position={[0, topY + 0.22 * tokenScale, 0]} renderOrder={81}>
+        <octahedronGeometry args={[0.09 * tokenScale, 0]} />
+        <meshBasicMaterial
+          color="#c9a227"
+          depthTest={false}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <Html
+        center
+        position={[0, topY + 0.52 * tokenScale, 0]}
+        style={{ pointerEvents: 'none' }}
+        zIndexRange={[80, 80]}
+      >
+        <div
+          data-testid="active-turn-indicator"
+          role="status"
+          aria-live="polite"
+          aria-label={`Turno activo: ${label}`}
+          className="pointer-events-none inline-flex max-w-48 items-center gap-1.5 whitespace-nowrap rounded-sm border border-[var(--accent-secondary)] bg-[var(--bg-surface)] px-2 py-1 font-mono text-[10px] leading-none text-[var(--text-primary)] shadow-[0_0_12px_var(--accent-secondary)]"
+        >
+          <span
+            className="h-1.5 w-1.5 rotate-45 bg-[var(--accent-secondary)]"
+            aria-hidden="true"
+          />
+          <span className="font-bold tracking-wider text-[var(--accent-secondary)]">
+            TURNO
+          </span>
+          <span aria-hidden="true">·</span>
+          <span className="max-w-32 truncate">{label}</span>
+        </div>
+      </Html>
+    </>
+  );
+}
+
 function DraggableToken({
   entity,
+  activeTurnLabel,
   isSelected,
   isMovable,
   sensed = false,
@@ -897,6 +995,7 @@ function DraggableToken({
   iceTint = false,
 }: {
   entity: SceneEntity;
+  activeTurnLabel?: string;
   isSelected: boolean;
   isMovable: boolean;
   livePositions?: React.RefObject<Map<string, { x: number; z: number; rotation: number }>>;
@@ -1125,6 +1224,13 @@ function DraggableToken({
             domEvent.preventDefault?.();
             onContextMenu?.(entity.sceneCharId, domEvent.clientX, domEvent.clientY);
           }}
+        />
+      )}
+      {activeTurnLabel && (
+        <ActiveTurnMarker
+          label={activeTurnLabel}
+          tokenScale={tokenScale}
+          topY={topY}
         />
       )}
       <StatusIconMarkers
@@ -1515,7 +1621,9 @@ function ShaderWarmup() {
 const SceneRendererImpl = function SceneRenderer({
   backgroundUrl,
   characters,
+  activeCombatant = null,
   items = [],
+  focusedMapId = null,
   occluders,
   fogRegions,
   fogPerception = null,
@@ -1673,6 +1781,17 @@ const SceneRendererImpl = function SceneRenderer({
         return a.zIndex - b.zIndex
       })
   }, [items, showZones]);
+  const focusedMap = useMemo(
+    () => renderItems.find((item) => item.id === focusedMapId && isFocusedMapSurface(item))
+      ?? renderItems.find((item) => isFocusedMapSurface(item))
+      ?? null,
+    [focusedMapId, renderItems],
+  );
+  const focusedMapMeta = focusedMap ? imageMeta(focusedMap) : null;
+  const effectiveLighting = focusedMapMeta?.lighting ?? lighting;
+  const editingSurfaceY = focusedMap
+    ? mapOffY + (focusedMapMeta?.surfaceHeight ?? 0)
+    : mapOffY;
   const attachedLight = useMemo(() => {
     const info = new Map<string, { pos: [number, number, number]; rotation: number }>();
     for (const item of items) {
@@ -1726,10 +1845,25 @@ const SceneRendererImpl = function SceneRenderer({
   const [imageAspect, setImageAspect] = useState(1);
   const mapHeight = 10 * mapScale;
   const mapWidth = mapHeight * imageAspect;
+  const roomBounds = useMemo(
+    () => roomBoundsForScene(
+      items,
+      { centerX: mapOffX, centerZ: mapOffZ, width: mapWidth, depth: mapHeight },
+      { x: skin.offsetX ?? 0, z: skin.offsetZ ?? 0 },
+    ),
+    [items, mapOffX, mapOffZ, mapWidth, mapHeight, skin.offsetX, skin.offsetZ],
+  );
   // El cuarto virtual (RoomBackground) es mucho más grande que el mapa: hay que
   // dejar que la cámara se aleje lo suficiente para verlo entero.
   const skinRadius = (skin.roomRadius ?? 25);
-  const maxDistance = Math.max(25, mapScale * 15, (skinRadius / Math.max(1, (skin.modelUrl ? 40 : 1))) * 15, skinRadius * 0.9);
+  const maxDistance = Math.max(
+    25,
+    mapScale * 15,
+    (skinRadius / Math.max(1, (skin.modelUrl ? 40 : 1))) * 15,
+    skinRadius * 0.9,
+    roomBounds.width * 0.9,
+    roomBounds.depth * 0.9,
+  );
 
   useEffect(() => {
     if (!backgroundUrl) return;
@@ -1819,11 +1953,21 @@ const SceneRendererImpl = function SceneRenderer({
         style={{ width: '100%', height: '100%' }}
         onPointerMissed={handleCanvasPointerMissed}
       >
-        <SceneLighting mode={lighting} />
+        <SceneLighting mode={effectiveLighting} />
+        <FocusedMapCamera item={focusedMap} mapOffY={mapOffY} />
         <ShaderWarmup />
         {skin.modelUrl && (
           <Suspense fallback={null}>
-            <RoomBackground modelUrl={skin.modelUrl} modelScale={skin.modelScale ?? 40} scaleBoost={skin.scaleBoost} floorOffset={skin.floorOffset ?? 0} offsetX={skin.offsetX ?? 0} offsetZ={skin.offsetZ ?? 0} />
+            <RoomBackground
+              modelUrl={skin.modelUrl}
+              modelScale={skin.modelScale ?? 40}
+              scaleBoost={skin.scaleBoost}
+              floorOffset={skin.floorOffset ?? 0}
+              offsetX={skin.offsetX ?? 0}
+              offsetZ={skin.offsetZ ?? 0}
+              requiredWidth={roomBounds.width}
+              requiredDepth={roomBounds.depth}
+            />
           </Suspense>
         )}
         <group position={[mapOffX, mapOffY, mapOffZ]}>
@@ -1834,12 +1978,41 @@ const SceneRendererImpl = function SceneRenderer({
         {weather && (
           <WeatherFX weather={weather} mapWidth={mapWidth} mapHeight={mapHeight} intensity={weatherIntensityK} weatherAudioEnabled={weatherAudioEnabled} />
         )}
+        {renderItems.map((item) => {
+          if (!isFocusedMapSurface(item) && !(imageMeta(item)?.mode === 'map')) return null;
+          const meta = imageMeta(item);
+          const localWeather = meta?.weather;
+          if (!localWeather || !WEATHER_META[localWeather]) return null;
+          const { w, h } = imageWorldSize(item);
+          return (
+            <group
+              key={`local-weather-${item.id}`}
+              position={[
+                item.x,
+                mapOffY + (meta?.surfaceHeight ?? 0) + 0.12,
+                item.y,
+              ]}
+            >
+              <WeatherFX
+                weather={localWeather}
+                mapWidth={w}
+                mapHeight={h}
+                intensity={weatherIntensityK}
+                weatherAudioEnabled={weatherAudioEnabled}
+              />
+            </group>
+          );
+        })}
         {fireSpots.map((s) => (
           <FireSpot key={s.key} x={s.x} z={s.z} variant={s.variant} radius={s.radius} mapHeight={mapHeight} />
         ))}
-      {gridSize > 0 && <GridOverlay width={mapWidth} height={mapHeight} gridSize={gridSize} renderMode={renderMode} />}
+      {gridSize > 0 && (
+        <group position={[0, mapOffY, 0]}>
+          <GridOverlay width={mapWidth} height={mapHeight} gridSize={gridSize} renderMode={renderMode} />
+        </group>
+      )}
       {measureLine && (
-        <group>
+        <group position={[0, mapOffY, 0]}>
           <line>
             <bufferGeometry>
               <bufferAttribute
@@ -1867,7 +2040,7 @@ const SceneRendererImpl = function SceneRenderer({
         </group>
       )}
       {aoeMarkers && aoeMarkers.map((m) => (
-        <group key={m.id} position={[m.x, 0.05, m.z]} rotation={[0, m.rotation, 0]}>
+        <group key={m.id} position={[m.x, mapOffY + 0.05, m.z]} rotation={[0, m.rotation, 0]}>
           {m.shape === 'circle' && (
             <mesh rotation={[-Math.PI / 2, 0, 0]}>
               <circleGeometry args={[m.size, 32]} />
@@ -1890,7 +2063,10 @@ const SceneRendererImpl = function SceneRenderer({
       ))}
       {onGroundContextMenu && (
         <mesh
-          position={[0, 0.01, 0]}
+          // Hit-plane a la altura del mapa: si queda en y=0 con un ancla/camara
+          // inclinada, el rayo corta otro x/z y el marcador (o el click a un
+          // token debajo del plano) sale desfasado / no detecta la ficha.
+          position={[0, editingSurfaceY + 0.01, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
           visible={false}
           onContextMenu={(e) => {
@@ -1908,14 +2084,17 @@ const SceneRendererImpl = function SceneRenderer({
         </mesh>
       )}
       {movementRange && (
-        <MovementRangeOverlay
-          cells={movementRange.cells}
-          cellSize={movementRange.cellSize}
-          renderMode={renderMode}
-        />
+        <group position={[0, mapOffY, 0]}>
+          <MovementRangeOverlay
+            cells={movementRange.cells}
+            cellSize={movementRange.cellSize}
+            renderMode={renderMode}
+          />
+        </group>
       )}
       {hasDrag && (
         <DragController
+          items={items}
           onTokenDrop={onTokenDrop}
           onTokenDrag={onTokenDrag}
           onItemDrag={onItemDrag}
@@ -1948,6 +2127,13 @@ const SceneRendererImpl = function SceneRenderer({
         return (
           <DraggableToken
             key={ch.sceneCharId}
+            activeTurnLabel={
+              activeCombatant &&
+              activeCombatant.entityId === ch.entityId &&
+              activeCombatant.entityType === ch.type
+                ? activeCombatant.label
+                : undefined
+            }
             entity={
               charsWithLight.has(ch.sceneCharId)
                 ? { ...ch, y: (ch.y ?? 0) + tokenOffY + surfaceHeightAt(ch.x, ch.z, renderItems), brightness: Math.max(ch.brightness ?? 0, 0.45) }
@@ -1986,7 +2172,7 @@ const SceneRendererImpl = function SceneRenderer({
           renderMode={renderMode}
           supportY={surfaceHeightAt(item.x, item.y, renderItems, item.id)}
           onAspect={onItemAspect ? (a) => onItemAspect(item.id, a) : undefined}
-          onDragStart={readOnly ? undefined : (e) => {
+          onDragStart={readOnly || imageMeta(item)?.mode === 'map' ? undefined : (e) => {
             const canvas = document.querySelector('canvas') as (HTMLCanvasElement & {
               __startItemDrag?: (itemId: string, clientX?: number, clientY?: number, itemX?: number, itemZ?: number) => void;
             }) | null;
@@ -2002,6 +2188,7 @@ const SceneRendererImpl = function SceneRenderer({
           onDrawMove={onDrawMove}
           onDrawEnd={onDrawEnd}
           renderMode={renderMode}
+          offsetY={editingSurfaceY}
         />
       )}
       {zoneDraft && onZoneAddPoint && onZoneDragStart && onZoneDragMove && onZoneDragEnd && onZoneFinish && (
@@ -2013,6 +2200,7 @@ const SceneRendererImpl = function SceneRenderer({
           onDragEnd={onZoneDragEnd}
           onFinishPolygon={onZoneFinish}
           renderMode={renderMode}
+          offsetY={editingSurfaceY}
         />
       )}
       {(portalDraft && onPortalSelect && onPortalMove) && (
@@ -2024,6 +2212,7 @@ const SceneRendererImpl = function SceneRenderer({
           onSelect={onPortalSelect}
           onMove={onPortalMove}
           renderMode={renderMode}
+          offsetY={editingSurfaceY}
         />
       )}
       {(zoneFogActive && onZoneFogSelect) && (
@@ -2036,6 +2225,7 @@ const SceneRendererImpl = function SceneRenderer({
           onMove={() => {}}
           snapMode="inside"
           renderMode={renderMode}
+          offsetY={editingSurfaceY}
         />
       )}
       {(fogRegions.length > 0 || fogPerception) && (
@@ -2047,7 +2237,7 @@ const SceneRendererImpl = function SceneRenderer({
           mapWidth={mapWidth}
           mapHeight={mapHeight}
           renderMode={renderMode}
-          offsetY={mapOffY}
+          offsetY={editingSurfaceY}
         />
       )}
       {fogBrush && onFogStroke && (
@@ -2058,7 +2248,7 @@ const SceneRendererImpl = function SceneRenderer({
           mapHeight={mapHeight}
           onStroke={onFogStroke}
           renderMode={renderMode}
-          offsetY={mapOffY}
+          offsetY={editingSurfaceY}
         />
       )}
       {fogRect && onFogRect && (
@@ -2068,7 +2258,7 @@ const SceneRendererImpl = function SceneRenderer({
           mapHeight={mapHeight}
           onRect={onFogRect}
           renderMode={renderMode}
-          offsetY={mapOffY}
+          offsetY={editingSurfaceY}
         />
       )}
       {lightPlace && onLightPlace && (
@@ -2080,6 +2270,7 @@ const SceneRendererImpl = function SceneRenderer({
           renderMode={renderMode}
           fx={lightPlace.fx}
           fxRadius={lightPlace.fxRadius}
+          offsetY={editingSurfaceY}
         />
       )}
       {tokenPlace && onTokenPlace && (
@@ -2087,6 +2278,7 @@ const SceneRendererImpl = function SceneRenderer({
           mapWidth={mapWidth}
           mapHeight={mapHeight}
           onPlace={(p) => onTokenPlace(tokenPlace.entity_type, tokenPlace.entity_id, p.x, p.z)}
+          offsetY={editingSurfaceY}
         />
       )}
       <OrbitControls

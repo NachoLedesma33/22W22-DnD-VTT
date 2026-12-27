@@ -6,10 +6,12 @@ import {
   createNpc,
   createScene,
   generateInviteCode,
+  PNG_1PX,
   putSceneItems,
   seedTokens,
   updateCharacter,
   updateScene,
+  uploadBackground,
 } from '../helpers/api-helpers';
 
 test.describe('Player View', () => {
@@ -175,6 +177,118 @@ test.describe('Player View', () => {
     await expect(page.getByText(/Código de invitación inválido/)).toBeVisible({
       timeout: 10_000,
     });
+  });
+
+  test('PV15: el jugador puede moverse fuera del mapa base dentro de un submapa', async ({
+    page,
+    campaign,
+    request,
+  }) => {
+    test.setTimeout(60_000);
+    const scene = await createScene(request, campaign.id, 'Submapa PV15');
+    await uploadBackground(request, campaign.id, scene.id, {
+      name: 'base.png',
+      mimeType: 'image/png',
+      buffer: PNG_1PX,
+    });
+    const aria = await createCharacter(request, campaign.id, { name: 'Aria' });
+    await seedTokens(request, campaign.id, scene.id, [
+      { entityType: 'character', entityId: aria.id, x: 4.5, z: 0 },
+    ]);
+    await putSceneItems(request, campaign.id, scene.id, [
+      {
+        id: 'submap-pv15',
+        name: 'Submapa',
+        image: `data:image/png;base64,${PNG_1PX.toString('base64')}`,
+        x: 6.2,
+        y: 0,
+        zIndex: 0,
+        rotation: 0,
+        scale: 4,
+        width: 0,
+        height: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        disableHit: false,
+        disableAutoZIndex: false,
+        attachmentIds: [],
+        disableAttachmentBehavior: [],
+        layer: 1,
+        metadata: {
+          type: 'image',
+          assetId: 'submap-pv15',
+          mode: 'map',
+          aspect: 1,
+          scaleX: 1,
+          scaleY: 1,
+          surfaceHeight: 0,
+        },
+      },
+    ]);
+    await updateScene(request, campaign.id, scene.id, { status: 'active' });
+    const code = await generateInviteCode(request, campaign.id);
+
+    await page.goto(`/campaigns/join/${code}`);
+    await expect(page.getByText('¿Quién sos?')).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Aria/ }).click();
+    await expect(page.getByTestId('player-role')).toContainText('Aria');
+
+    const sceneCharactersUrl = `${BACKEND_URL}/api/campaigns/${campaign.id}/scenes/${scene.id}/characters`;
+    await page.keyboard.down('d');
+    try {
+      await expect
+        .poll(async () => {
+          const tokens = (await (await request.get(sceneCharactersUrl)).json()) as Array<{
+            entity_id: string;
+            x: number;
+          }>;
+          return tokens.find((token) => token.entity_id === aria.id)?.x ?? -Infinity;
+        }, { timeout: 10_000 })
+        .toBeGreaterThan(4.6);
+    } finally {
+      await page.keyboard.up('d');
+    }
+  });
+
+  test('PV16: el loop de movimiento no programa ticks en reposo', async ({
+    page,
+    campaign,
+    request,
+  }) => {
+    await setupActiveSceneWithTokens(request, campaign.id);
+    const code = await generateInviteCode(request, campaign.id);
+    await page.goto(`/campaigns/join/${code}`);
+    await expect(page.getByText('¿Quién sos?')).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Aria/ }).click();
+    await expect(page.getByTestId('player-role')).toContainText('Aria');
+
+    await page.evaluate(() => {
+      const trackedWindow = window as Window & { __roleitoMoveTickTimeouts?: number };
+      trackedWindow.__roleitoMoveTickTimeouts = 0;
+      window.setTimeout = new Proxy(window.setTimeout, {
+        apply(target, thisArg, args: Parameters<typeof window.setTimeout>) {
+          if (args[1] === 33) {
+            trackedWindow.__roleitoMoveTickTimeouts =
+              (trackedWindow.__roleitoMoveTickTimeouts ?? 0) + 1;
+          }
+          return Reflect.apply(target, thisArg, args);
+        },
+      });
+    });
+
+    const readTickCount = () => page.evaluate(
+      () => (window as Window & { __roleitoMoveTickTimeouts?: number }).__roleitoMoveTickTimeouts ?? 0,
+    );
+    await page.waitForTimeout(150);
+    expect(await readTickCount()).toBe(0);
+
+    await page.keyboard.down('d');
+    await expect.poll(readTickCount).toBeGreaterThan(1);
+    await page.keyboard.up('d');
+    const stoppedAt = await readTickCount();
+    await page.waitForTimeout(100);
+    expect(await readTickCount()).toBe(stoppedAt);
   });
 
   test('PV8: tabs del player sheet muestran stats, inventory, spells y notes', async ({

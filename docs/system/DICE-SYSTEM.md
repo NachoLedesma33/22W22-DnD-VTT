@@ -288,7 +288,7 @@ DM:
 ✓ ¿El DM ve todas las tiradas de jugadores? → SÍ, vía toast + historial
 ✓ ¿Hay modificadores por atributo? → NO (2026-08-22): sin modificadores ni
   mapping fijo; atributo = guía visual para el DM (ver §8)
-□ ¿Cómo se integra con el sistema de combate?
+□ ¿Cómo se integran al combate las tiradas de ataque, daño y salvación?
 □ ¿Dado especial de salvada? (pendiente info del DM)
 □ ¿Animaciones de dados 3D o 2D?
 □ ¿Sonidos al tirar dados?
@@ -365,15 +365,25 @@ Esto determina el orden de los turnos.
 
 ## Tirada de Iniciativa
 
+Implementación actual: el tracker usa exclusivamente d6 (1-6) para DM y
+jugadores. El endpoint de iniciativa exige `dice_type: 6` y rechaza otros dados.
+
 ```text
 Jugador:
-  - Tira 1d6 (o el dado que el DM indique)
+  - Tira 1d6
   - Resultado = su iniciativa
 
 DM:
   - Tira por cada enemigo/NPC
   - Resultado = iniciativa del enemigo
 ```
+
+Cuando todos los combatientes tienen resultado, el turno inicial pasa al de
+mayor iniciativa. Los empates respetan el orden de llegada de las tiradas. El
+HUD permite seleccionar fichas y elegir cuántas instancias agregar de cada una.
+El DM ve el turno activo marcado sobre la ficha del tablero; el marcador aparece
+solo cuando todas las tiradas están resueltas y permanece visible al cerrar el
+HUD de iniciativa.
 
 ## Ejemplo
 
@@ -417,19 +427,18 @@ ORDEN DE TURNOS:
 
 ```text
 El DM:
-  □ Annuncia la tirada de iniciativa
-  □ Tira por los enemigos/NPCs
-  □ Carga los resultados
-  □ Establece el orden de turnos
-  □ Controla el flujo del combate
-  □ Puede modificar el orden si es necesario
+  ✓ Inicia el combate y agrega personajes/NPCs de la escena
+  ✓ Tira d6 por cualquier combatiente o edita su resultado (1-6)
+  ✓ Duplica combatientes; cada copia conserva PV/PM independientes
+  ✓ Controla PV/PM, elimina combatientes y avanza/finaliza turnos
+  ✓ Reordena manualmente y vuelve al orden por iniciativa cuando lo decide
 ```
 
 ## Permisos
 
 ```text
 Jugador:
-  □ Tira sus propios dados de iniciativa
+  ✓ Tira d6 por cada instancia pendiente de su personaje
   □ Ve el orden de turnos
   □ Sabe cuándo le toca
 
@@ -456,7 +465,10 @@ DM:
 - Toast notifications: se muestran hasta la siguiente tirada
 - DM puede tirar por cualquier personaje; jugadores por el suyo
 - NO se muestra la sumatoria — solo los resultados individuales de cada dado
-- La integración con combate es posterior al MVP
-- Iniciativa: DM annuncia, jugadores tiran, DM tira por enemigos
-- DM controla el orden de turnos
+- El tracker de iniciativa usa d6 (rango 1-6) para DM y jugadores
+- Cada instancia duplicada tiene identidad y PV/PM propios
+- El orden por iniciativa es descendente; empates respetan la secuencia de tirada
+- El orden manual prevalece hasta que el DM vuelve explícitamente al automático
+- El turno activo se conserva por identidad al agregar, quitar o reordenar fichas
+- El estado de iniciativa pendiente se sincroniza por WebSocket y polling de respaldo
 ```

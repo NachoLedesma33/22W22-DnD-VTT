@@ -632,9 +632,10 @@ test.describe('Campaign Import', () => {
     await dropTarget.dblclick({ position: screen });
     const quickEdit = page.getByTestId('asset-quick-edit');
     await expect(quickEdit).toBeVisible({ timeout: 10_000 });
-    await quickEdit.locator('input[type="range"]').focus();
-    await quickEdit.locator('input[type="range"]').press('End');
-    await expect(quickEdit.locator('span.font-mono')).toHaveText('10.0x');
+    const sizeSlider = quickEdit.getByRole('slider', { name: 'Tamaño del recurso' });
+    await sizeSlider.focus();
+    await sizeSlider.press('End');
+    await expect(sizeSlider).toHaveValue('300');
     await expect
       .poll(async () => {
         const res = await request.get(`${BACKEND_URL}/api/campaigns/${camp.id}/scenes/${scene.id}/items`, {
@@ -643,7 +644,30 @@ test.describe('Campaign Import', () => {
         const body = (await res.json()) as { items: Array<{ metadata: { type: string }; scale: number }> };
         return body.items.find((i) => i.metadata?.type === 'image')?.scale;
       }, { timeout: 10_000 })
-      .toBe(10);
+      .toBe(300);
+
+    await dropTarget.click({ position: screen, button: 'right' });
+    await page.getByRole('button', { name: 'Duplicar recurso' }).click();
+    await expect
+      .poll(async () => {
+        const res = await request.get(`${BACKEND_URL}/api/campaigns/${camp.id}/scenes/${scene.id}/items`, {
+          headers: authHeaders,
+        });
+        const body = (await res.json()) as {
+          items: Array<{ id: string; metadata: { type: string; assetId: string }; name: string }>;
+        };
+        return body.items.filter((item) => item.metadata?.type === 'image').length;
+      }, { timeout: 10_000 })
+      .toBe(2);
+    const duplicatedItemsRes = await request.get(`${BACKEND_URL}/api/campaigns/${camp.id}/scenes/${scene.id}/items`, {
+      headers: authHeaders,
+    });
+    const duplicatedItems = (await duplicatedItemsRes.json()).items.filter(
+      (item: { metadata: { type: string } }) => item.metadata?.type === 'image',
+    );
+    expect(duplicatedItems[0].id).not.toBe(duplicatedItems[1].id);
+    expect(duplicatedItems[0].metadata.assetId).toBe(asset.id);
+    expect(duplicatedItems[1].metadata.assetId).toBe(asset.id);
 
     await page.setInputFiles('[data-testid="dm-assets-import-input"]', {
       name: 'importado.png',

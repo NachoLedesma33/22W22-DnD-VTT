@@ -1,3 +1,6 @@
+import type { SceneItem } from '@core/domain/types';
+import { imageWorldSize, isMapSurface } from './surfaceHeight';
+
 export type RoomSkin = {
   id: string;
   label: string;
@@ -261,8 +264,42 @@ export const DEFAULT_ROOM_SKIN = 'none';
  * 'a-forest-3-with-a-road-at-night-for-game' queda exento: es un ambiente
  * largo tipo carretera que ya desborda cualquier boost.
  */
-export const BACKGROUND_SCALE_BOOST = 10;
+export const BACKGROUND_SCALE_BOOST = 20;
 const BACKGROUND_NO_BOOST = new Set(['none', 'a-forest-3-with-a-road-at-night-for-game']);
+const ROOM_MAP_MARGIN = 1.2;
+
+export function roomBoundsForScene(
+  items: SceneItem[],
+  map: { centerX: number; centerZ: number; width: number; depth: number },
+  roomOffset: { x: number; z: number },
+): { width: number; depth: number } {
+  let halfWidth = Math.abs(map.centerX - roomOffset.x) + map.width / 2;
+  let halfDepth = Math.abs(map.centerZ - roomOffset.z) + map.depth / 2;
+
+  for (const item of items) {
+    if (!isMapSurface(item)) continue;
+    const { w, h } = imageWorldSize(item);
+    const radians = (item.rotation * Math.PI) / 180;
+    const extentX = Math.abs(Math.cos(radians)) * w / 2 + Math.abs(Math.sin(radians)) * h / 2;
+    const extentZ = Math.abs(Math.sin(radians)) * w / 2 + Math.abs(Math.cos(radians)) * h / 2;
+    halfWidth = Math.max(halfWidth, Math.abs(map.centerX + item.x - roomOffset.x) + extentX);
+    halfDepth = Math.max(halfDepth, Math.abs(map.centerZ + item.y - roomOffset.z) + extentZ);
+  }
+
+  return { width: halfWidth * 2, depth: halfDepth * 2 };
+}
+
+export function fitRoomBackgroundScale(
+  baseScale: number,
+  modelWidth: number,
+  modelDepth: number,
+  requiredWidth: number,
+  requiredDepth: number,
+): number {
+  const widthScale = modelWidth > 0 ? (requiredWidth * ROOM_MAP_MARGIN) / modelWidth : baseScale;
+  const depthScale = modelDepth > 0 ? (requiredDepth * ROOM_MAP_MARGIN) / modelDepth : baseScale;
+  return Math.max(baseScale, widthScale, depthScale);
+}
 
 export function getRoomSkin(id?: string | null): RoomSkin {
   const skin =

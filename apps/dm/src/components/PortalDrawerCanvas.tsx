@@ -30,6 +30,8 @@ interface PortalDrawerCanvasProps {
   onMove: (point: Point2D) => void
   snapMode?: PortalSnapMode
   renderMode?: RenderMode
+  /** Altura mundo del plano del mapa (mapOffY); ver FogBrushCanvas. */
+  offsetY?: number
 }
 
 function scenePoint(e: ThreeEvent<PointerEvent>): { x: number; y: number } {
@@ -70,6 +72,7 @@ export default function PortalDrawerCanvas({
   onMove,
   snapMode = 'edge',
   renderMode = '2d',
+  offsetY = 0,
 }: PortalDrawerCanvasProps) {
   const planeRef = useRef<THREE.Mesh>(null)
   const Y = getY(renderMode)
@@ -103,7 +106,7 @@ export default function PortalDrawerCanvas({
     : null
 
   return (
-    <group>
+    <group position={[0, offsetY, 0]}>
       <mesh
         ref={planeRef}
         position={[0, 0.05, 0]}

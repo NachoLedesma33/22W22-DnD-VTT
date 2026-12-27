@@ -553,9 +553,34 @@ class SceneCharacterResponse(BaseModel):
 
 
 class CombatantIn(BaseModel):
-    entity_type: str
+    entity_type: Literal["character", "npc"]
     entity_id: str
     initiative: Optional[int] = Field(default=None, ge=1, le=6)
+    quantity: int = Field(default=1, ge=1, le=20)
+    combatant_id: Optional[str] = None
+
+
+class CombatantUpdate(BaseModel):
+    initiative: Optional[int] = Field(default=None, ge=1, le=6)
+    current_pv: Optional[int] = Field(default=None, ge=0)
+    current_pm: Optional[int] = Field(default=None, ge=0)
+
+
+class CombatantOrderIn(BaseModel):
+    combatant_ids: list[str] = Field(default_factory=list)
+    manual_order: bool = True
+
+
+class CombatantDeleteIn(BaseModel):
+    combatant_ids: list[str]
+
+
+class InitiativeRollIn(BaseModel):
+    dice_type: Literal[6]
+    initiative: int = Field(ge=1, le=6)
+    combatant_id: Optional[str] = None
+    entity_type: Optional[str] = None
+    entity_id: Optional[str] = None
 
 
 class CombatantResponse(BaseModel):
@@ -566,6 +591,12 @@ class CombatantResponse(BaseModel):
     initiative: Optional[int] = None
     roll_seq: Optional[int] = None
     pending_roll: int = 0
+    instance_name: Optional[str] = None
+    current_pv_override: Optional[int] = None
+    max_pv_override: Optional[int] = None
+    current_pm_override: Optional[int] = None
+    max_pm_override: Optional[int] = None
+    sort_order: int = 0
 
     class Config:
         from_attributes = True
@@ -578,6 +609,8 @@ class CombatResponse(BaseModel):
     status: str
     round: int
     current_turn: int
+    current_combatant_id: Optional[str] = None
+    manual_order: bool = False
     combatants: list[CombatantResponse]
 
 

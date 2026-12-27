@@ -86,6 +86,7 @@ Reference: `ASSET-SYSTEM.md` (19,374 bytes)
 | Asset Manifest | Partial | `data/assets/` + `tts_config.json` |
 | Asset Loading | Implemented | Serving vía `/api/static` (imgs, audio, 3D) |
 | Asset Browser | Implemented | Drag-drop de recursos al mapa (item imagen) |
+| Sub-escenas / mapas de bolsillo | In Progress | Los assets `mode='map'` soportan superficie caminable, posición fija tras guardarse como mapa (el DM puede editar escala/rotación), foco persistido, cámara centrada solo al cambiar el mapa enfocado, iluminación/clima local y movimiento de fichas fuera del mapa base pero dentro de superficies rotadas. El tope de escala de assets coincide con el mapa base (300 en 2D, 1000 en GLB/GLTF); DM puede duplicar fichas y recursos, y los room skins envuelven el mapa base y sus submapas. Pendientes: vinculación automática de herramientas, niebla local y jerarquía multilayer completa (`docs/superpowers/specs/2026-12-26-sub-scenes-design.md`). |
 | Assets de imagen: superficie/orientación/escala | Implemented | `ImageMetadata` gana `mode` (`asset`/`map`), `orientation` (vertical/horizontal), `scaleX`/`scaleY`, `surfaceHeight`, `aspect`. `ImageSprite` los renderiza (billboard vertical u horizontal tumbado, escala no uniforme, drag propio vía `__startItemDrag` en `DragController`, aspect cacheado con `onItemAspect`). En `mode:'map'` el plano es superficie caminable: `lib/surfaceHeight.ts` (`imageWorldSize` + `surfaceHeightAt` con contención rotada) eleva tokens y assets encima; quick-edit doble-click expone modo/orientación/ancho/alto/altura/rotación. `getRoomSkin` aplica `BACKGROUND_SCALE_BOOST` ×10 a todos los fondos salvo `a-forest-3-with-a-road-at-night-for-game` (re-deriva `floorOffset`/`offsetX/Z`/`roomRadius` para mantener el piso a `mapAnchor.y`). Visual-only: niebla/LOS/colisiones sin cambios |
 | AI Generation | Planned | Prompt-based asset creation |
 
@@ -164,7 +165,7 @@ Plan y criterios: `PLAN_EDITOR_MARCOS_PERSONAJES_ROLEITO.md`.
 | Scene Renderer | Implemented | `components/SceneRenderer.tsx` |
 | Map Viewer | Implemented | `components/MapViewer.tsx` |
 | Character Sheet | Implemented | `components/CharacterSheet.tsx` |
-| Initiative Tracker | Implemented | `components/InitiativeTracker.tsx` |
+| Initiative Tracker | Implemented | `components/InitiativeTracker.tsx`: cantidades por ficha, duplicados con PV/PM independientes, d6 validado en API, desempate por orden de tirada, turno inicial por resultado, orden manual y marcador de turno activo en el tablero |
 | Dice Roller | Implemented | `components/DiceRoller.tsx` |
 | Token Sprite | Implemented | `components/TokenSprite.tsx` |
 | Token Model | Implemented | `components/TokenModel.tsx` |

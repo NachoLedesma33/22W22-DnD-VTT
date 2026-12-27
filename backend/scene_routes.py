@@ -9,6 +9,7 @@ from schemas import (
     SceneCharacterPosition, SceneCharacterResponse,
 )
 from services.item_validation import ItemValidationError, assert_valid_scene_items
+from services.map_surfaces import point_on_map_surface, preserve_map_surface_positions
 from triggers import fire_zone_triggers
 import logging
 import math
@@ -247,6 +248,8 @@ async def save_scene_items(
     except ItemValidationError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
+    existing_items = json.loads(scene.items_json) if scene.items_json else []
+    items = preserve_map_surface_positions(existing_items, items)
     scene.items_json = json.dumps(items)
     await db.commit()
     await db.refresh(scene)
@@ -590,8 +593,11 @@ async def update_scene_characters(
 
     created = []
     for ch in characters:
-        x = max(-map_w / 2 + token_radius, min(map_w / 2 - token_radius, ch.x))
-        z = max(-map_h / 2 + token_radius, min(map_h / 2 - token_radius, ch.z))
+        if point_on_map_surface(scene.items_json, ch.x, ch.z):
+            x, z = ch.x, ch.z
+        else:
+            x = max(-map_w / 2 + token_radius, min(map_w / 2 - token_radius, ch.x))
+            z = max(-map_h / 2 + token_radius, min(map_h / 2 - token_radius, ch.z))
         sc = SceneCharacter(
             id=ch.id if ch.id else None,
             scene_id=scene_id,
@@ -647,6 +653,7 @@ async def get_scene_characters(
 
 class PlayerMoveRequest(BaseModel):
     character_id: str
+    scene_character_id: str | None = None
     x: float
     z: float
     rotation: float = 0.0
@@ -659,6 +666,7 @@ async def apply_character_move(
     campaign_id: str,
     scene_id: str,
     character_id: str,
+    scene_character_id: str | None = None,
     x: float,
     z: float,
     rotation: float = 0.0,
@@ -674,18 +682,21 @@ async def apply_character_move(
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
 
-    sc_r = await db.execute(
-        select(SceneCharacter).where(
+    character_query = select(SceneCharacter).where(
             SceneCharacter.scene_id == scene_id,
             SceneCharacter.entity_id == character_id,
             SceneCharacter.entity_type == "character",
         )
-    )
+    if scene_character_id:
+        character_query = character_query.where(SceneCharacter.id == scene_character_id)
+    else:
+        character_query = character_query.order_by(SceneCharacter.order, SceneCharacter.id).limit(1)
+    sc_r = await db.execute(character_query)
     sc = sc_r.scalar_one_or_none()
     if not sc:
         raise HTTPException(status_code=404, detail="Character not on this scene")
 
-    move_key = (campaign_id, scene_id, character_id)
+    move_key = (campaign_id, scene_id, sc.id)
     now_ts = time.time()
     if source == "dm":
         _LAST_DM_MOVE[move_key] = now_ts
@@ -713,8 +724,11 @@ async def apply_character_move(
     map_h = 10 * map_scale
     map_w = map_h
     token_radius = 0.4
-    sc.x = max(-map_w / 2 + token_radius, min(map_w / 2 - token_radius, sc.x))
-    sc.z = max(-map_h / 2 + token_radius, min(map_h / 2 - token_radius, sc.z))
+    on_map_surface = point_on_map_surface(scene.items_json, sc.x, sc.z)
+    if not on_map_surface:
+        sc.x = max(-map_w / 2 + token_radius, min(map_w / 2 - token_radius, sc.x))
+        sc.z = max(-map_h / 2 + token_radius, min(map_h / 2 - token_radius, sc.z))
+    before_snap = (sc.x, sc.z)
 
     # Grid snap
     grid_size = getattr(scene, 'grid_size', 0.0) or 0.0
@@ -722,6 +736,8 @@ async def apply_character_move(
     if grid_snap and grid_size > 0:
         sc.x = (math.floor(sc.x / grid_size) + 0.5) * grid_size
         sc.z = (math.floor(sc.z / grid_size) + 0.5) * grid_size
+        if on_map_surface and not point_on_map_surface(scene.items_json, sc.x, sc.z):
+            sc.x, sc.z = before_snap
 
     # Velocity estimate for smooth client extrapolation
     now_ts = time.time()
@@ -759,6 +775,7 @@ async def player_move_character(
         campaign_id=campaign_id,
         scene_id=scene_id,
         character_id=data.character_id,
+        scene_character_id=data.scene_character_id,
         x=data.x,
         z=data.z,
         rotation=data.rotation,

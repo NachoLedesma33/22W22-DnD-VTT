@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import HudPanel from './HudPanel';
 import { rollDice } from './DiceRoller';
 import { api, type CombatantResponse, type CombatResponse } from '@/lib/api';
+import InitiativeCombatantRow from './InitiativeCombatantRow';
 
 interface CombatantSource {
   id: string;
@@ -14,47 +15,63 @@ interface CombatantSource {
 }
 
 interface InitiativeTrackerProps {
+  isOpen: boolean;
   combatants: CombatantSource[];
   campaignId: string;
   sceneId: string;
-  onUpdateHp: (id: string, current_pv: number) => void;
-  onUpdatePm: (id: string, current_pm: number) => void;
+  onUpdateHp: (type: CombatantSource['type'], id: string, current_pv: number) => Promise<void>;
+  onUpdatePm: (type: CombatantSource['type'], id: string, current_pm: number) => Promise<void>;
+  onOpenSheet: (type: CombatantSource['type'], id: string) => void;
+  onActiveTurnChange?: (sceneId: string, combatant: CombatantResponse | null) => void;
   onClose: () => void;
 }
 
 const keyOf = (type: string, id: string) => `${type}:${id}`;
 
 export default function InitiativeTracker({
+  isOpen,
   combatants,
   campaignId,
   sceneId,
   onUpdateHp,
   onUpdatePm,
+  onOpenSheet,
+  onActiveTurnChange,
   onClose,
 }: InitiativeTrackerProps) {
   const [combat, setCombat] = useState<CombatResponse | null>(null);
+  const [combatSceneId, setCombatSceneId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [selPool, setSelPool] = useState<string[]>([]);
+  const [quantityBySource, setQuantityBySource] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [draggedId, setDraggedId] = useState<string | null>(null);
 
   const sources = useMemo(
     () => new Map(combatants.map((c) => [keyOf(c.type, c.id), c])),
     [combatants]
   );
 
-  const inCombat = useMemo(
-    () =>
-      new Set(
-        (combat?.combatants ?? []).map((c) => keyOf(c.entity_type, c.entity_id))
-      ),
+  const instanceCounts = useMemo(
+    () => (combat?.combatants ?? []).reduce((counts, combatant) => {
+      const key = keyOf(combatant.entity_type, combatant.entity_id);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      return counts;
+    }, new Map<string, number>()),
     [combat]
   );
 
-  const poolCandidates = useMemo(
-    () => combatants.filter((c) => !inCombat.has(keyOf(c.type, c.id))),
-    [combatants, inCombat]
+  const poolCandidates = combatants;
+  const selectedQuantities = selPool.map((key) =>
+    Number(quantityBySource[key] ?? '1')
   );
+  const quantitiesValid = selectedQuantities.every(
+    (quantity) => Number.isInteger(quantity) && quantity >= 1 && quantity <= 20
+  );
+  const totalToAdd = quantitiesValid
+    ? selectedQuantities.reduce((total, quantity) => total + quantity, 0)
+    : 0;
 
   // Resume active combat from server (survives refresh) + live poll for player rolls.
   useEffect(() => {
@@ -63,9 +80,19 @@ export default function InitiativeTracker({
       api.combat
         .getActive(campaignId, sceneId)
         .then((c) => {
-          if (!cancelled && c) setCombat(c);
+          if (!cancelled) {
+            setCombat(c);
+            setCombatSceneId(sceneId);
+            setError(null);
+          }
         })
-        .catch(() => {});
+        .catch((e: unknown) => {
+          if (!cancelled) {
+            setCombat(null);
+            setCombatSceneId(sceneId);
+            setError(e instanceof Error ? e.message : 'No se pudo cargar el combate');
+          }
+        });
     load();
     const timer = window.setInterval(load, 2000);
     return () => {
@@ -74,6 +101,25 @@ export default function InitiativeTracker({
     };
   }, [campaignId, sceneId]);
 
+  useEffect(() => {
+    if (combatSceneId !== sceneId) {
+      onActiveTurnChange?.(sceneId, null);
+      return;
+    }
+    const ready =
+      combat?.status === 'active' &&
+      combat.combatants.length > 0 &&
+      combat.combatants.every(
+        (combatant) => combatant.initiative !== null && combatant.pending_roll === 0
+      );
+    const current = ready
+      ? combat.combatants.find(
+          (combatant) => combatant.id === combat.current_combatant_id
+        ) ?? null
+      : null;
+    onActiveTurnChange?.(sceneId, current);
+  }, [combat, combatSceneId, onActiveTurnChange, sceneId]);
+
   const persistRoll = useCallback(
     (cc: CombatantResponse, value: number) => {
       const src = sources.get(keyOf(cc.entity_type, cc.entity_id));
@@ -81,7 +127,7 @@ export default function InitiativeTracker({
         .create(campaignId, {
           entity_type: cc.entity_type,
           entity_id: cc.entity_id,
-          entity_name: src?.name,
+          entity_name: cc.instance_name ?? src?.name,
           roller_name: 'DM',
           dice_type: 6,
           count: 1,
@@ -89,7 +135,9 @@ export default function InitiativeTracker({
           total: value,
           label: 'Iniciativa',
         })
-        .catch(() => {});
+        .catch((e: unknown) => {
+          setError(e instanceof Error ? e.message : 'No se pudo guardar la tirada');
+        });
     },
     [campaignId, sources]
   );
@@ -102,6 +150,7 @@ export default function InitiativeTracker({
       setCombat(created);
       setSelected([]);
       setSelPool([]);
+      setQuantityBySource({});
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo iniciar el combate');
     } finally {
@@ -113,7 +162,11 @@ export default function InitiativeTracker({
     if (!combat || selPool.length === 0) return;
     const items = selPool.map((key) => {
       const [entityType, entityId] = key.split(':') as [string, string];
-      return { entity_type: entityType, entity_id: entityId };
+      return {
+        entity_type: entityType as 'character' | 'npc',
+        entity_id: entityId,
+        quantity: Number(quantityBySource[key] ?? '1'),
+      };
     });
     setBusy(true);
     setError(null);
@@ -121,12 +174,13 @@ export default function InitiativeTracker({
       const updated = await api.combat.addCombatants(campaignId, combat.id, items);
       setCombat(updated);
       setSelPool([]);
+      setQuantityBySource({});
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo agregar');
     } finally {
       setBusy(false);
     }
-  }, [combat, campaignId, selPool]);
+  }, [combat, campaignId, selPool, quantityBySource]);
 
   const handleRoll = useCallback(
     async (cc: CombatantResponse) => {
@@ -137,9 +191,12 @@ export default function InitiativeTracker({
       setBusy(true);
       setError(null);
       try {
-        const updated = await api.combat.addCombatants(campaignId, combat.id, [
-          { entity_type: cc.entity_type, entity_id: cc.entity_id, initiative: value },
-        ]);
+        const updated = await api.combat.updateCombatant(
+          campaignId,
+          combat.id,
+          cc.id,
+          { initiative: value }
+        );
         setCombat(updated);
       } catch (e) {
         setError(e instanceof Error ? e.message : 'No se pudo tirar');
@@ -152,18 +209,16 @@ export default function InitiativeTracker({
 
   const handleRollBatch = useCallback(async () => {
     if (!combat || selected.length === 0) return;
-    const byKey = new Map(
-      combat.combatants.map((c) => [keyOf(c.entity_type, c.entity_id), c])
-    );
-    // Die results land in selection order → server assigns roll_seq in body
-    // order, so ties keep selection order.
+    const byId = new Map(combat.combatants.map((c) => [c.id, c]));
     const { results } = rollDice(6, selected.length);
-    const items = selected.map((key, i) => {
-      const cc = byKey.get(key);
-      if (cc) persistRoll(cc, results[i]);
+    const items = selected.flatMap((combatantId, i) => {
+      const cc = byId.get(combatantId);
+      if (!cc) return [];
+      persistRoll(cc, results[i]);
       return {
-        entity_type: cc ? cc.entity_type : 'npc',
-        entity_id: cc ? cc.entity_id : key,
+        entity_type: cc.entity_type,
+        entity_id: cc.entity_id,
+        combatant_id: cc.id,
         initiative: results[i],
       };
     });
@@ -222,15 +277,117 @@ export default function InitiativeTracker({
   }, []);
 
   const adjustStat = useCallback(
-    (entityId: string, field: 'current_pv' | 'current_pm', delta: number, src: CombatantSource) => {
-      const max = field === 'current_pv' ? src.max_pv : src.max_pm;
-      const current = field === 'current_pv' ? src.current_pv : src.current_pm;
+    async (cc: CombatantResponse, field: 'pv' | 'pm', delta: number) => {
+      const src = sources.get(keyOf(cc.entity_type, cc.entity_id));
+      if (!src || !combat) return;
+      const currentPv = cc.current_pv_override ?? src.current_pv;
+      const maxPv = cc.max_pv_override ?? src.max_pv;
+      const currentPm = cc.current_pm_override ?? src.current_pm;
+      const maxPm = cc.max_pm_override ?? src.max_pm;
+      const current = field === 'pv' ? currentPv : currentPm;
+      const max = field === 'pv' ? maxPv : maxPm;
       const newVal = Math.max(0, Math.min(max, current + delta));
-      if (field === 'current_pv') onUpdateHp(entityId, newVal);
-      else onUpdatePm(entityId, newVal);
+      setError(null);
+      try {
+        if (cc.instance_name) {
+          const updated = await api.combat.updateCombatant(
+            campaignId,
+            combat.id,
+            cc.id,
+            field === 'pv' ? { current_pv: newVal } : { current_pm: newVal }
+          );
+          setCombat(updated);
+        } else if (field === 'pv') {
+          await onUpdateHp(cc.entity_type, cc.entity_id, newVal);
+        } else {
+          await onUpdatePm(cc.entity_type, cc.entity_id, newVal);
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'No se pudo actualizar el combatiente');
+      }
     },
-    [onUpdateHp, onUpdatePm]
+    [campaignId, combat, onUpdateHp, onUpdatePm, sources]
   );
+
+  const saveInitiative = useCallback(async (
+    cc: CombatantResponse,
+    initiative: number
+  ) => {
+    if (!combat) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setCombat(await api.combat.updateCombatant(
+        campaignId,
+        combat.id,
+        cc.id,
+        { initiative }
+      ));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo guardar la iniciativa');
+    } finally {
+      setBusy(false);
+    }
+  }, [campaignId, combat]);
+
+  const persistOrder = useCallback(async (ids: string[] | null) => {
+    if (!combat) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setCombat(await api.combat.updateOrder(campaignId, combat.id, ids));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo guardar el orden');
+    } finally {
+      setBusy(false);
+      setDraggedId(null);
+    }
+  }, [campaignId, combat]);
+
+  const moveCombatant = useCallback((combatantId: string, offset: -1 | 1) => {
+    if (!combat) return;
+    const ids = combat.combatants.map((combatant) => combatant.id);
+    const index = ids.indexOf(combatantId);
+    const destination = index + offset;
+    if (index < 0 || destination < 0 || destination >= ids.length) return;
+    [ids[index], ids[destination]] = [ids[destination], ids[index]];
+    void persistOrder(ids);
+  }, [combat, persistOrder]);
+
+  const dropCombatant = useCallback((targetId: string) => {
+    if (!combat || !draggedId || draggedId === targetId) return;
+    const ids = combat.combatants.map((combatant) => combatant.id);
+    const from = ids.indexOf(draggedId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, draggedId);
+    void persistOrder(ids);
+  }, [combat, draggedId, persistOrder]);
+
+  const removeSelected = useCallback(async () => {
+    if (!combat || selected.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setCombat(await api.combat.removeCombatants(
+        campaignId,
+        combat.id,
+        selected
+      ));
+      setSelected([]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudieron quitar los combatientes');
+    } finally {
+      setBusy(false);
+    }
+  }, [campaignId, combat, selected]);
+
+  const openSheet = useCallback((cc: CombatantResponse) => {
+    onOpenSheet(cc.entity_type, cc.entity_id);
+  }, [onOpenSheet]);
+
+  if (!isOpen) return null;
 
   return (
     <HudPanel
@@ -242,25 +399,30 @@ export default function InitiativeTracker({
       defaultWidth={360}
     >
       <div className="space-y-2">
+        {error && (
+          <div role="alert" className="rounded border border-red-700 bg-[var(--bg-surface-elevated)] px-2 py-1 text-[10px] text-red-300">
+            {error}
+          </div>
+        )}
+
         {!combat && (
           <>
             <button
               onClick={handleStart}
               disabled={busy}
-              className="w-full text-xs px-3 py-2 rounded bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] transition-colors font-semibold disabled:opacity-50"
+              className="w-full rounded border border-[var(--accent)] bg-[var(--bg-surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:shadow-[0_0_15px_var(--accent)] disabled:opacity-50"
             >
               Iniciar combate
             </button>
-            <div className="text-[10px] text-[var(--text-secondary)]">
-              Combate vacío — agregá los tokens que van a pelear. Tirada d6 por
-              combatiente — gana el más alto, empates por orden de tirada.
-            </div>
+            <p className="text-[10px] text-[var(--text-secondary)]">
+              Iniciativa d6. Los empates siguen el orden de tirada.
+            </p>
           </>
         )}
 
         {combat && (
           <>
-            <div className="flex items-center justify-between mb-1 gap-2">
+            <div className="grid grid-cols-[1fr_auto] items-center gap-2">
               <span className="text-[10px] text-[var(--text-secondary)]">
                 Ronda {combat.round} — Turno{' '}
                 {combat.combatants.length
@@ -271,14 +433,14 @@ export default function InitiativeTracker({
                 <button
                   onClick={handleNext}
                   disabled={busy}
-                  className="text-[10px] px-2 py-1 rounded bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50"
+                  className="rounded border border-[var(--accent)] bg-[var(--bg-surface-elevated)] px-2 py-1 text-[10px] text-[var(--text-primary)] hover:shadow-[0_0_10px_var(--accent)] disabled:opacity-50"
                 >
-                  Siguiente turno ▸
+                  Siguiente turno
                 </button>
                 <button
                   onClick={handleEnd}
                   disabled={busy}
-                  className="text-[10px] px-2 py-1 rounded bg-red-900/60 text-red-200 hover:bg-red-800 transition-colors disabled:opacity-50"
+                  className="rounded border border-red-700 bg-[var(--bg-surface-elevated)] px-2 py-1 text-[10px] text-red-300 hover:border-red-500 disabled:opacity-50"
                 >
                   Finalizar
                 </button>
@@ -286,156 +448,158 @@ export default function InitiativeTracker({
             </div>
 
             {selected.length > 0 && (
-              <button
-                onClick={handleRollBatch}
-                disabled={busy}
-                className="w-full text-[10px] px-2 py-1 rounded bg-[var(--accent)]/20 text-[var(--accent)] hover:bg-[var(--accent)]/30 transition-colors disabled:opacity-50"
-              >
-                🎲 Tirada d6 × {selected.length} — PNJs seleccionados (en orden de selección)
-              </button>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  onClick={handleRollBatch}
+                  disabled={busy}
+                  className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2 py-1 text-[10px] text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
+                >
+                  Tirar d6 ({selected.length})
+                </button>
+                <button
+                  onClick={() => void removeSelected()}
+                  disabled={busy}
+                  className="rounded border border-red-700 bg-[var(--bg-surface-elevated)] px-2 py-1 text-[10px] text-red-300 hover:border-red-500 disabled:opacity-50"
+                >
+                  Quitar ({selected.length})
+                </button>
+              </div>
             )}
 
-            {error && <div className="text-[10px] text-red-400">{error}</div>}
-
             {poolCandidates.length > 0 && (
-              <div className="border-t border-[var(--bg-tertiary)] pt-1.5 mt-1.5">
-                <p className="text-[10px] text-[var(--text-secondary)] mb-1 px-1">
-                  Tokens de la escena — elegí quiénes pelean
+              <div className="space-y-1 border-t border-[var(--border-subtle)] pt-1.5">
+                <p className="px-1 text-[10px] text-[var(--text-secondary)]">
+                  Marcá las fichas y elegí cuántas añadir de cada una.
                 </p>
-                <div className="space-y-0.5 max-h-28 overflow-y-auto">
+                <div className="max-h-28 space-y-0.5 overflow-y-auto">
                   {poolCandidates.map((c) => {
                     const key = keyOf(c.type, c.id);
                     const isSel = selPool.includes(key);
+                    const count = instanceCounts.get(key) ?? 0;
+                    const checkboxId = `initiative-pool-${c.type}-${c.id}`;
+                    const quantityId = `initiative-quantity-${c.type}-${c.id}`;
+
                     return (
-                      <label
+                      <div
                         key={key}
-                        className="flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] cursor-pointer"
+                        className="grid grid-cols-[auto_auto_minmax(0,1fr)_auto_3rem] items-center gap-1.5 rounded px-1.5 py-1 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]"
                       >
                         <input
+                          id={checkboxId}
                           type="checkbox"
                           checked={isSel}
                           onChange={() => togglePool(key)}
-                          className="w-3 h-3 accent-[var(--accent)]"
+                          className="h-3 w-3 accent-[var(--accent)]"
+                          aria-label={`Agregar ${c.name}`}
                         />
                         <span
                           className={`w-2 h-2 rounded-full shrink-0 ${c.type === 'character' ? 'bg-green-400' : 'bg-yellow-400'}`}
+                          aria-hidden="true"
                         />
-                        <span className="truncate">{c.name}</span>
-                        {c.type === 'character' && (
-                          <span className="ml-auto text-[9px] opacity-60">tirada del jugador</span>
-                        )}
-                      </label>
+                        <label htmlFor={checkboxId} className="truncate">
+                          {c.name}
+                        </label>
+                        <span
+                          className="text-[9px] text-[var(--text-secondary)]"
+                          aria-label={`${count} en combate`}
+                        >
+                          {count > 0 ? `${count} en combate` : ''}
+                        </span>
+                        <input
+                          id={quantityId}
+                          type="number"
+                          min={1}
+                          max={20}
+                          step={1}
+                          value={quantityBySource[key] ?? '1'}
+                          onChange={(event) => {
+                            setQuantityBySource((current) => ({
+                              ...current,
+                              [key]: event.target.value,
+                            }));
+                          }}
+                          onBlur={(event) => {
+                            const quantity = Number(event.target.value);
+                            if (
+                              !Number.isInteger(quantity) ||
+                              quantity < 1 ||
+                              quantity > 20
+                            ) {
+                              setQuantityBySource((current) => ({
+                                ...current,
+                                [key]: '1',
+                              }));
+                            }
+                          }}
+                          disabled={!isSel}
+                          className="w-12 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-1 py-0.5 text-center font-mono text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] disabled:opacity-40"
+                          aria-label={`Cantidad de ${c.name}`}
+                        />
+                      </div>
                     );
                   })}
                 </div>
                 <button
                   onClick={handleAddPool}
-                  disabled={busy || selPool.length === 0}
-                  className="w-full mt-1 text-[10px] px-2 py-1 rounded bg-[var(--accent)]/20 text-[var(--accent)] hover:bg-[var(--accent)]/30 transition-colors disabled:opacity-40"
+                  disabled={busy || totalToAdd === 0}
+                  className="w-full rounded border border-[var(--accent)] bg-[var(--bg-surface-elevated)] px-2 py-1.5 text-[10px] text-[var(--text-primary)] hover:shadow-[0_0_10px_var(--accent)] disabled:opacity-40"
                 >
-                  Agregar al combate ({selPool.length})
+                  Agregar ({totalToAdd})
                 </button>
               </div>
             )}
 
-            <div className="space-y-1">
-              {combat.combatants.map((cc, i) => {
+            {combat.manual_order && (
+              <button
+                type="button"
+                onClick={() => void persistOrder(null)}
+                disabled={busy}
+                className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2 py-1 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              >
+                Volver al orden por iniciativa
+              </button>
+            )}
+
+            <div className="max-h-[45vh] space-y-1 overflow-y-auto">
+              {combat.combatants.map((cc, index) => {
                 const src = sources.get(keyOf(cc.entity_type, cc.entity_id));
                 if (!src) return null;
-                const key = keyOf(cc.entity_type, cc.entity_id);
-                const isActive = i === combat.current_turn;
-                const isDead = src.current_pv <= 0;
-                const isSelected = selected.includes(key);
+                const name = cc.instance_name ?? src.name;
+                const currentPv = cc.current_pv_override ?? src.current_pv;
+                const maxPv = cc.max_pv_override ?? src.max_pv;
+                const currentPm = cc.current_pm_override ?? src.current_pm;
+                const maxPm = cc.max_pm_override ?? src.max_pm;
                 return (
-                  <div
-                    key={key}
-                    className={`flex items-center gap-1.5 px-2 py-1.5 rounded text-xs transition-colors ${
-                      isActive
-                        ? 'bg-[var(--accent)]/15 border border-[var(--accent)]/30'
-                        : isDead
-                          ? 'opacity-40'
-                          : ''
-                    }`}
-                  >
-                    {cc.entity_type === 'npc' && (
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => toggleSelect(key)}
-                        className="w-3 h-3 accent-[var(--accent)] shrink-0"
-                        title="Seleccionar para tirada en lote"
-                      />
-                    )}
-                    <span className="w-4 text-center text-[10px] text-[var(--text-secondary)] font-mono">
-                      {cc.initiative ?? '—'}
-                    </span>
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{
-                        backgroundColor:
-                          cc.entity_type === 'character' ? '#4ade80' : '#facc15',
-                      }}
-                    />
-                    <div className="flex-1 min-w-0 flex flex-col leading-tight">
-                      <span className="truncate font-medium">{src.name}</span>
-                      {cc.entity_type === 'character' && cc.pending_roll === 1 && (
-                        <span className="text-[9px] text-amber-400 animate-pulse">
-                          ⏳ tirada del jugador
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      onClick={() => handleRoll(cc)}
-                      disabled={busy}
-                      title="Tirar d6"
-                      className="w-6 h-5 flex items-center justify-center rounded bg-[var(--bg-tertiary)] hover:bg-[var(--accent)]/30 text-[10px] disabled:opacity-50 shrink-0"
-                    >
-                      🎲
-                    </button>
-
-                    {/* HP controls */}
-                    <button
-                      onClick={() => adjustStat(cc.entity_id, 'current_pv', -1, src)}
-                      className="w-5 h-5 flex items-center justify-center rounded bg-red-900/50 hover:bg-red-800 text-red-300 text-[10px] shrink-0"
-                    >
-                      −
-                    </button>
-                    <span className="w-12 text-center text-[10px]">
-                      <span className="text-red-400">{src.current_pv}</span>
-                      <span className="text-[var(--text-secondary)]">/{src.max_pv}</span>
-                    </span>
-                    <button
-                      onClick={() => adjustStat(cc.entity_id, 'current_pv', 1, src)}
-                      className="w-5 h-5 flex items-center justify-center rounded bg-green-900/50 hover:bg-green-800 text-green-300 text-[10px] shrink-0"
-                    >
-                      +
-                    </button>
-
-                    {/* PM controls */}
-                    <button
-                      onClick={() => adjustStat(cc.entity_id, 'current_pm', -1, src)}
-                      className="w-5 h-5 flex items-center justify-center rounded bg-blue-900/50 hover:bg-blue-800 text-blue-300 text-[10px] shrink-0"
-                    >
-                      −
-                    </button>
-                    <span className="w-12 text-center text-[10px]">
-                      <span className="text-blue-400">{src.current_pm}</span>
-                      <span className="text-[var(--text-secondary)]">/{src.max_pm}</span>
-                    </span>
-                    <button
-                      onClick={() => adjustStat(cc.entity_id, 'current_pm', 1, src)}
-                      className="w-5 h-5 flex items-center justify-center rounded bg-blue-900/50 hover:bg-blue-800 text-blue-300 text-[10px] shrink-0"
-                    >
-                      +
-                    </button>
-                  </div>
+                  <InitiativeCombatantRow
+                    key={cc.id}
+                    combatant={cc}
+                    name={name}
+                    currentPv={currentPv}
+                    maxPv={maxPv}
+                    currentPm={currentPm}
+                    maxPm={maxPm}
+                    active={cc.id === combat.current_combatant_id}
+                    selected={selected.includes(cc.id)}
+                    busy={busy}
+                    canMoveUp={index > 0}
+                    canMoveDown={index < combat.combatants.length - 1}
+                    onToggle={toggleSelect}
+                    onRoll={(item) => void handleRoll(item)}
+                    onOpenSheet={openSheet}
+                    onAdjust={(item, field, delta) => void adjustStat(item, field, delta)}
+                    onSetInitiative={(item, value) => void saveInitiative(item, value)}
+                    onMove={moveCombatant}
+                    onDragStart={setDraggedId}
+                    onDragEnd={() => setDraggedId(null)}
+                    onDrop={dropCombatant}
+                  />
                 );
               })}
             </div>
 
             {combat.combatants.length === 0 && (
-              <div className="text-[10px] text-[var(--text-secondary)]">
-                No combatants yet.
+              <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2 py-3 text-center text-[10px] text-[var(--text-secondary)]">
+                Agregá fichas para iniciar los turnos.
               </div>
             )}
           </>

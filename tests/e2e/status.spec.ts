@@ -84,15 +84,28 @@ test.describe('Status markers', () => {
     await expect(page.getByText('En escena (1)')).toBeVisible({ timeout: 10_000 });
 
     await openTokenMenu(page, scene.id, request, campaign.id, true);
+    await page.getByRole('button', { name: 'Duplicar ficha' }).click();
+    const sceneCharactersUrl = `${BACKEND_URL}/api/campaigns/${campaign.id}/scenes/${scene.id}/characters`;
+    const getSceneCharacters = async () =>
+      (await (await request.get(sceneCharactersUrl)).json()) as Array<{
+        id: string;
+        entity_id: string;
+        x: number;
+        z: number;
+        statuses: string[];
+      }>;
+    await expect.poll(async () => (await getSceneCharacters()).length).toBe(2);
+    const duplicated = await getSceneCharacters();
+    expect(duplicated[0].id).not.toBe(duplicated[1].id);
+    expect(duplicated[0].entity_id).toBe(duplicated[1].entity_id);
+    expect([duplicated[0].x, duplicated[0].z]).not.toEqual([duplicated[1].x, duplicated[1].z]);
+
+    await openTokenMenu(page, scene.id, request, campaign.id);
     await page.getByRole('button', { name: /Físico/ }).click();
     await page.getByRole('button', { name: /Marcar Envenenado/ }).click();
 
-    const chs = await (
-      await request.get(
-        `${BACKEND_URL}/api/campaigns/${campaign.id}/scenes/${scene.id}/characters`
-      )
-    ).json();
-    expect(chs[0].statuses).toContain('poisoned');
+    const chs = await getSceneCharacters();
+    expect(chs.find((token) => token.entity_id === aria.id)?.statuses).toContain('poisoned');
 
     // El menú del token lo arma el estado LOCAL del board, que lo actualiza el
     // push por WS. Si el push todavía no llegó, el menú abre sin la opcion de
@@ -107,12 +120,8 @@ test.describe('Status markers', () => {
     await expect(removeBtn).toBeVisible({ timeout: 10_000 });
     await removeBtn.click();
 
-    const after = await (
-      await request.get(
-        `${BACKEND_URL}/api/campaigns/${campaign.id}/scenes/${scene.id}/characters`
-      )
-    ).json();
-    expect(after[0].statuses).toEqual([]);
+    const after = await getSceneCharacters();
+    expect(after.find((token) => token.entity_id === aria.id)?.statuses).toEqual([]);
   });
 
   test('S2: status llega al snapshot del jugador', async ({

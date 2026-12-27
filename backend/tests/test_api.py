@@ -376,6 +376,156 @@ async def test_player_move_normalizes_rotation_and_clamps(client):
 
 
 @pytest.mark.asyncio
+async def test_character_instances_move_on_rotated_map_surfaces_outside_base(client):
+    camp = (await client.post("/api/campaigns", json={"name": "Submap Move"})).json()
+    scene = (await client.post(
+        f"/api/campaigns/{camp['id']}/scenes",
+        json={"name": "Pocket Map"},
+    )).json()
+    character = (await client.post(
+        f"/api/campaigns/{camp['id']}/characters",
+        json={"name": "Mira"},
+    )).json()
+    campaign_id, scene_id = camp["id"], scene["id"]
+
+    items = [{
+        "id": "submap",
+        "name": "Submap",
+        "x": 15.0,
+        "y": 0.0,
+        "rotation": 45.0,
+        "scale": 10.0,
+        "width": 1.0,
+        "height": 1.0,
+        "layer": 1,
+        "zIndex": 0,
+        "visible": True,
+        "locked": False,
+        "disableHit": False,
+        "disableAutoZIndex": False,
+        "attachmentIds": [],
+        "disableAttachmentBehavior": [],
+        "metadata": {
+            "type": "image",
+            "assetId": "submap",
+            "mode": "map",
+            "aspect": 2.0,
+            "scaleX": 1.0,
+            "scaleY": 1.0,
+            "surfaceHeight": 0.0,
+        },
+    }]
+    saved_items = await client.put(
+        f"/api/campaigns/{campaign_id}/scenes/{scene_id}/items",
+        json={"items": items},
+    )
+    assert saved_items.status_code == 200, saved_items.text
+
+    placed = await client.put(
+        f"/api/campaigns/{campaign_id}/scenes/{scene_id}/characters",
+        json=[
+            {
+                "id": "token-original",
+                "entity_type": "character",
+                "entity_id": character["id"],
+                "x": 0.0,
+                "z": 0.0,
+                "visible": True,
+                "order": 0,
+            },
+            {
+                "id": "token-copy",
+                "entity_type": "character",
+                "entity_id": character["id"],
+                "x": 16.0,
+                "z": 2.0,
+                "visible": True,
+                "order": 1,
+            },
+        ],
+    )
+    assert placed.status_code == 200, placed.text
+    assert next(token for token in placed.json() if token["id"] == "token-copy")["x"] == pytest.approx(16.0)
+
+    moved = await client.patch(
+        f"/api/campaigns/{campaign_id}/scenes/{scene_id}/move",
+        json={
+            "character_id": character["id"],
+            "scene_character_id": "token-copy",
+            "x": 16.0,
+            "z": 1.5,
+        },
+    )
+    assert moved.status_code == 200, moved.text
+    tokens = (await client.get(
+        f"/api/campaigns/{campaign_id}/scenes/{scene_id}/characters"
+    )).json()
+    original = next(token for token in tokens if token["id"] == "token-original")
+    duplicate = next(token for token in tokens if token["id"] == "token-copy")
+    assert (original["x"], original["z"]) == pytest.approx((0.0, 0.0))
+    assert (duplicate["x"], duplicate["z"]) == pytest.approx((16.0, 1.5))
+
+    outside = await client.patch(
+        f"/api/campaigns/{campaign_id}/scenes/{scene_id}/move",
+        json={
+            "character_id": character["id"],
+            "scene_character_id": "token-copy",
+            "x": 50.0,
+            "z": 50.0,
+        },
+    )
+    assert outside.status_code == 200, outside.text
+    assert outside.json()["x"] == pytest.approx(4.6)
+    assert outside.json()["z"] == pytest.approx(4.6)
+
+
+@pytest.mark.asyncio
+async def test_map_surface_position_is_fixed_but_rotation_and_scale_are_editable(client):
+    camp = (await client.post("/api/campaigns", json={"name": "Fixed Submap"})).json()
+    scene = (await client.post(
+        f"/api/campaigns/{camp['id']}/scenes",
+        json={"name": "Pocket Map"},
+    )).json()
+    endpoint = f"/api/campaigns/{camp['id']}/scenes/{scene['id']}/items"
+    map_item = {
+        "id": "fixed-map",
+        "name": "Submap",
+        "x": 3.0,
+        "y": -2.0,
+        "rotation": 0.0,
+        "scale": 4.0,
+        "attachmentIds": [],
+        "metadata": {
+            "type": "image",
+            "mode": "map",
+            "aspect": 1.0,
+        },
+    }
+    initial = await client.put(endpoint, json={"items": [map_item]})
+    assert initial.status_code == 200, initial.text
+
+    attempted_move = {
+        **map_item,
+        "x": 30.0,
+        "y": 20.0,
+        "rotation": 45.0,
+        "scale": 6.0,
+    }
+    updated = await client.put(endpoint, json={"items": [attempted_move]})
+    assert updated.status_code == 200, updated.text
+    saved = (await client.get(endpoint)).json()["items"][0]
+    assert (saved["x"], saved["y"]) == pytest.approx((3.0, -2.0))
+    assert saved["rotation"] == pytest.approx(45.0)
+    assert saved["scale"] == pytest.approx(6.0)
+
+    converted = {**attempted_move, "metadata": {**map_item["metadata"], "mode": "asset"}}
+    unlocked = await client.put(endpoint, json={"items": [converted]})
+    assert unlocked.status_code == 200, unlocked.text
+    saved = (await client.get(endpoint)).json()["items"][0]
+    assert (saved["x"], saved["y"]) == pytest.approx((30.0, 20.0))
+
+
+@pytest.mark.asyncio
 async def test_player_move_estimates_velocity(client):
     camp = (await client.post("/api/campaigns", json={"name": "Move Vel"})).json()
     scen = (await client.post(f"/api/campaigns/{camp['id']}/scenes", json={"name": "Vel Arena"})).json()
@@ -426,6 +576,18 @@ async def test_combat_roundtrip_and_ordering(client):
     camp = (await client.post("/api/campaigns", json={"name": "Combat A"})).json()
     scen = (await client.post(f"/api/campaigns/{camp['id']}/scenes", json={"name": "Arena"})).json()
     cid, sid = camp["id"], scen["id"]
+    goblin_a = (await client.post(
+        f"/api/campaigns/{cid}/npcs", json={"name": "Goblin A"}
+    )).json()
+    goblin_b = (await client.post(
+        f"/api/campaigns/{cid}/npcs", json={"name": "Goblin B"}
+    )).json()
+    aria = (await client.post(
+        f"/api/campaigns/{cid}/characters", json={"name": "Aria"}
+    )).json()
+    borin = (await client.post(
+        f"/api/campaigns/{cid}/characters", json={"name": "Borin"}
+    )).json()
 
     res = await client.post(f"/api/campaigns/{cid}/scenes/{sid}/combat")
     assert res.status_code == 200, res.text
@@ -441,37 +603,47 @@ async def test_combat_roundtrip_and_ordering(client):
     res = await client.post(
         f"/api/campaigns/{cid}/combat/{combat['id']}/combatants",
         json=[
-            {"entity_type": "npc", "entity_id": "goblin-a", "initiative": 6},
-            {"entity_type": "character", "entity_id": "aria", "initiative": 4},
-            {"entity_type": "npc", "entity_id": "goblin-b", "initiative": 6},
+            {"entity_type": "npc", "entity_id": goblin_a["id"], "initiative": 6},
+            {"entity_type": "character", "entity_id": aria["id"], "initiative": 4},
+            {"entity_type": "npc", "entity_id": goblin_b["id"], "initiative": 6},
         ],
     )
     assert res.status_code == 200, res.text
     got = res.json()
     order = [(c["entity_id"], c["initiative"], c["roll_seq"]) for c in got["combatants"]]
-    assert order == [("goblin-a", 6, 1), ("goblin-b", 6, 3), ("aria", 4, 2)]
+    assert order == [
+        (goblin_a["id"], 6, 1),
+        (goblin_b["id"], 6, 3),
+        (aria["id"], 4, 2),
+    ]
+    assert got["current_combatant_id"] == got["combatants"][0]["id"]
 
     res = await client.post(
         f"/api/campaigns/{cid}/combat/{combat['id']}/combatants",
-        json=[{"entity_type": "character", "entity_id": "borin"}],
+        json=[{"entity_type": "character", "entity_id": borin["id"]}],
     )
     assert res.status_code == 200, res.text
     got = res.json()
     ids = [c["entity_id"] for c in got["combatants"]]
-    assert ids == ["goblin-a", "goblin-b", "aria", "borin"]
+    assert ids == [goblin_a["id"], goblin_b["id"], aria["id"], borin["id"]]
     assert got["combatants"][-1]["initiative"] is None
 
     res = await client.post(
         f"/api/campaigns/{cid}/combat/{combat['id']}/combatants",
-        json=[{"entity_type": "character", "entity_id": "aria", "initiative": 6}],
+        json=[{
+            "entity_type": "character",
+            "entity_id": aria["id"],
+            "combatant_id": got["combatants"][2]["id"],
+            "initiative": 6,
+        }],
     )
     assert res.status_code == 200, res.text
     got = res.json()
-    aria = next(c for c in got["combatants"] if c["entity_id"] == "aria")
-    assert aria["initiative"] == 6
-    assert aria["roll_seq"] == 4
+    aria_combatant = next(c for c in got["combatants"] if c["entity_id"] == aria["id"])
+    assert aria_combatant["initiative"] == 6
+    assert aria_combatant["roll_seq"] == 4
     assert [c["entity_id"] for c in got["combatants"]] == [
-        "goblin-a", "goblin-b", "aria", "borin",
+        goblin_a["id"], goblin_b["id"], aria["id"], borin["id"],
     ]
 
     for _ in range(4):
@@ -519,10 +691,344 @@ async def test_combat_initiative_range_and_missing(client):
 
 
 @pytest.mark.asyncio
+async def test_combat_duplicate_instances_keep_independent_stats(client):
+    campaign = (await client.post(
+        "/api/campaigns", json={"name": "Combate con copias"}
+    )).json()
+    scene = (await client.post(
+        f"/api/campaigns/{campaign['id']}/scenes", json={"name": "Arena"}
+    )).json()
+    npc = (await client.post(
+        f"/api/campaigns/{campaign['id']}/npcs",
+        json={
+            "name": "Gólem",
+            "max_pv": 12,
+            "current_pv": 9,
+            "max_pm": 8,
+            "current_pm": 4,
+        },
+    )).json()
+    campaign_id = campaign["id"]
+
+    combat = (await client.post(
+        f"/api/campaigns/{campaign_id}/scenes/{scene['id']}/combat"
+    )).json()
+    response = await client.post(
+        f"/api/campaigns/{campaign_id}/combat/{combat['id']}/combatants",
+        json=[{
+            "entity_type": "npc",
+            "entity_id": npc["id"],
+            "quantity": 3,
+        }],
+    )
+    assert response.status_code == 200, response.text
+    combatants = response.json()["combatants"]
+    assert len(combatants) == 3
+    assert len({combatant["id"] for combatant in combatants}) == 3
+    assert [combatant["instance_name"] for combatant in combatants] == [
+        None, "Gólem (2)", "Gólem (3)"
+    ]
+
+    copy = combatants[1]
+    response = await client.patch(
+        f"/api/campaigns/{campaign_id}/combat/{combat['id']}/combatants/{copy['id']}",
+        json={"current_pv": 3, "current_pm": 2},
+    )
+    assert response.status_code == 200, response.text
+    updated_copy = next(
+        row for row in response.json()["combatants"] if row["id"] == copy["id"]
+    )
+    sibling = next(
+        row for row in response.json()["combatants"] if row["id"] == combatants[2]["id"]
+    )
+    assert updated_copy["current_pv_override"] == 3
+    assert updated_copy["current_pm_override"] == 2
+    assert sibling["current_pv_override"] == 9
+    assert sibling["current_pm_override"] == 4
+
+    response = await client.post(
+        f"/api/campaigns/{campaign_id}/combat/{combat['id']}/combatants",
+        json=[{"entity_type": "npc", "entity_id": npc["id"]}],
+    )
+    added_copy = response.json()["combatants"][-1]
+    assert added_copy["current_pv_override"] == 9
+    assert added_copy["current_pm_override"] == 4
+
+    source = (await client.get(
+        f"/api/campaigns/{campaign_id}/npcs/{npc['id']}"
+    )).json()
+    assert source["current_pv"] == 9
+    assert source["current_pm"] == 4
+
+
+@pytest.mark.asyncio
+async def test_combat_manual_order_and_active_combatant_survive_roster_changes(client):
+    campaign = (await client.post(
+        "/api/campaigns", json={"name": "Orden estable"}
+    )).json()
+    scene = (await client.post(
+        f"/api/campaigns/{campaign['id']}/scenes", json={"name": "Arena"}
+    )).json()
+    npcs = [
+        (await client.post(
+            f"/api/campaigns/{campaign['id']}/npcs",
+            json={"name": name},
+        )).json()
+        for name in ("A", "B", "C", "D")
+    ]
+    campaign_id = campaign["id"]
+
+    combat = (await client.post(
+        f"/api/campaigns/{campaign_id}/scenes/{scene['id']}/combat"
+    )).json()
+    response = await client.post(
+        f"/api/campaigns/{campaign_id}/combat/{combat['id']}/combatants",
+        json=[
+            {"entity_type": "npc", "entity_id": npcs[0]["id"], "initiative": 6},
+            {"entity_type": "npc", "entity_id": npcs[1]["id"], "initiative": 4},
+            {"entity_type": "npc", "entity_id": npcs[2]["id"], "initiative": 2},
+        ],
+    )
+    combatants = response.json()["combatants"]
+    a, b, c = combatants
+    assert response.json()["current_combatant_id"] == a["id"]
+
+    response = await client.post(
+        f"/api/campaigns/{campaign_id}/combat/{combat['id']}/next"
+    )
+    assert response.json()["current_combatant_id"] == b["id"]
+
+    response = await client.post(
+        f"/api/campaigns/{campaign_id}/combat/{combat['id']}/combatants",
+        json=[{"entity_type": "npc", "entity_id": npcs[3]["id"], "initiative": 6}],
+    )
+    assert response.json()["current_combatant_id"] == b["id"]
+    d_id = next(
+        row["id"]
+        for row in response.json()["combatants"]
+        if row["entity_id"] == npcs[3]["id"]
+    )
+
+    response = await client.put(
+        f"/api/campaigns/{campaign_id}/combat/{combat['id']}/order",
+        json={
+            "manual_order": True,
+            "combatant_ids": [b["id"], c["id"], a["id"], d_id],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["manual_order"] is True
+    assert response.json()["current_combatant_id"] == b["id"]
+
+    response = await client.patch(
+        f"/api/campaigns/{campaign_id}/combat/{combat['id']}/combatants/{a['id']}",
+        json={"initiative": 1},
+    )
+    assert response.status_code == 200, response.text
+    assert [row["id"] for row in response.json()["combatants"]] == [
+        b["id"], c["id"], a["id"], d_id
+    ]
+
+    response = await client.request(
+        "DELETE",
+        f"/api/campaigns/{campaign_id}/combat/{combat['id']}/combatants",
+        json={"combatant_ids": [b["id"], d_id]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["current_combatant_id"] == c["id"]
+    assert response.json()["round"] == 1
+
+    refreshed = (await client.get(
+        f"/api/campaigns/{campaign_id}/scenes/{scene['id']}/combat"
+    )).json()
+    assert refreshed["manual_order"] is True
+    assert refreshed["current_combatant_id"] == c["id"]
+    assert [row["id"] for row in refreshed["combatants"]] == [c["id"], a["id"]]
+
+
+@pytest.mark.asyncio
+async def test_initial_turn_moves_to_highest_roll_when_players_finish(client):
+    campaign = (await client.post(
+        "/api/campaigns", json={"name": "Turno por iniciativa"}
+    )).json()
+    scene = (await client.post(
+        f"/api/campaigns/{campaign['id']}/scenes", json={"name": "Arena"}
+    )).json()
+    characters = [
+        (await client.post(
+            f"/api/campaigns/{campaign['id']}/characters",
+            json={"name": name},
+        )).json()
+        for name in ("Aria", "Borin")
+    ]
+    combat = (await client.post(
+        f"/api/campaigns/{campaign['id']}/scenes/{scene['id']}/combat"
+    )).json()
+    added = await client.post(
+        f"/api/campaigns/{campaign['id']}/combat/{combat['id']}/combatants",
+        json=[
+            {"entity_type": "character", "entity_id": character["id"]}
+            for character in characters
+        ],
+    )
+    assert added.status_code == 200, added.text
+    combatants = added.json()["combatants"]
+    first, second = combatants
+
+    for combatant, initiative in ((first, 1), (second, 6)):
+        response = await client.post(
+            f"/api/campaigns/{campaign['id']}/combat/{combat['id']}/initiative-roll",
+            json={
+                "combatant_id": combatant["id"],
+                "dice_type": 6,
+                "initiative": initiative,
+            },
+        )
+        assert response.status_code == 200, response.text
+
+    assert response.json()["current_combatant_id"] == second["id"]
+
+
+@pytest.mark.asyncio
+async def test_duplicated_character_has_separate_pending_rolls(client):
+    campaign = (await client.post(
+        "/api/campaigns", json={"name": "Tiradas duplicadas"}
+    )).json()
+    scene = (await client.post(
+        f"/api/campaigns/{campaign['id']}/scenes", json={"name": "Arena"}
+    )).json()
+    character = (await client.post(
+        f"/api/campaigns/{campaign['id']}/characters",
+        json={"name": "Aria"},
+    )).json()
+    combat = (await client.post(
+        f"/api/campaigns/{campaign['id']}/scenes/{scene['id']}/combat"
+    )).json()
+    response = await client.post(
+        f"/api/campaigns/{campaign['id']}/combat/{combat['id']}/combatants",
+        json=[{
+            "entity_type": "character",
+            "entity_id": character["id"],
+            "quantity": 2,
+        }],
+    )
+    combatants = response.json()["combatants"]
+    assert len(combatants) == 2
+
+    pending_url = (
+        f"/api/campaigns/{campaign['id']}/scenes/{scene['id']}"
+        f"/combat/pending/{character['id']}"
+    )
+    pending = (await client.get(pending_url)).json()["combatants"]
+    assert {row["combatant_id"] for row in pending} == {
+        row["id"] for row in combatants
+    }
+
+    ambiguous = await client.post(
+        f"/api/campaigns/{campaign['id']}/combat/{combat['id']}/initiative-roll",
+        json={
+            "entity_type": "character",
+            "entity_id": character["id"],
+            "dice_type": 6,
+            "initiative": 4,
+        },
+    )
+    assert ambiguous.status_code == 409
+
+    wrong_die = await client.post(
+        f"/api/campaigns/{campaign['id']}/combat/{combat['id']}/initiative-roll",
+        json={
+            "combatant_id": pending[0]["combatant_id"],
+            "dice_type": 20,
+            "initiative": 4,
+        },
+    )
+    assert wrong_die.status_code == 422
+
+    rolled = await client.post(
+        f"/api/campaigns/{campaign['id']}/combat/{combat['id']}/initiative-roll",
+        json={
+            "combatant_id": pending[0]["combatant_id"],
+            "dice_type": 6,
+            "initiative": 4,
+        },
+    )
+    assert rolled.status_code == 200, rolled.text
+    remaining = (await client.get(pending_url)).json()["combatants"]
+    assert len(remaining) == 1
+    assert remaining[0]["combatant_id"] == pending[1]["combatant_id"]
+
+    removed = await client.request(
+        "DELETE",
+        f"/api/campaigns/{campaign['id']}/combat/{combat['id']}/combatants",
+        json={"combatant_ids": [pending[1]["combatant_id"]]},
+    )
+    assert removed.status_code == 200, removed.text
+    assert (await client.get(pending_url)).json() is None
+
+
+@pytest.mark.asyncio
+async def test_ending_combat_clears_pending_initiative(client):
+    campaign = (await client.post(
+        "/api/campaigns", json={"name": "Finalizar combate pendiente"}
+    )).json()
+    scene = (await client.post(
+        f"/api/campaigns/{campaign['id']}/scenes", json={"name": "Arena"}
+    )).json()
+    character = (await client.post(
+        f"/api/campaigns/{campaign['id']}/characters",
+        json={"name": "Aria"},
+    )).json()
+    combat = (await client.post(
+        f"/api/campaigns/{campaign['id']}/scenes/{scene['id']}/combat"
+    )).json()
+    added = await client.post(
+        f"/api/campaigns/{campaign['id']}/combat/{combat['id']}/combatants",
+        json=[{"entity_type": "character", "entity_id": character["id"]}],
+    )
+    assert added.status_code == 200
+
+    ended = await client.post(
+        f"/api/campaigns/{campaign['id']}/combat/{combat['id']}/end"
+    )
+    assert ended.status_code == 200
+    assert ended.json()["combatants"][0]["pending_roll"] == 0
+    pending = await client.get(
+        f"/api/campaigns/{campaign['id']}/scenes/{scene['id']}"
+        f"/combat/pending/{character['id']}"
+    )
+    assert pending.json() is None
+
+
+@pytest.mark.asyncio
+async def test_combat_management_requires_dm(anon_client, client):
+    campaign = (await client.post(
+        "/api/campaigns", json={"name": "Combate protegido"}
+    )).json()
+    scene = (await client.post(
+        f"/api/campaigns/{campaign['id']}/scenes", json={"name": "Arena"}
+    )).json()
+
+    response = await anon_client.post(
+        f"/api/campaigns/{campaign['id']}/scenes/{scene['id']}/combat"
+    )
+    assert response.status_code == 401
+
+
+@pytest.mark.asyncio
 async def test_combat_pending_and_player_roll(client):
     camp = (await client.post("/api/campaigns", json={"name": "Combat Pending"})).json()
     scen = (await client.post(f"/api/campaigns/{camp['id']}/scenes", json={"name": "Arena"})).json()
     cid, sid = camp["id"], scen["id"]
+    aria = (await client.post(
+        f"/api/campaigns/{cid}/characters", json={"name": "Aria"}
+    )).json()
+    goblin = (await client.post(
+        f"/api/campaigns/{cid}/npcs", json={"name": "Goblin"}
+    )).json()
+    borin = (await client.post(
+        f"/api/campaigns/{cid}/characters", json={"name": "Borin"}
+    )).json()
 
     res = await client.post(f"/api/campaigns/{cid}/scenes/{sid}/combat")
     assert res.status_code == 200
@@ -531,64 +1037,87 @@ async def test_combat_pending_and_player_roll(client):
     res = await client.post(
         f"/api/campaigns/{cid}/combat/{combat['id']}/combatants",
         json=[
-            {"entity_type": "character", "entity_id": "aria"},
-            {"entity_type": "npc", "entity_id": "goblin-a"},
+            {"entity_type": "character", "entity_id": aria["id"]},
+            {"entity_type": "npc", "entity_id": goblin["id"]},
         ],
     )
     assert res.status_code == 200, res.text
 
     # El char tiene prompt activo; el npc no.
-    res = await client.get(f"/api/campaigns/{cid}/scenes/{sid}/combat/pending/aria")
+    res = await client.get(f"/api/campaigns/{cid}/scenes/{sid}/combat/pending/{aria['id']}")
     assert res.status_code == 200
     pending = res.json()
     assert pending["combat_id"] == combat["id"]
-    assert pending["entity_id"] == "aria"
+    assert pending["combatants"][0]["entity_id"] == aria["id"]
+    assert pending["combatants"][0]["combatant_id"]
 
-    res = await client.get(f"/api/campaigns/{cid}/scenes/{sid}/combat/pending/goblin-a")
+    res = await client.get(f"/api/campaigns/{cid}/scenes/{sid}/combat/pending/{goblin['id']}")
     assert res.status_code == 200
     assert res.json() is None
 
     # El jugador tira → seq asignado, pending limpio.
     res = await client.post(
         f"/api/campaigns/{cid}/combat/{combat['id']}/initiative-roll",
-        json={"entity_type": "character", "entity_id": "aria", "initiative": 4},
+        json={
+            "entity_type": "character",
+            "entity_id": aria["id"],
+            "dice_type": 6,
+            "initiative": 4,
+        },
     )
     assert res.status_code == 200, res.text
-    aria = next(c for c in res.json()["combatants"] if c["entity_id"] == "aria")
-    assert aria["initiative"] == 4
-    assert aria["roll_seq"] == 1
+    aria_result = next(c for c in res.json()["combatants"] if c["entity_id"] == aria["id"])
+    assert aria_result["initiative"] == 4
+    assert aria_result["roll_seq"] == 1
 
-    res = await client.get(f"/api/campaigns/{cid}/scenes/{sid}/combat/pending/aria")
+    res = await client.get(f"/api/campaigns/{cid}/scenes/{sid}/combat/pending/{aria['id']}")
     assert res.json() is None
 
     # Tirar de nuevo sin pending → 400; npc vía player roll → 400.
     res = await client.post(
         f"/api/campaigns/{cid}/combat/{combat['id']}/initiative-roll",
-        json={"entity_type": "character", "entity_id": "aria", "initiative": 5},
+        json={
+            "entity_type": "character",
+            "entity_id": aria["id"],
+            "dice_type": 6,
+            "initiative": 5,
+        },
     )
     assert res.status_code == 400
 
     res = await client.post(
         f"/api/campaigns/{cid}/combat/{combat['id']}/initiative-roll",
-        json={"entity_type": "npc", "entity_id": "goblin-a", "initiative": 6},
+        json={
+            "entity_type": "npc",
+            "entity_id": goblin["id"],
+            "dice_type": 6,
+            "initiative": 6,
+        },
     )
     assert res.status_code == 400
 
     # DM tira por un char con pending → el prompt se cancela.
     res = await client.post(
         f"/api/campaigns/{cid}/combat/{combat['id']}/combatants",
-        json=[{"entity_type": "character", "entity_id": "borin"}],
+        json=[{"entity_type": "character", "entity_id": borin["id"]}],
     )
     assert res.status_code == 200
-    res = await client.get(f"/api/campaigns/{cid}/scenes/{sid}/combat/pending/borin")
-    assert res.json()["entity_id"] == "borin"
+    pending_borin = await client.get(
+        f"/api/campaigns/{cid}/scenes/{sid}/combat/pending/{borin['id']}"
+    )
+    assert pending_borin.json()["combatants"][0]["entity_id"] == borin["id"]
 
     res = await client.post(
         f"/api/campaigns/{cid}/combat/{combat['id']}/combatants",
-        json=[{"entity_type": "character", "entity_id": "borin", "initiative": 2}],
+        json=[{
+            "entity_type": "character",
+            "entity_id": borin["id"],
+            "combatant_id": pending_borin.json()["combatants"][0]["combatant_id"],
+            "initiative": 2,
+        }],
     )
     assert res.status_code == 200, res.text
-    res = await client.get(f"/api/campaigns/{cid}/scenes/{sid}/combat/pending/borin")
+    res = await client.get(f"/api/campaigns/{cid}/scenes/{sid}/combat/pending/{borin['id']}")
     assert res.json() is None
 
     # Sin combate activo → pending None.
@@ -602,6 +1131,12 @@ async def test_combat_queue_concurrent(client):
     camp = (await client.post("/api/campaigns", json={"name": "Combat Cola"})).json()
     scen = (await client.post(f"/api/campaigns/{camp['id']}/scenes", json={"name": "Arena"})).json()
     cid, sid = camp["id"], scen["id"]
+    characters = [
+        (await client.post(
+            f"/api/campaigns/{cid}/characters", json={"name": name}
+        )).json()
+        for name in ("Aria", "Borin", "Ciri")
+    ]
 
     res = await client.post(f"/api/campaigns/{cid}/scenes/{sid}/combat")
     assert res.status_code == 200
@@ -610,9 +1145,8 @@ async def test_combat_queue_concurrent(client):
     res = await client.post(
         f"/api/campaigns/{cid}/combat/{combat['id']}/combatants",
         json=[
-            {"entity_type": "character", "entity_id": "c1"},
-            {"entity_type": "character", "entity_id": "c2"},
-            {"entity_type": "character", "entity_id": "c3"},
+            {"entity_type": "character", "entity_id": character["id"]}
+            for character in characters
         ],
     )
     assert res.status_code == 200
@@ -621,9 +1155,18 @@ async def test_combat_queue_concurrent(client):
     responses = await asyncio.gather(*[
         client.post(
             f"/api/campaigns/{cid}/combat/{combat['id']}/initiative-roll",
-            json={"entity_type": "character", "entity_id": cid_, "initiative": init_},
+            json={
+                "entity_type": "character",
+                "entity_id": cid_,
+                "dice_type": 6,
+                "initiative": init_,
+            },
         )
-        for cid_, init_ in [("c1", 6), ("c2", 3), ("c3", 6)]
+        for cid_, init_ in [
+            (characters[0]["id"], 6),
+            (characters[1]["id"], 3),
+            (characters[2]["id"], 6),
+        ]
     ])
     assert all(r.status_code == 200 for r in responses), [r.text for r in responses]
 
@@ -632,12 +1175,17 @@ async def test_combat_queue_concurrent(client):
     seqs = sorted(c["roll_seq"] for c in got["combatants"])
     assert seqs == [1, 2, 3]
     assert [c["entity_id"] for c in got["combatants"]] in (
-        ["c1", "c3", "c2"],
-        ["c3", "c1", "c2"],
+        [characters[0]["id"], characters[2]["id"], characters[1]["id"]],
+        [characters[2]["id"], characters[0]["id"], characters[1]["id"]],
     )
+    tied = [combatant for combatant in got["combatants"] if combatant["initiative"] == 6]
+    assert [combatant["roll_seq"] for combatant in tied] == sorted(
+        combatant["roll_seq"] for combatant in tied
+    )
+    assert got["current_combatant_id"] == got["combatants"][0]["id"]
 
     # Ningún pending activo tras la cola.
-    for cid_ in ("c1", "c2", "c3"):
+    for cid_ in (character["id"] for character in characters):
         res = await client.get(f"/api/campaigns/{cid}/scenes/{sid}/combat/pending/{cid_}")
         assert res.json() is None
 

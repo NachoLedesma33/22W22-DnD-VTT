@@ -428,11 +428,17 @@ export interface DiceRollResponse {
 export interface CombatantResponse {
   id: string;
   combat_id: string;
-  entity_type: string;
+  entity_type: 'character' | 'npc';
   entity_id: string;
   initiative: number | null;
   roll_seq: number | null;
   pending_roll: number;
+  instance_name: string | null;
+  current_pv_override: number | null;
+  max_pv_override: number | null;
+  current_pm_override: number | null;
+  max_pm_override: number | null;
+  sort_order: number;
 }
 
 export interface CombatResponse {
@@ -442,7 +448,24 @@ export interface CombatResponse {
   status: string;
   round: number;
   current_turn: number;
+  current_combatant_id: string | null;
+  manual_order: boolean;
   combatants: CombatantResponse[];
+}
+
+export interface PendingInitiativeResponse {
+  combat_id: string;
+  campaign_id: string;
+  scene_id: string;
+  combatants: Array<{
+    combatant_id: string;
+    combat_id: string;
+    campaign_id: string;
+    scene_id: string;
+    entity_type: 'character';
+    entity_id: string;
+    instance_name: string | null;
+  }>;
 }
 
 export interface QuestObjective {
@@ -1084,7 +1107,7 @@ export const api = {
         method: 'PUT',
         body: JSON.stringify(characters),
       }),
-    moveCharacter: (campaignId: string, sceneId: string, data: { character_id: string; x: number; z: number; rotation: number; source?: string }) =>
+    moveCharacter: (campaignId: string, sceneId: string, data: { character_id: string; scene_character_id?: string; x: number; z: number; rotation: number; source?: string }) =>
       request<SceneCharacter>(`/campaigns/${campaignId}/scenes/${sceneId}/move`, {
         method: 'PATCH',
         body: JSON.stringify(data),
@@ -1310,20 +1333,53 @@ export const api = {
       request<CombatResponse>(`/campaigns/${campaignId}/scenes/${sceneId}/combat`, { method: 'POST' }),
     getActive: (campaignId: string, sceneId: string) =>
       request<CombatResponse | null>(`/campaigns/${campaignId}/scenes/${sceneId}/combat`),
-    addCombatants: (campaignId: string, combatId: string, combatants: { entity_type: string; entity_id: string; initiative?: number | null }[]) =>
+    addCombatants: (campaignId: string, combatId: string, combatants: {
+      entity_type: 'character' | 'npc';
+      entity_id: string;
+      initiative?: number | null;
+      quantity?: number;
+      combatant_id?: string;
+    }[]) =>
       request<CombatResponse>(`/campaigns/${campaignId}/combat/${combatId}/combatants`, {
         method: 'POST',
         body: JSON.stringify(combatants),
       }),
+    updateCombatant: (
+      campaignId: string,
+      combatId: string,
+      combatantId: string,
+      patch: { initiative?: number; current_pv?: number; current_pm?: number }
+    ) =>
+      request<CombatResponse>(
+        `/campaigns/${campaignId}/combat/${combatId}/combatants/${combatantId}`,
+        { method: 'PATCH', body: JSON.stringify(patch) }
+      ),
+    updateOrder: (campaignId: string, combatId: string, combatantIds: string[] | null) =>
+      request<CombatResponse>(`/campaigns/${campaignId}/combat/${combatId}/order`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          manual_order: combatantIds !== null,
+          combatant_ids: combatantIds ?? [],
+        }),
+      }),
+    removeCombatants: (campaignId: string, combatId: string, combatantIds: string[]) =>
+      request<CombatResponse>(`/campaigns/${campaignId}/combat/${combatId}/combatants`, {
+        method: 'DELETE',
+        body: JSON.stringify({ combatant_ids: combatantIds }),
+      }),
     next: (campaignId: string, combatId: string) =>
       request<CombatResponse>(`/campaigns/${campaignId}/combat/${combatId}/next`, { method: 'POST' }),
-    initiativeRoll: (campaignId: string, combatId: string, combatant: { entity_type: string; entity_id: string; initiative: number }) =>
+    initiativeRoll: (campaignId: string, combatId: string, combatant: {
+      combatant_id: string;
+      dice_type: 6;
+      initiative: number;
+    }) =>
       request<CombatResponse>(`/campaigns/${campaignId}/combat/${combatId}/initiative-roll`, {
         method: 'POST',
         body: JSON.stringify(combatant),
       }),
     getPendingRoll: (campaignId: string, sceneId: string, characterId: string) =>
-      request<{ combat_id: string; campaign_id: string; scene_id: string; entity_type: string; entity_id: string } | null>(
+      request<PendingInitiativeResponse | null>(
         `/campaigns/${campaignId}/scenes/${sceneId}/combat/pending/${characterId}`
       ),
     end: (campaignId: string, combatId: string) =>

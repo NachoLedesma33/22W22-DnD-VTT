@@ -10,6 +10,12 @@
 
 /** Media-ancho del mundo en unidades de grilla, con `map_scale = 1`. */
 export const WORLD_HALF_SPAN = 10;
+export const MAX_2D_MAP_SCALE = 300;
+export const MAX_3D_MAP_SCALE = 1000;
+
+export function sceneMapScaleMax(backgroundPath: string | null | undefined): number {
+  return /\.(glb|gltf)$/i.test(backgroundPath ?? '') ? MAX_3D_MAP_SCALE : MAX_2D_MAP_SCALE;
+}
 
 /** `map_scale` ausente se trata como escala 1. Alto del mundo en unidades de grilla. */
 export function sceneWorldHeight(mapScale: number | null | undefined): number {

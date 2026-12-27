@@ -13,6 +13,8 @@ interface ZoneDrawerCanvasProps {
   onDragEnd: (point: { x: number; y: number }) => void
   onFinishPolygon: () => void
   renderMode?: RenderMode
+  /** Altura mundo del plano del mapa (mapOffY); ver FogBrushCanvas. */
+  offsetY?: number
 }
 
 const CLOSE_DIST = 0.6
@@ -29,6 +31,7 @@ export default function ZoneDrawerCanvas({
   onDragEnd,
   onFinishPolygon,
   renderMode = '2d',
+  offsetY = 0,
 }: ZoneDrawerCanvasProps) {
   const planeRef = useRef<THREE.Mesh>(null)
   const Y = getY(renderMode)
@@ -83,7 +86,7 @@ export default function ZoneDrawerCanvas({
     : null
 
   return (
-    <group>
+    <group position={[0, offsetY, 0]}>
       <mesh
         ref={planeRef}
         position={[0, 0, 0]}

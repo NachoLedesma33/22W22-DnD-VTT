@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, Suspense, lazy, useCallback, useMemo } fro
 import { useTranslation } from 'react-i18next';
 import i18n from '@/lib/i18n';
 import { useParams, Link } from 'react-router-dom';
-import { api, Campaign, Scene, SceneCharacter, Character, NPC, Map as GameMap, LightRequest, type SharedAudioTrack, type DiceRollResponse } from '@/lib/api';
+import { api, Campaign, Scene, SceneCharacter, Character, NPC, Map as GameMap, LightRequest, type CombatantResponse, type SharedAudioTrack, type DiceRollResponse } from '@/lib/api';
 import { SceneItem, ZoneMetadata, SceneLayer, PortalRef } from '@core/domain/types';
 import { useSceneGraph } from '@/lib/useSceneGraph';
 import { useWallDetection } from '@/lib/useWallDetection';
@@ -27,7 +27,7 @@ import { MELEE_VFX, vfxDurationMs, type VfxType } from '@/lib/vfxParticles';
 import { buildOccluders } from '@/lib/lightOcclusion';
 import { extractFogRegions } from '@/lib/fogMask';
 import { computeReachableCells } from '@/lib/movementRange';
-import { sceneWorldHeight, sceneWorldSize } from '@/lib/sceneWorld';
+import { sceneMapScaleMax, sceneWorldHeight, sceneWorldSize } from '@/lib/sceneWorld';
 import { DEFAULT_RENDER_MODE } from '@/lib/overlayY';
 import BackgroundSelector, { generateBackgroundCSS } from '@/components/BackgroundSelector';
 import SessionLogHud from '@/components/SessionLogHud';
@@ -239,6 +239,37 @@ export default function DmDashboard() {
   const [showMapMenu, setShowMapMenu] = useState(false);
   const [showDiceRoller, setShowDiceRoller] = useState(false);
   const [showInitiative, setShowInitiative] = useState(false);
+  const [activeInitiativeTurn, setActiveInitiativeTurn] = useState<{
+    sceneId: string;
+    entityType: string;
+    entityId: string;
+    instanceName: string | null;
+  } | null>(null);
+  const handleActiveTurnChange = useCallback(
+    (sceneId: string, combatant: CombatantResponse | null) => {
+      setActiveInitiativeTurn((current) => {
+        if (!combatant) {
+          return current?.sceneId === sceneId ? null : current;
+        }
+        const next = {
+          sceneId,
+          entityType: combatant.entity_type,
+          entityId: combatant.entity_id,
+          instanceName: combatant.instance_name,
+        };
+        return current?.sceneId === next.sceneId &&
+          current.entityType === next.entityType &&
+          current.entityId === next.entityId &&
+          current.instanceName === next.instanceName
+          ? current
+          : next;
+      });
+    },
+    []
+  );
+  useEffect(() => {
+    setActiveInitiativeTurn(null);
+  }, [activeScene?.id]);
   const [showQuests, setShowQuests] = useState(false);
   const [showHandouts, setShowHandouts] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
@@ -264,6 +295,8 @@ export default function DmDashboard() {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
   const [tokenQuickEdit, setTokenQuickEdit] = useState<{ sceneCharId: string; x: number; y: number } | null>(null);
   const [assetQuickEdit, setAssetQuickEdit] = useState<{ itemId: string; x: number; y: number } | null>(null);
+  const [focusedMapId, setFocusedMapId] = useState<string | null>(null);
+  const [pendingMapToAssetId, setPendingMapToAssetId] = useState<string | null>(null);
   const [lightRequests, setLightRequests] = useState<LightRequest[]>([]);
   const { toasts: toastQueue, push, pushMany, dismiss } = useToastQueue();
   /**
@@ -1976,6 +2009,7 @@ const startFogMode = useCallback(() => {
             type: 'dm_move',
             scene_id: sid,
             character_id: target.entityId,
+            scene_character_id: sceneCharId,
             x: target.x,
             z: target.z,
             rotation: target.rotation,
@@ -1983,6 +2017,7 @@ const startFogMode = useCallback(() => {
           if (!sentByWs) {
             await api.scenes.moveCharacter(cid, sid, {
               character_id: target.entityId,
+              scene_character_id: sceneCharId,
               x: target.x,
               z: target.z,
               rotation: target.rotation,
@@ -2086,9 +2121,37 @@ const startFogMode = useCallback(() => {
   // Drag de assets de imagen: mismo commit que el quick-edit. El undo
   // coalesce (<400ms) y el save debouncean (300ms) dentro de handleItemsChange.
   const handleItemDrag = useCallback((itemId: string, x: number, z: number) => {
+    const item = graphRef.getItem(itemId);
+    if (!item || (item.metadata.type === 'image' && item.metadata.mode === 'map')) return;
+    const dx = x - item.x;
+    const dz = z - item.y;
     graphRef.updateItem(itemId, { x, y: z });
+    if (item.attachmentIds.length > 0) {
+      for (const childId of item.attachmentIds) {
+        const child = graphRef.getItem(childId);
+        if (child) graphRef.updateItem(childId, { x: child.x + dx, y: child.y + dz });
+      }
+    }
     handleItemsChange(graphRef.getItems());
   }, [graphRef, handleItemsChange]);
+
+  const handleDuplicateSceneItem = useCallback((itemId: string) => {
+    const source = graphRef.getItem(itemId);
+    if (!source || source.metadata.type !== 'image') return;
+    const offset = activeScene?.grid_size && activeScene.grid_size > 0 ? activeScene.grid_size : 1;
+    const copy: SceneItem = {
+      ...source,
+      id: `img-${crypto.randomUUID()}`,
+      name: `${source.name} (${i18n.t('dmContext.copySuffix', 'copia')})`,
+      x: source.x + offset,
+      y: source.y + offset,
+      attachmentIds: [],
+      metadata: { ...source.metadata },
+    };
+    graphRef.addItem(copy);
+    handleItemsChange(graphRef.getItems());
+    setSelectedItemId(copy.id);
+  }, [activeScene?.grid_size, graphRef, handleItemsChange]);
 
   // La textura reporta su aspect real al cargar; se cachea en metadata para
   // que el cálculo de escala no dependa de volver a medir la imagen.
@@ -2107,6 +2170,58 @@ const startFogMode = useCallback(() => {
     graphRef.updateItem(itemId, { metadata: { ...item.metadata, ...patch } });
     handleItemsChange(graphRef.getItems());
   }, [graphRef, handleItemsChange]);
+
+  const handleFocusMap = useCallback((itemId: string) => {
+    for (const item of graphRef.getItems()) {
+      if (item.metadata.type !== 'image') continue;
+      const meta = item.metadata as ImageMetadata;
+      if (meta.mode === 'map' && meta.focused) {
+        graphRef.updateItem(item.id, { metadata: { ...meta, focused: false } });
+      }
+    }
+    const item = graphRef.getItem(itemId);
+    if (item?.metadata.type === 'image') {
+      graphRef.updateItem(itemId, { metadata: { ...item.metadata, focused: true } });
+      setFocusedMapId(itemId);
+    }
+    handleItemsChange(graphRef.getItems());
+  }, [graphRef, handleItemsChange]);
+
+  const handleExitMapFocus = useCallback(() => {
+    if (focusedMapId) {
+      const item = graphRef.getItem(focusedMapId);
+      if (item?.metadata.type === 'image') {
+        graphRef.updateItem(focusedMapId, { metadata: { ...item.metadata, focused: false } });
+      }
+    }
+    setFocusedMapId(null);
+    handleItemsChange(graphRef.getItems());
+  }, [focusedMapId, graphRef, handleItemsChange]);
+
+  const handleConvertMapToAsset = useCallback((itemId: string) => {
+    const item = graphRef.getItem(itemId);
+    if (!item || item.metadata.type !== 'image') return;
+    const hasChildren = item.attachmentIds.length > 0;
+    if (hasChildren) {
+      setPendingMapToAssetId(itemId);
+      return;
+    }
+    graphRef.updateItem(itemId, { metadata: { ...item.metadata, mode: 'asset', focused: false } });
+    if (focusedMapId === itemId) setFocusedMapId(null);
+    handleItemsChange(graphRef.getItems());
+  }, [focusedMapId, graphRef, handleItemsChange]);
+
+  const confirmConvertMapToAsset = useCallback(() => {
+    if (!pendingMapToAssetId) return;
+    const item = graphRef.getItem(pendingMapToAssetId);
+    if (item?.metadata.type === 'image') {
+      for (const childId of item.attachmentIds) graphRef.removeItem(childId);
+      graphRef.updateItem(pendingMapToAssetId, { metadata: { ...item.metadata, mode: 'asset', focused: false }, attachmentIds: [] });
+    }
+    if (focusedMapId === pendingMapToAssetId) setFocusedMapId(null);
+    setPendingMapToAssetId(null);
+    handleItemsChange(graphRef.getItems());
+  }, [focusedMapId, graphRef, handleItemsChange, pendingMapToAssetId]);
 
   // Accesibilidad: flechas de teclado mueven el token seleccionado.
   useEffect(() => {
@@ -2431,6 +2546,31 @@ const startFogMode = useCallback(() => {
     if (tokenQuickEdit && !sceneChars.some((s) => s.id === tokenQuickEdit.sceneCharId)) setTokenQuickEdit(null);
   }, [tokenQuickEdit, sceneChars]);
 
+  const handleDuplicateToken = useCallback(async (sceneCharId: string) => {
+    const source = sceneCharsRef.current.find((sc) => sc.id === sceneCharId);
+    if (!source || !campaignId || !activeScene) return;
+    const gridSize = activeScene.grid_size ?? 0;
+    const offset = gridSize > 0 ? gridSize : 1;
+    const duplicate = {
+      ...source,
+      id: crypto.randomUUID(),
+      x: source.x + offset,
+      z: source.z + offset,
+      order: sceneCharsRef.current.length,
+    };
+    try {
+      const updated = await api.scenes.updateCharacters(
+        campaignId,
+        activeScene.id,
+        [...sceneCharsRef.current, duplicate],
+      );
+      setSceneChars(updated);
+      setSelectedTokenId(duplicate.id);
+    } catch (err) {
+      console.error('Failed to duplicate token:', err);
+    }
+  }, [campaignId, activeScene]);
+
   const handleTokenContextMenu = useCallback((sceneCharId: string, clientX: number, clientY: number) => {
     const sc = sceneChars.find((s) => s.id === sceneCharId);
     const ent = allEntities.find((x) => x.id === sc?.entity_id);
@@ -2486,6 +2626,7 @@ const startFogMode = useCallback(() => {
       items: [
         { label: i18n.t('dmContext.selectToken', 'Seleccionar {{name}}', { name }), icon: '◉', onClick: () => setSelectedTokenId(sceneCharId) },
         { label: i18n.t('dmContext.openSheet', 'Ver ficha de {{name}}', { name }), icon: '📖', onClick: () => setSheetTokenId(sceneCharId) },
+        { label: i18n.t('dmContext.duplicateToken', 'Duplicar ficha'), icon: '▢', onClick: () => { void handleDuplicateToken(sceneCharId); } },
         ...(sc && ent?.type === 'character' ? [{
           label: ent.can_use_vfx
             ? i18n.t('dmContext.disableVfx', 'Deshabilitar VFX')
@@ -2509,7 +2650,7 @@ const startFogMode = useCallback(() => {
         { label: i18n.t('dmContext.removeFromScene', 'Quitar de la escena'), icon: '🗑', onClick: () => handleRemoveFromScene(sceneCharId), danger: true },
       ],
     });
-  }, [sceneChars, allEntities, handleToggleVisibility, handleRemoveFromScene, graphRef, handleTokenLightAttach, handleTokenLightDetach, handleCreateAndAttachLight, handleToggleStatus, campaignId]);
+  }, [sceneChars, allEntities, handleToggleVisibility, handleRemoveFromScene, graphRef, handleTokenLightAttach, handleTokenLightDetach, handleCreateAndAttachLight, handleToggleStatus, handleDuplicateToken, campaignId]);
 
   const handleTokenDoubleClick = useCallback((sceneCharId: string, clientX: number, clientY: number) => {
     setAssetQuickEdit(null);
@@ -2530,7 +2671,9 @@ const startFogMode = useCallback(() => {
           setSidebarOpen((p) => !p);
           break;
         case 'Escape':
-          if (viewingMap) {
+          if (pendingMapToAssetId) {
+            setPendingMapToAssetId(null);
+          } else if (viewingMap) {
             setViewingMap(null);
           } else if (tokenQuickEdit || assetQuickEdit) {
             setTokenQuickEdit(null);
@@ -2612,7 +2755,7 @@ const startFogMode = useCallback(() => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [scenes, activeScene, selectedTokenId, showQuickActions, showSessionLog, showSceneNotes, showDiceRoller, showRecap, showNotebook, showAssistant, showTokenTray, showLayers, viewingMap, tokenQuickEdit, assetQuickEdit, handleRemoveFromScene, setContextMenu]);
+  }, [scenes, activeScene, selectedTokenId, showQuickActions, showSessionLog, showSceneNotes, showDiceRoller, showRecap, showNotebook, showAssistant, showTokenTray, showLayers, viewingMap, tokenQuickEdit, assetQuickEdit, pendingMapToAssetId, handleRemoveFromScene, setContextMenu]);
 
   // La ficha mira `sheetTokenId` (la que el DM abrio a proposito), no el token
   // merely seleccionado: seleccionar no abre la ficha ✓.
@@ -2663,55 +2806,77 @@ const startFogMode = useCallback(() => {
     [campaignId, quickEditChar, quickEditEntity]
   );
 
-  const initiativeCombatants = sceneChars
-    .map((sc) => {
-      const ent = allEntities.find((e) => e.id === sc.entity_id);
-      if (!ent) return null;
-      return {
+  const initiativeCombatants = useMemo(() => {
+    const seen = new Set<string>();
+    return sceneChars.flatMap((sc) => {
+      const key = `${sc.entity_type}:${sc.entity_id}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      const ent =
+        sc.entity_type === 'character'
+          ? characters.find((character) => character.id === sc.entity_id)
+          : npcs.find((npc) => npc.id === sc.entity_id);
+      if (!ent) return [];
+      return [{
         id: ent.id,
         name: ent.name,
         type: sc.entity_type as 'character' | 'npc',
-        initiative: 0,
         current_pv: ent.current_pv ?? ent.max_pv,
         max_pv: ent.max_pv,
         current_pm: ent.current_pm ?? ent.max_pm,
         max_pm: ent.max_pm,
-      };
-    })
-    .filter((c): c is NonNullable<typeof c> => c !== null);
+      }];
+    });
+  }, [characters, npcs, sceneChars]);
+
+  const activeCombatantMarker =
+    activeScene && activeInitiativeTurn?.sceneId === activeScene.id
+      ? {
+          entityId: activeInitiativeTurn.entityId,
+          entityType: activeInitiativeTurn.entityType,
+          label:
+            activeInitiativeTurn.instanceName ??
+            allEntities.find(
+              (entity) => entity.id === activeInitiativeTurn.entityId
+            )?.name ??
+            t('dm.unknown', 'Desconocido'),
+        }
+      : null;
 
   const handleInitiativeHp = useCallback(
-    (entityId: string, current_pv: number) => {
-      const sc = sceneChars.find((s) => s.entity_id === entityId);
-      if (!sc) return;
-      if (sc.entity_type === 'character') {
-        api.characters.update(campaignId!, entityId, { current_pv }).then((updated) => {
-          setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-        });
+    async (entityType: 'character' | 'npc', entityId: string, current_pv: number) => {
+      if (entityType === 'character') {
+        const updated = await api.characters.update(campaignId!, entityId, { current_pv });
+        setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       } else {
-        api.npcs.update(campaignId!, entityId, { current_pv }).then((updated) => {
-          setNpcs((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
-        });
+        const updated = await api.npcs.update(campaignId!, entityId, { current_pv });
+        setNpcs((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
       }
     },
-    [sceneChars, campaignId]
+    [campaignId]
   );
 
   const handleInitiativePm = useCallback(
-    (entityId: string, current_pm: number) => {
-      const sc = sceneChars.find((s) => s.entity_id === entityId);
-      if (!sc) return;
-      if (sc.entity_type === 'character') {
-        api.characters.update(campaignId!, entityId, { current_pm }).then((updated) => {
-          setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-        });
+    async (entityType: 'character' | 'npc', entityId: string, current_pm: number) => {
+      if (entityType === 'character') {
+        const updated = await api.characters.update(campaignId!, entityId, { current_pm });
+        setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       } else {
-        api.npcs.update(campaignId!, entityId, { current_pm }).then((updated) => {
-          setNpcs((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
-        });
+        const updated = await api.npcs.update(campaignId!, entityId, { current_pm });
+        setNpcs((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
       }
     },
-    [sceneChars, campaignId]
+    [campaignId]
+  );
+
+  const handleInitiativeOpenSheet = useCallback(
+    (entityType: 'character' | 'npc', entityId: string) => {
+      const sceneCharacter = sceneChars.find(
+        (item) => item.entity_type === entityType && item.entity_id === entityId
+      );
+      if (sceneCharacter) setSheetTokenId(sceneCharacter.id);
+    },
+    [sceneChars]
   );
 
   if (loading) {
@@ -3988,6 +4153,8 @@ const startFogMode = useCallback(() => {
             }>
               <SceneRenderer
                 backgroundUrl={staticUrl(activeScene.background_path)!}
+                focusedMapId={focusedMapId}
+                activeCombatant={activeCombatantMarker}
                 characters={sceneChars
                   .filter((sc) => !hiddenPlayerIds.has(sc.id))
                   .map((sc) => {
@@ -4002,6 +4169,7 @@ const startFogMode = useCallback(() => {
                   return {
                     id: sc.id,
                     sceneCharId: sc.id,
+                    entityId: sc.entity_id,
                     name: ent?.name || t('dm.unknown', 'Desconocido'),
                     type: sc.entity_type,
                     x: baseX + (recoil?.dx ?? 0),
@@ -4101,6 +4269,18 @@ const startFogMode = useCallback(() => {
                   const item = graphRef.getItem(itemId)
                   if (item?.metadata.type === 'door') handleDoorContextMenu(itemId, clientX, clientY)
                   else if (item?.metadata.type === 'wall' || item?.metadata.type === 'zone' || item?.metadata.type === 'fog') handleWallContextMenu(itemId, clientX, clientY)
+                  else if (item?.metadata.type === 'image') {
+                    setSelectedItemId(itemId)
+                    setContextMenu({
+                      x: clientX,
+                      y: clientY,
+                      items: [{
+                        label: i18n.t('dmContext.duplicateAsset', 'Duplicar recurso'),
+                        icon: '▢',
+                        onClick: () => handleDuplicateSceneItem(itemId),
+                      }],
+                    })
+                  }
                 }}
                 onDrawStart={handleDrawStart}
                 onDrawMove={handleDrawMove}
@@ -4357,13 +4537,16 @@ const startFogMode = useCallback(() => {
               rollerName="DM"
             />
           )}
-          {showInitiative && activeScene && (
+          {activeScene && campaignId && (
             <InitiativeTracker
+              isOpen={showInitiative}
               combatants={initiativeCombatants}
-              campaignId={campaignId!}
+              campaignId={campaignId}
               sceneId={activeScene.id}
               onUpdateHp={handleInitiativeHp}
               onUpdatePm={handleInitiativePm}
+              onOpenSheet={handleInitiativeOpenSheet}
+              onActiveTurnChange={handleActiveTurnChange}
               onClose={() => setShowInitiative(false)}
             />
           )}
@@ -4566,7 +4749,7 @@ const startFogMode = useCallback(() => {
             type="range"
             aria-label={t('dm.resourceSize', 'Tamaño del recurso')}
             min={0.1}
-            max={300}
+            max={sceneMapScaleMax(activeScene?.background_path)}
             step={0.1}
             value={quickEditAsset.scale}
             onChange={(e) => {
@@ -4609,7 +4792,11 @@ const startFogMode = useCallback(() => {
                   <select
                     aria-label={t('dm.itemMode', 'Modo')}
                     value={isMap ? 'map' : 'asset'}
-                    onChange={(e) => handleImageMetaPatch(quickEditAsset.id, { mode: e.target.value as 'asset' | 'map' })}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as 'asset' | 'map';
+                      if (nextMode === 'asset') handleConvertMapToAsset(quickEditAsset.id);
+                      else handleImageMetaPatch(quickEditAsset.id, { mode: 'map' });
+                    }}
                     className="w-full bg-[var(--bg-tertiary)] text-[var(--text-primary)] text-[10px] rounded px-1 py-0.5 border border-[var(--border)]"
                   >
                     <option value="asset">{t('dm.itemModeAsset', 'Asset')}</option>
@@ -4636,22 +4823,61 @@ const startFogMode = useCallback(() => {
                 {imgSlider(t('dm.itemWidth', 'Ancho'), 'scaleX', 0.1, 10)}
                 {imgSlider(t('dm.itemHeight', 'Alto'), 'scaleY', 0.1, 10)}
                 {isMap && (
-                  <div className="mt-2">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[10px] text-white">{t('dm.itemSurfaceHeight', 'Altura de superficie')}</span>
-                      <span className="text-[10px] text-[var(--accent)] font-mono">{(meta.surfaceHeight ?? 0).toFixed(1)}</span>
+                  <>
+                    <div className="mt-2">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[10px] text-white">{t('dm.itemSurfaceHeight', 'Altura de superficie')}</span>
+                        <span className="text-[10px] text-[var(--accent)] font-mono">{(meta.surfaceHeight ?? 0).toFixed(1)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label={t('dm.itemSurfaceHeight', 'Altura de superficie')}
+                        min={0}
+                        max={10}
+                        step={0.1}
+                        value={meta.surfaceHeight ?? 0}
+                        onChange={(e) => handleImageMetaPatch(quickEditAsset.id, { surfaceHeight: parseFloat(e.target.value) })}
+                        className="w-full h-1 accent-[var(--accent)]"
+                      />
                     </div>
-                    <input
-                      type="range"
-                      aria-label={t('dm.itemSurfaceHeight', 'Altura de superficie')}
-                      min={0}
-                      max={10}
-                      step={0.1}
-                      value={meta.surfaceHeight ?? 0}
-                      onChange={(e) => handleImageMetaPatch(quickEditAsset.id, { surfaceHeight: parseFloat(e.target.value) })}
-                      className="w-full h-1 accent-[var(--accent)]"
-                    />
-                  </div>
+                    <button
+                      type="button"
+                      data-testid="subscene-focus"
+                      onClick={() => meta.focused ? handleExitMapFocus() : handleFocusMap(quickEditAsset.id)}
+                      className="mt-2 w-full rounded border border-[var(--accent)] bg-[var(--bg-tertiary)] px-2 py-1.5 text-[11px] text-[var(--text-primary)] hover:shadow-[0_0_10px_var(--accent)]"
+                    >
+                      {meta.focused ? t('dm.exitSubScene', 'Salir del mapa enfocado') : t('dm.focusSubScene', 'Enfocar mapa')}
+                    </button>
+                    <div className="mt-2">
+                      <label className="mb-1 block text-[10px] text-white">{t('dm.subSceneWeather', 'Clima local')}</label>
+                      <select
+                        aria-label={t('dm.subSceneWeather', 'Clima local')}
+                        value={meta.weather ?? ''}
+                        onChange={(e) => handleImageMetaPatch(quickEditAsset.id, { weather: e.target.value || undefined })}
+                        className="w-full bg-[var(--bg-tertiary)] text-[var(--text-primary)] text-[10px] rounded px-1 py-0.5 border border-[var(--border)]"
+                      >
+                        <option value="">Sin clima</option>
+                        {Object.keys(WEATHER_META).map((key) => (
+                          <option key={key} value={key}>{WEATHER_META[key].label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="mt-2">
+                      <label className="mb-1 block text-[10px] text-white">{t('dm.subSceneLighting', 'Iluminación local')}</label>
+                      <select
+                        aria-label={t('dm.subSceneLighting', 'Iluminación local')}
+                        value={meta.lighting ?? 'neutral'}
+                        onChange={(e) => handleImageMetaPatch(quickEditAsset.id, { lighting: e.target.value })}
+                        className="w-full bg-[var(--bg-tertiary)] text-[var(--text-primary)] text-[10px] rounded px-1 py-0.5 border border-[var(--border)]"
+                      >
+                        <option value="neutral">Neutral</option>
+                        <option value="dark">Oscura</option>
+                        <option value="dim">Tenue</option>
+                        <option value="bright">Brillante</option>
+                        <option value="torchlight">Antorcha</option>
+                      </select>
+                    </div>
+                  </>
                 )}
                 <div className="mt-2">
                   <div className="flex items-center justify-between mb-1">
@@ -4675,6 +4901,44 @@ const startFogMode = useCallback(() => {
               </>
             )
           })()}
+        </div>
+      )}
+
+      {pendingMapToAssetId && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('dm.subSceneConvertWarningTitle', 'Convertir mapa en asset')}
+          data-testid="subscene-convert-modal"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPendingMapToAssetId(null);
+          }}
+        >
+          <div className="w-[420px] max-w-[calc(100vw-32px)] rounded-lg border border-[var(--border)] bg-[var(--bg-secondary)] p-5 shadow-2xl">
+            <h2 className="font-display text-lg text-[var(--text-primary)]">
+              {t('dm.subSceneConvertWarningTitle', 'Convertir mapa en asset')}
+            </h2>
+            <p className="mt-3 text-sm text-[var(--text-secondary)]">
+              {t('dm.subSceneConvertWarning', 'Este mapa contiene muros, luces, zonas u otros elementos vinculados. Al volverlo un asset decorativo, esos elementos se borrarán permanentemente.')}
+            </p>
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingMapToAssetId(null)}
+                className="rounded border border-[var(--border)] bg-[var(--bg-tertiary)] px-3 py-2 text-sm text-[var(--text-primary)]"
+              >
+                {t('common.cancel', 'Cancelar')}
+              </button>
+              <button
+                type="button"
+                onClick={confirmConvertMapToAsset}
+                className="rounded border border-red-500 bg-red-950 px-3 py-2 text-sm text-white"
+              >
+                {t('dm.subSceneConvertConfirm', 'Borrar y convertir')}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

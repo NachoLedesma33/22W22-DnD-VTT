@@ -4,7 +4,9 @@ import {
   createCharacter,
   createScene,
   generateInviteCode,
+  PNG_1PX,
   seedTokens,
+  uploadBackground,
   updateScene,
 } from '../helpers/api-helpers';
 
@@ -36,7 +38,7 @@ test.describe('Initiative Tracker', () => {
     await expect(poolBoxes).toHaveCount(2);
     await poolBoxes.nth(0).check();
     await poolBoxes.nth(1).check();
-    await page.getByRole('button', { name: 'Agregar al combate (2)' }).click();
+    await page.getByRole('button', { name: 'Agregar (2)' }).click();
     await expect(page.getByText('Ronda 1 — Turno 1/2')).toBeVisible();
   }
 
@@ -49,10 +51,11 @@ test.describe('Initiative Tracker', () => {
 
     await expect(page.getByText('Aria').nth(1)).toBeVisible();
     await expect(page.getByText('Borin').nth(1)).toBeVisible();
-    await expect(page.locator('span.w-4.text-center')).toHaveCount(2);
-    await expect(page.locator('span.w-4.text-center').first()).toHaveText('—');
+    const initiativeInputs = page.locator('input[aria-label^="Iniciativa de"]');
+    await expect(initiativeInputs).toHaveCount(2);
+    await expect(initiativeInputs.first()).toHaveValue('');
     // Personajes seleccionados → esperando tirada del jugador.
-    await expect(page.getByText('⏳ tirada del jugador')).toHaveCount(2);
+    await expect(page.getByText('En espera')).toHaveCount(2);
   });
 
   test('I2: DM tira d6 por combatiente y persiste via API', async ({ page, campaign, request }) => {
@@ -63,7 +66,7 @@ test.describe('Initiative Tracker', () => {
     await openWithTwoCombatants(page, campaign.id, scene.id, request, aria, borin);
 
     const postPromise = page.waitForResponse(
-      (res) => res.url().includes('/combatants') && res.request().method() === 'POST',
+      (res) => res.url().includes('/combatants') && res.request().method() === 'PATCH',
       { timeout: 10_000 },
     );
 
@@ -76,10 +79,10 @@ test.describe('Initiative Tracker', () => {
     expect(ariaCc.initiative).toBeLessThanOrEqual(6);
 
     // El que ya tiró (1-6) queda primero; el otro sigue sin tirar.
-    await expect(page.locator('span.w-4.text-center').first()).toHaveText(/^[1-6]$/);
-    await expect(page.locator('span.w-4.text-center').nth(1)).toHaveText('—');
+    await expect(page.locator('input[aria-label^="Iniciativa de"]').first()).toHaveValue(/^[1-6]$/);
+    await expect(page.locator('input[aria-label^="Iniciativa de"]').nth(1)).toHaveValue('');
     // La tirada del DM cancela el prompt del jugador.
-    await expect(page.getByText('⏳ tirada del jugador')).toHaveCount(1);
+    await expect(page.getByText('En espera')).toHaveCount(1);
   });
 
   test('I3: next turn avanza el turno activo', async ({ page, campaign, request }) => {
@@ -89,7 +92,7 @@ test.describe('Initiative Tracker', () => {
 
     await openWithTwoCombatants(page, campaign.id, scene.id, request, aria, borin);
 
-    await page.getByRole('button', { name: 'Siguiente turno ▸' }).click();
+    await page.getByRole('button', { name: 'Siguiente turno' }).click();
 
     await expect(page.getByText('Ronda 1 — Turno 2/2')).toBeVisible();
   });
@@ -101,8 +104,8 @@ test.describe('Initiative Tracker', () => {
 
     await openWithTwoCombatants(page, campaign.id, scene.id, request, aria, borin);
     await page.getByTitle('Tirar d6').first().click();
-    await expect(page.locator('span.w-4.text-center').first()).toHaveText(/^[1-6]$/);
-    await page.getByRole('button', { name: 'Siguiente turno ▸' }).click();
+    await expect(page.locator('input[aria-label^="Iniciativa de"]').first()).toHaveValue(/^[1-6]$/);
+    await page.getByRole('button', { name: 'Siguiente turno' }).click();
     await expect(page.getByText('Ronda 1 — Turno 2/2')).toBeVisible();
 
     await page.reload();
@@ -111,8 +114,8 @@ test.describe('Initiative Tracker', () => {
     await page.getByTitle('Acciones del DM').hover();
     await page.getByTitle('Iniciativa').click();
     await expect(page.getByText('Ronda 1 — Turno 2/2')).toBeVisible();
-    await expect(page.locator('span.w-4.text-center').first()).toHaveText(/^[1-6]$/);
-    await expect(page.locator('span.w-4.text-center').nth(1)).toHaveText('—');
+    await expect(page.locator('input[aria-label^="Iniciativa de"]').first()).toHaveValue(/^[1-6]$/);
+    await expect(page.locator('input[aria-label^="Iniciativa de"]').nth(1)).toHaveValue('');
   });
 
   test('I5: ajustar PV persiste current_pv via API', async ({ page, campaign, request }) => {
@@ -130,7 +133,7 @@ test.describe('Initiative Tracker', () => {
       { timeout: 10_000 },
     );
 
-    await page.locator('button.bg-red-900\\/50').first().click();
+    await page.getByRole('button', { name: 'Restar PV a Aria' }).click();
 
     const res = await putPromise;
     const body = await res.json();
@@ -157,7 +160,7 @@ test.describe('Initiative Tracker', () => {
     const code = await generateInviteCode(request, campaign.id);
 
     await openWithTwoCombatants(page, campaign.id, scene.id, request, aria, borin);
-    await expect(page.getByText('⏳ tirada del jugador')).toHaveCount(2);
+    await expect(page.getByText('En espera')).toHaveCount(2);
 
     const pctx = await browser.newContext();
     const player = await pctx.newPage();
@@ -180,8 +183,8 @@ test.describe('Initiative Tracker', () => {
     await pctx.close();
 
     // La lista del DM se actualiza sola (poll 2s): Aria tiró, Borin sigue esperando.
-    await expect(page.getByText('⏳ tirada del jugador')).toHaveCount(1, { timeout: 10_000 });
-    await expect(page.locator('span.w-4.text-center').first()).toHaveText(/^[1-6]$/);
+    await expect(page.getByText('En espera')).toHaveCount(1, { timeout: 10_000 });
+    await expect(page.locator('input[aria-label^="Iniciativa de"]').first()).toHaveValue(/^[1-6]$/);
 
     const combat = await (
       await request.get(`${BACKEND_URL}/api/campaigns/${campaign.id}/scenes/${scene.id}/combat`)
@@ -241,5 +244,123 @@ test.describe('Initiative Tracker', () => {
     expect(combat.combatants.every((c: { initiative: number | null }) => c.initiative !== null)).toBe(true);
     await pctxA.close();
     await pctxB.close();
+  });
+
+  test('I9: copias tienen PV independiente, orden accesible y se pueden quitar', async ({
+    page,
+    campaign,
+    request,
+  }) => {
+    const scene = await createScene(request, campaign.id, 'Escena Copias DM');
+    const aria = await createCharacter(request, campaign.id, {
+      name: 'Aria',
+      max_pv: 13,
+      max_pm: 8,
+    });
+    const borin = await createCharacter(request, campaign.id, { name: 'Borin' });
+
+    await openWithTwoCombatants(page, campaign.id, scene.id, request, aria, borin);
+    await page.getByRole('checkbox', { name: 'Agregar Aria' }).check();
+    await page.getByRole('spinbutton', { name: 'Cantidad de Aria' }).fill('2');
+    await page.getByRole('checkbox', { name: 'Agregar Borin' }).check();
+    await page.getByRole('button', { name: 'Agregar (3)' }).click();
+
+    const rows = page.getByTestId('combatant-row');
+    await expect(rows).toHaveCount(5);
+    await expect(page.getByText('Aria (2)', { exact: true })).toBeVisible();
+    await expect(page.getByText('Aria (3)', { exact: true })).toBeVisible();
+    await expect(page.getByText('Borin (2)', { exact: true })).toBeVisible();
+
+    const patchResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes('/combatants/') &&
+        response.request().method() === 'PATCH',
+    );
+    await page.getByRole('button', { name: 'Restar PV a Aria (2)' }).click();
+    await patchResponse;
+
+    const source = await request.get(
+      `${BACKEND_URL}/api/campaigns/${campaign.id}/characters/${aria.id}`,
+    );
+    expect((await source.json()).current_pv).toBe(aria.current_pv);
+
+    const orderResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/order') &&
+        response.request().method() === 'PUT',
+    );
+    await page.getByRole('button', { name: 'Mover Aria (3) arriba' }).click();
+    await orderResponse;
+    await expect(rows.nth(2).getByText('Aria (3)', { exact: true })).toBeVisible();
+
+    await page.getByRole('checkbox', { name: 'Seleccionar Aria (2)' }).check();
+    await page.getByRole('button', { name: 'Quitar (1)' }).click();
+    await expect(page.getByText('Aria (2)', { exact: true })).toHaveCount(0);
+    await expect(rows).toHaveCount(4);
+  });
+
+  test('I10: un jugador puede tirar por cada copia de su personaje', async ({
+    page,
+    campaign,
+    request,
+    browser,
+  }) => {
+    const scene = await createScene(request, campaign.id, 'Escena Copias POV');
+    const aria = await createCharacter(request, campaign.id, { name: 'Aria' });
+    const borin = await createCharacter(request, campaign.id, { name: 'Borin' });
+    await seedTokens(request, campaign.id, scene.id, [
+      { entityType: 'character', entityId: aria.id, x: 0, z: 0 },
+      { entityType: 'character', entityId: borin.id, x: 1, z: 1 },
+    ]);
+    await updateScene(request, campaign.id, scene.id, { status: 'active' });
+    const code = await generateInviteCode(request, campaign.id);
+
+    await openWithTwoCombatants(page, campaign.id, scene.id, request, aria, borin);
+    await page.getByRole('checkbox', { name: 'Agregar Aria' }).check();
+    await page.getByRole('spinbutton', { name: 'Cantidad de Aria' }).fill('2');
+    await page.getByRole('button', { name: 'Agregar (2)' }).click();
+
+    const playerContext = await browser.newContext();
+    const player = await playerContext.newPage();
+    await player.goto(`/campaigns/join/${code}`);
+    await player.getByRole('button', { name: /Aria/ }).click();
+    await expect(player.getByTestId('initiative-prompt')).toHaveCount(3, {
+      timeout: 10_000,
+    });
+    await player.getByRole('button', { name: 'Tirar iniciativa de Aria (2)' }).click();
+    await expect(player.getByTestId('initiative-prompt')).toHaveCount(2);
+    await player.getByRole('button', { name: 'Tirar iniciativa de Aria (3)' }).click();
+    await expect(player.getByTestId('initiative-prompt')).toHaveCount(1);
+    await playerContext.close();
+  });
+
+  test('I11: el indicador acompaña al turno activo y persiste al cerrar el HUD', async ({
+    page,
+    campaign,
+    request,
+  }) => {
+    const scene = await createScene(request, campaign.id, 'Escena Indicador');
+    await uploadBackground(request, campaign.id, scene.id, {
+      name: 'map.png',
+      mimeType: 'image/png',
+      buffer: PNG_1PX,
+    });
+    await updateScene(request, campaign.id, scene.id, {
+      status: 'active',
+    });
+    const aria = await createCharacter(request, campaign.id, { name: 'Aria' });
+    const borin = await createCharacter(request, campaign.id, { name: 'Borin' });
+    await openWithTwoCombatants(page, campaign.id, scene.id, request, aria, borin);
+
+    await page.getByTitle('Tirar d6').first().click();
+    await expect(page.getByTestId('active-turn-indicator')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Tirar iniciativa de Borin' }).click();
+
+    const marker = page.getByTestId('active-turn-indicator');
+    await expect(marker).toBeVisible({ timeout: 10_000 });
+    const panel = page.getByTestId('hud-initiative');
+    await panel.getByRole('button', { name: 'Cerrar' }).click();
+    await expect(panel).toHaveCount(0);
+    await expect(marker).toBeVisible();
   });
 });

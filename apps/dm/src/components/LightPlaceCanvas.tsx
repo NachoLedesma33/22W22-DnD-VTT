@@ -14,6 +14,8 @@ interface LightPlaceCanvasProps {
   /** Fuego que se va a poner en la luz. Solo afecta el preview. */
   fx?: 'flame' | 'embers'
   fxRadius?: number
+  /** Altura mundo del plano del mapa (mapOffY); ver FogBrushCanvas. */
+  offsetY?: number
 }
 
 export default function LightPlaceCanvas({
@@ -24,6 +26,7 @@ export default function LightPlaceCanvas({
   renderMode = '2d',
   fx,
   fxRadius,
+  offsetY = 0,
 }: LightPlaceCanvasProps) {
   const hoverRef = useRef<{ x: number; y: number } | null>(null)
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null)
@@ -104,7 +107,7 @@ export default function LightPlaceCanvas({
   const ringGeo = useMemo(() => new THREE.BufferGeometry().setFromPoints(ringPts), [ringPts])
 
   return (
-    <group>
+    <group position={[0, offsetY, 0]}>
       <mesh
         position={[0, 0, 0]}
         rotation={[-Math.PI / 2, 0, 0]}

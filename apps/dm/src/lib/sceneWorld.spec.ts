@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { sceneWorldSize, gridCellUnits, WORLD_HALF_SPAN } from './sceneWorld';
+import {
+  sceneWorldSize,
+  gridCellUnits,
+  sceneMapScaleMax,
+  WORLD_HALF_SPAN,
+  MAX_2D_MAP_SCALE,
+  MAX_3D_MAP_SCALE,
+} from './sceneWorld';
 
 describe('sceneWorldSize', () => {
   it('usa WORLD_HALF_SPAN con map_scale 1', () => {
@@ -36,6 +43,15 @@ describe('gridCellUnits', () => {
     // El mundo mide WORLD_HALF_SPAN unidades de alto (map_scale 1) sobre una
     // imagen de 400 px: 1 px = 0.025 unidades, asi que 50 px son 1.25.
     expect(gridCellUnits(50, 400, 1)).toBeCloseTo(1.25);
+  });
+
+  describe('sceneMapScaleMax', () => {
+    it('uses the 3D map limit only for GLB and GLTF backgrounds', () => {
+      expect(sceneMapScaleMax('/maps/scene.glb')).toBe(MAX_3D_MAP_SCALE);
+      expect(sceneMapScaleMax('/maps/scene.GLTF')).toBe(MAX_3D_MAP_SCALE);
+      expect(sceneMapScaleMax('/maps/scene.webp')).toBe(MAX_2D_MAP_SCALE);
+      expect(sceneMapScaleMax(null)).toBe(MAX_2D_MAP_SCALE);
+    });
   });
 
   it('escala con map_scale', () => {

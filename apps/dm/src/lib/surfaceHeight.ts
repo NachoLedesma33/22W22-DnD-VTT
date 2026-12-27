@@ -18,6 +18,10 @@ export function isMapSurface(item: SceneItem): boolean {
   return !!m && (m.mode ?? 'asset') === 'map';
 }
 
+export function isFocusedMapSurface(item: SceneItem): boolean {
+  return isMapSurface(item) && (imageMeta(item)?.focused === true);
+}
+
 /** Dimensiones mundo del plano de la imagen (sin rotación). */
 export function imageWorldSize(item: SceneItem): { w: number; h: number } {
   const m = imageMeta(item);
@@ -56,6 +60,37 @@ export function surfaceHeightAt(
     if (Math.abs(lx) <= w / 2 && Math.abs(lz) <= h / 2) {
       const hgt = imageMeta(item)?.surfaceHeight ?? 0;
       if (hgt > best) best = hgt;
+    }
+  }
+  return best;
+}
+
+/**
+ * Devuelve la superficie de mayor altura bajo un punto. Es distinta de
+ * surfaceHeightAt porque conserva el item para clima, iluminación y foco.
+ */
+export function mapSurfaceAt(
+  x: number,
+  z: number,
+  items: SceneItem[],
+  excludeId?: string,
+): SceneItem | null {
+  let best: SceneItem | null = null;
+  let bestHeight = -Infinity;
+  for (const item of items) {
+    if (item.id === excludeId || !isMapSurface(item)) continue;
+    const { w, h } = imageWorldSize(item);
+    const dx = x - item.x;
+    const dz = z - item.y;
+    const rad = (item.rotation * Math.PI) / 180;
+    const lx = dx * Math.cos(rad) - dz * Math.sin(rad);
+    const lz = dx * Math.sin(rad) + dz * Math.cos(rad);
+    if (Math.abs(lx) <= w / 2 && Math.abs(lz) <= h / 2) {
+      const height = imageMeta(item)?.surfaceHeight ?? 0;
+      if (height > bestHeight) {
+        best = item;
+        bestHeight = height;
+      }
     }
   }
   return best;

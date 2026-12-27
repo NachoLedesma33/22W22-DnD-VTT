@@ -430,6 +430,9 @@ class Combat(Base):
     status = Column(String, default="active")  # active | ended
     finished_turns = Column(Integer, default=0)
     next_seq = Column(Integer, default=0)  # cola de tiradas: seq atómico por roll
+    current_combatant_id = Column(String, nullable=True)
+    round_number = Column(Integer, default=1)
+    manual_order = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -443,6 +446,12 @@ class CombatCombatant(Base):
     initiative = Column(Integer, nullable=True)  # 1-6; None = sin tirar
     roll_seq = Column(Integer, nullable=True)  # orden global de tirada
     pending_roll = Column(Integer, default=0)  # 1 = jugador debe tirar iniciativa
+    instance_name = Column(String, nullable=True)
+    current_pv_override = Column(Integer, nullable=True)
+    max_pv_override = Column(Integer, nullable=True)
+    current_pm_override = Column(Integer, nullable=True)
+    max_pm_override = Column(Integer, nullable=True)
+    sort_order = Column(Integer, default=0)
 
 
 class Quest(Base):

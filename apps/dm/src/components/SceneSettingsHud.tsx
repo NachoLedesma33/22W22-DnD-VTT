@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Scene } from '@/lib/api';
 import { api } from '@/lib/api';
-import { gridCellUnits } from '@/lib/sceneWorld';
+import { gridCellUnits, sceneMapScaleMax } from '@/lib/sceneWorld';
 import { ROOM_SKINS } from '@/lib/roomSkins';
 import HudPanel from './HudPanel';
 
@@ -94,7 +94,7 @@ export default function SceneSettingsHud({ scene, onUpdate, onClose }: SceneSett
           <input
             type="range"
             min={0.1}
-            max={isModel ? 1000 : 300}
+            max={sceneMapScaleMax(scene.background_path)}
             step={0.1}
             value={mapScale}
             onChange={(e) => {

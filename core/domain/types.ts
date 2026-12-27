@@ -270,6 +270,14 @@ export interface ImageMetadata {
   surfaceHeight?: number
   /** aspect (ancho/alto) de la imagen, cacheado al cargar la textura. */
   aspect?: number
+  /** Clima renderizado dentro de esta superficie, independiente del clima de escena. */
+  weather?: string
+  /** Iluminación local aplicada mientras esta superficie esté enfocada. */
+  lighting?: string
+  /** Máscara/niebla local persistente (reservada para formatos futuros). */
+  fogData?: string
+  /** Esta superficie es el foco activo de DM/jugadores. */
+  focused?: boolean
 }
 
 export interface TokenMetadata {

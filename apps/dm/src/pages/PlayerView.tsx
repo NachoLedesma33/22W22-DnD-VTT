@@ -18,9 +18,17 @@ import { Island, type IslandItem } from '@/components/ui/Island';
 import { AnimatePresence, motion } from 'motion/react';
 import ToastContainer from '@/components/ToastContainer';
 import { rollToToast, useToastQueue } from '@/lib/toastQueue';
-import { api, type Character, type DiceRollResponse, type SharedAudioTrack, type Spell } from '@/lib/api';
+import {
+  api,
+  type Character,
+  type DiceRollResponse,
+  type PendingInitiativeResponse,
+  type SharedAudioTrack,
+  type Spell,
+} from '@/lib/api';
 import { checkWallCollision, extractZonePolygons, extractPortals, crossZoneBorder, extractBlockingWallLines } from '@/lib/wall-collision';
 import { sceneWorldHeight, sceneWorldSize } from '@/lib/sceneWorld';
+import { mapSurfaceAt } from '@/lib/surfaceHeight';
 import { usePlayerSync, type Choice } from '@/lib/usePlayerSync';
 import { type CharPos } from '@/lib/playerVision';
 import { buildOccluders } from '@/lib/lightOcclusion';
@@ -168,13 +176,9 @@ export default function PlayerView() {
     setOpenPanels((prev) => (prev[id] ? { ...prev, [id]: false } : prev));
   }, []);
   const { toasts: toastQueue, push, pushMany, dismiss } = useToastQueue();
-  const [pendingRoll, setPendingRoll] = useState<{
-    combat_id: string;
-    campaign_id: string;
-    scene_id: string;
-    entity_type: string;
-    entity_id: string;
-  } | null>(null);
+  const [pendingRolls, setPendingRolls] = useState<
+    PendingInitiativeResponse['combatants']
+  >([]);
   const [rollingInit, setRollingInit] = useState(false);
   const [wasdTarget, setWasdTarget] = useState<{ x: number; z: number; rotation: number } | null>(null);
   const [draggingCharId, setDraggingCharId] = useState<string | null>(null);
@@ -242,10 +246,13 @@ export default function PlayerView() {
     const effect = { id: Date.now(), type: v.type as VfxType, from, to, startedAt: performance.now(), duration: dur };
     setVfx((prev) => [...prev, effect]);
     window.setTimeout(() => setVfx((prev) => prev.filter((e) => e.id !== effect.id)), dur + 400);
-  }, onCombatPending: (p) => {
-    if (!p) { setPendingRoll(null); return; }
+  }, onCombatPending: (pending, messageCharacterId) => {
     const charId = choiceRef.current?.kind === 'character' ? choiceRef.current.id : null;
-    if (charId && p.entity_id === charId) setPendingRoll(p);
+    if (charId && charId === messageCharacterId) {
+      setPendingRolls(
+        (pending ?? []).filter((item) => item.entity_id === charId)
+      );
+    }
   }, onAssetShared: () => {
     void loadAssets();
   }, onDiceRoll: (roll) => {
@@ -405,6 +412,10 @@ export default function PlayerView() {
   // poll HTTP; solo fallback lento si WS cae.
   const charChoiceId = choice?.kind === 'character' ? choice.id : null;
   useEffect(() => {
+    setPendingRolls([]);
+  }, [charChoiceId]);
+
+  useEffect(() => {
     if (charChoiceId == null || !data?.campaign_id || !data.scene_id) return;
     const campaignId = data.campaign_id;
     const sceneId = data.scene_id;
@@ -417,7 +428,7 @@ export default function PlayerView() {
         if (document.visibilityState !== 'hidden') {
           const p = await api.combat.getPendingRoll(campaignId, sceneId, charChoiceId);
           if (cancelled) return;
-          setPendingRoll(p);
+          setPendingRolls(p?.combatants ?? []);
           if (!wsOpen) nextDelay = p ? 1500 : 5000;
         }
       } catch {
@@ -433,15 +444,17 @@ export default function PlayerView() {
     };
   }, [charChoiceId, data?.campaign_id, data?.scene_id, wsOpen]);
 
-  const handleInitiativeRoll = useCallback(async () => {
-    if (choice?.kind !== 'character' || !pendingRoll) return;
+  const handleInitiativeRoll = useCallback(async (
+    pending: PendingInitiativeResponse['combatants'][number]
+  ) => {
+    if (choice?.kind !== 'character') return;
     const { results } = rollDice(6, 1);
     const value = results[0];
     setRollingInit(true);
     try {
-      await api.combat.initiativeRoll(pendingRoll.campaign_id, pendingRoll.combat_id, {
-        entity_type: 'character',
-        entity_id: choice.id,
+      await api.combat.initiativeRoll(pending.campaign_id, pending.combat_id, {
+        combatant_id: pending.combatant_id,
+        dice_type: 6,
         initiative: value,
       });
       push(
@@ -456,14 +469,15 @@ export default function PlayerView() {
           created_at: new Date().toISOString(),
         } as DiceRollResponse)
       );
-      setPendingRoll(null);
+      setPendingRolls((current) =>
+        current.filter((item) => item.combatant_id !== pending.combatant_id)
+      );
     } catch {
-      // Sin pending: el DM ya tiró por este personaje.
-      setPendingRoll(null);
+      // Keep the prompt until the next sync confirms whether the roll was saved.
     } finally {
       setRollingInit(false);
     }
-  }, [choice, pendingRoll, myChar, push]);
+  }, [choice, myChar, push]);
 
   // Keep refs in sync
   useEffect(() => { myCharRef.current = myChar; }, [myChar]);
@@ -767,11 +781,15 @@ export default function PlayerView() {
           const currentData = dataRef.current;
           const c = choiceRef.current;
           if (!currentData || c?.kind !== 'character' || !currentData.scene_id) return;
+          const sceneToken = currentData.characters.find(
+            (token) => token.id === mySceneCharIdRef.current && token.entity_id === c.id,
+          );
           // Prefer WS: 0 HTTP requests during movement. Fallback HTTP if WS not open.
           const sentByWs = wsOpen && sendWs({
             type: 'player_move',
             scene_id: currentData.scene_id,
             character_id: c.id,
+            scene_character_id: sceneToken?.id,
             x: target.x,
             z: target.z,
             rotation: target.rotation,
@@ -780,6 +798,7 @@ export default function PlayerView() {
           try {
             const res = await api.scenes.moveCharacter(currentData.campaign_id, currentData.scene_id, {
               character_id: c.id,
+              scene_character_id: sceneToken?.id,
               x: target.x,
               z: target.z,
               rotation: target.rotation,
@@ -810,9 +829,7 @@ export default function PlayerView() {
     const mScale = currentData.map_scale ?? 1;
     const { mapH, mapW } = sceneWorldSize(mScale, imageAspect);
 
-    const sc = currentData.characters.find(
-      (ch) => ch.type === 'character' && currentData.player_characters.some((p) => p.id === ch.entity_id && p.id === cur.id)
-    );
+    const sc = currentData.characters.find((ch) => ch.id === mySceneCharId);
     if (!sc) return;
 
     const normX = (x / mapW) + 0.5;
@@ -883,7 +900,7 @@ export default function PlayerView() {
     // Mantener el ritmo de giro original (PI/8 por tick de 90 ms) con el tick fino.
     const ROTATE_SPEED = (Math.PI / 8) * (MOVE_TICK_MS / 90);
     const keysPressed = keysPressedRef.current;
-    let moveTimer: number;
+    let moveTimer: number | undefined;
     let lastUiSyncAt = 0;
     const syncWasdUi = (target: { x: number; z: number; rotation: number }, force = false) => {
       const now = Date.now();
@@ -902,14 +919,12 @@ export default function PlayerView() {
       await moveSenderRef.current?.flush();
     };
 
-    const applyMovement = async () => {
+    const applyMovement = () => {
       const currentData = dataRef.current;
       const cur = choiceRef.current;
       if (!currentData || !cur || cur.kind !== 'character') return;
 
-      const sc = currentData.characters.find(
-        (ch) => ch.type === 'character' && currentData.player_characters.some((p) => p.id === ch.entity_id && p.id === cur.id)
-      );
+      const sc = currentData.characters.find((ch) => ch.id === mySceneCharIdRef.current);
       if (!sc) return;
 
       const prev = wasdTargetRef.current;
@@ -966,8 +981,10 @@ export default function PlayerView() {
         const mapScale = currentData.map_scale ?? 1;
         const { mapH, mapW } = sceneWorldSize(mapScale, imageAspect);
         const tokenRadius = 0.4;
-        x = Math.max(-mapW / 2 + tokenRadius, Math.min(mapW / 2 - tokenRadius, x));
-        z = Math.max(-mapH / 2 + tokenRadius, Math.min(mapH / 2 - tokenRadius, z));
+        if (!mapSurfaceAt(x, z, currentData.items ?? [])) {
+          x = Math.max(-mapW / 2 + tokenRadius, Math.min(mapW / 2 - tokenRadius, x));
+          z = Math.max(-mapH / 2 + tokenRadius, Math.min(mapH / 2 - tokenRadius, z));
+        }
 
         const normX = (x / mapW) + 0.5;
         const normZ = (z / mapH) + 0.5;
@@ -992,12 +1009,27 @@ export default function PlayerView() {
       }
     };
 
+    const scheduleMovement = () => {
+      if (moveTimer !== undefined) return;
+      moveTimer = window.setTimeout(() => {
+        moveTimer = undefined;
+        if (keysPressed.size === 0) return;
+        try {
+          applyMovement();
+        } finally {
+          scheduleMovement();
+        }
+      }, MOVE_TICK_MS);
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const key = e.key.toLowerCase();
       if (['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
         e.preventDefault();
+        const wasIdle = keysPressed.size === 0;
         keysPressed.add(key);
+        if (wasIdle) scheduleMovement();
       }
     };
 
@@ -1007,25 +1039,23 @@ export default function PlayerView() {
       // o por tener uno en vuelo. Sin esto el token se queda donde lo dejo el
       // ultimo tick que SI llego.
       if (keysPressed.size === 0) {
+        if (moveTimer !== undefined) {
+          window.clearTimeout(moveTimer);
+          moveTimer = undefined;
+        }
         const cur = wasdTargetRef.current;
         if (cur) syncWasdUi(cur, true);
         void flushMove();
       }
     };
 
-    const gameLoop = () => {
-      if (keysPressed.size > 0) applyMovement();
-      moveTimer = window.setTimeout(gameLoop, MOVE_TICK_MS);
-    };
-
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    moveTimer = window.setTimeout(gameLoop, MOVE_TICK_MS);
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      clearTimeout(moveTimer);
+      if (moveTimer !== undefined) window.clearTimeout(moveTimer);
     };
   }, [choice?.kind, choice?.kind === 'character' ? (choice as { kind: 'character'; id: string }).id : null, imageAspect]);
 
@@ -1410,22 +1440,37 @@ export default function PlayerView() {
             <span className="text-[11px] tabular-nums w-9 text-right text-[var(--text-primary)]">{moveSpeedMul.toFixed(1)}×</span>
           </div>
         )}
-        {pendingRoll && (
-          <div
-            className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--surface)]/95 border border-[var(--warning)]/40 shadow-lg"
-            data-testid="initiative-prompt"
-          >
-            <span className="text-[var(--warning)] text-sm">⚔️</span>
-            <span className="text-xs text-[var(--text-primary)]">{t('pv.rollInitiative', '¡Tirá iniciativa!')}</span>
-            <button
-              type="button"
-              onClick={handleInitiativeRoll}
-              disabled={rollingInit}
-              className="text-sm px-2.5 py-1 rounded bg-[var(--warning)] text-black font-semibold hover:bg-[var(--warning)]/80 disabled:opacity-40 transition-colors"
-              data-testid="initiative-roll-btn"
-            >
-              🎲 d6
-            </button>
+        {pendingRolls.length > 0 && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex max-w-[calc(100%-1.5rem)] flex-col gap-1.5">
+            {pendingRolls.map((pending) => (
+              <div
+                key={pending.combatant_id}
+                className="flex items-center gap-2 rounded-lg border border-[var(--warning)] bg-[var(--bg-surface)] px-3 py-2 shadow-lg"
+                data-testid="initiative-prompt"
+              >
+                <span className="text-sm text-[var(--warning)]" aria-hidden="true">⚔️</span>
+                <span className="text-xs text-[var(--text-primary)]">
+                  {pending.instance_name
+                    ? `${pending.instance_name}: `
+                    : ''}
+                  {t('pv.rollInitiative', '¡Tirá iniciativa!')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleInitiativeRoll(pending)}
+                  disabled={rollingInit}
+                  className="text-sm px-2.5 py-1 rounded bg-[var(--warning)] text-black font-semibold hover:brightness-110 disabled:opacity-40 transition-colors"
+                  data-testid="initiative-roll-btn"
+                  aria-label={
+                    pending.instance_name
+                      ? `Tirar iniciativa de ${pending.instance_name}`
+                      : t('pv.rollInitiative', '¡Tirá iniciativa!')
+                  }
+                >
+                  🎲 d6
+                </button>
+              </div>
+            ))}
           </div>
         )}
         {data.background_path ? (
