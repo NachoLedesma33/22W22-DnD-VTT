@@ -223,6 +223,8 @@ interface SceneRendererProps {
   /** false = POV silenciado: el audio del clima queda mudo (el 🔇 del jugador). */
   weatherAudioEnabled?: boolean;
   selectedTokenId?: string | null;
+  initiativeSelectionMode?: boolean;
+  initiativeSelectedTokenIds?: ReadonlySet<string>;
   // Camera follow intentionally removed: caused perf issues in player POV.
   selectedItemIds?: string[];
   readOnly?: boolean;
@@ -254,7 +256,10 @@ interface SceneRendererProps {
   portalZones?: ZoneGeometry[];
   onPortalSelect?: (snap: import('./ZonePortal').EdgeSnap) => void;
   onPortalMove?: (point: import('@core/domain/types').Point2D) => void;
-  onTokenClick?: (sceneCharId: string) => void;
+  onTokenClick?: (
+    sceneCharId: string,
+    modifiers?: { ctrlKey: boolean; metaKey: boolean }
+  ) => void;
   onItemClick?: (itemId: string) => void;
   onItemContextMenu?: (itemId: string, clientX: number, clientY: number) => void;
   onTokenDrop?: (sceneCharId: string, x: number, z: number) => void;
@@ -984,6 +989,7 @@ function DraggableToken({
   activeTurnLabel,
   isSelected,
   isMovable,
+  initiativeSelectionMode,
   sensed = false,
   onClick,
   onContextMenu,
@@ -998,6 +1004,7 @@ function DraggableToken({
   activeTurnLabel?: string;
   isSelected: boolean;
   isMovable: boolean;
+  initiativeSelectionMode: boolean;
   livePositions?: React.RefObject<Map<string, { x: number; z: number; rotation: number }>>;
   /**
    * Posiciones interpoladas a 60fps (`useVisualInterpolation`). Se aplican en
@@ -1019,7 +1026,10 @@ function DraggableToken({
   iceTint?: boolean;
   /** Detectado por un sentido especial pero no visible: se pinta como fantasma. */
   sensed?: boolean;
-  onClick?: (sceneCharId: string) => void;
+  onClick?: (
+    sceneCharId: string,
+    modifiers: { ctrlKey: boolean; metaKey: boolean }
+  ) => void;
   onContextMenu?: (sceneCharId: string, clientX: number, clientY: number) => void;
   onDoubleClick?: (sceneCharId: string, clientX: number, clientY: number) => void;
 }) {
@@ -1109,12 +1119,12 @@ function DraggableToken({
   const handlePointerDown = useCallback(
     (e: THREE.Event) => {
       (e as unknown as { stopPropagation?: () => void }).stopPropagation?.();
-      if (isMovable) {
+      const native = (e as unknown as { nativeEvent?: PointerEvent }).nativeEvent;
+      if (isMovable && !initiativeSelectionMode) {
         const canvas = document.querySelector('canvas') as (HTMLCanvasElement & {
           __startDrag?: DragStarter;
         }) | null;
         if (canvas?.__startDrag) {
-          const native = (e as unknown as { nativeEvent?: PointerEvent }).nativeEvent;
           canvas.__startDrag(
             entity.sceneCharId,
             native?.clientX,
@@ -1125,9 +1135,12 @@ function DraggableToken({
         }
       }
 
-      onClick?.(entity.sceneCharId);
+      onClick?.(entity.sceneCharId, {
+        ctrlKey: native?.ctrlKey ?? false,
+        metaKey: native?.metaKey ?? false,
+      });
     },
-    [entity, isMovable, onClick]
+    [entity, initiativeSelectionMode, isMovable, onClick]
   );
 
   const invisible = (entity.statuses ?? []).includes('invisible') || !entity.visible || sensed;
@@ -1633,6 +1646,8 @@ const SceneRendererImpl = function SceneRenderer({
   weatherIntensity = null,
   weatherAudioEnabled = true,
   selectedTokenId,
+  initiativeSelectionMode = false,
+  initiativeSelectedTokenIds,
   selectedItemIds = [],
   readOnly = false,
   showZones = false,
@@ -1900,10 +1915,13 @@ const SceneRendererImpl = function SceneRenderer({
     onTokenClick?.('');
   }, [onTokenClick]);
 
-  const handleTokenClickWrap = useCallback((id: string) => {
+  const handleTokenClickWrap = useCallback((
+    id: string,
+    modifiers: { ctrlKey: boolean; metaKey: boolean }
+  ) => {
     justSelectedRef.current = true;
     setTimeout(() => { justSelectedRef.current = false; }, 0);
-    onTokenClick?.(id);
+    onTokenClick?.(id, modifiers);
   }, [onTokenClick]);
 
   // Flash de pantalla + shake de cámara para trueno/onda sónica (CSS, ~150ms)
@@ -2139,8 +2157,12 @@ const SceneRendererImpl = function SceneRenderer({
                 ? { ...ch, y: (ch.y ?? 0) + tokenOffY + surfaceHeightAt(ch.x, ch.z, renderItems), brightness: Math.max(ch.brightness ?? 0, 0.45) }
                 : { ...ch, y: (ch.y ?? 0) + tokenOffY + surfaceHeightAt(ch.x, ch.z, renderItems) }
             }
-            isSelected={isMovable && selectedTokenId === ch.sceneCharId}
+            isSelected={
+              (isMovable && selectedTokenId === ch.sceneCharId) ||
+              !!initiativeSelectedTokenIds?.has(ch.sceneCharId)
+            }
             isMovable={isMovable}
+            initiativeSelectionMode={initiativeSelectionMode}
             sensed={!!sensedIds?.has(ch.sceneCharId)}
             onClick={onTokenClick ? handleTokenClickWrap : undefined}
             onContextMenu={isMovable ? onTokenContextMenu : undefined}

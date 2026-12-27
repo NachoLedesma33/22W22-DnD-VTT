@@ -239,6 +239,8 @@ export default function DmDashboard() {
   const [showMapMenu, setShowMapMenu] = useState(false);
   const [showDiceRoller, setShowDiceRoller] = useState(false);
   const [showInitiative, setShowInitiative] = useState(false);
+  const [initiativeMapSelectionMode, setInitiativeMapSelectionMode] = useState(false);
+  const [initiativeMapSelectedTokenIds, setInitiativeMapSelectedTokenIds] = useState<string[]>([]);
   const [activeInitiativeTurn, setActiveInitiativeTurn] = useState<{
     sceneId: string;
     entityType: string;
@@ -269,7 +271,14 @@ export default function DmDashboard() {
   );
   useEffect(() => {
     setActiveInitiativeTurn(null);
+    setInitiativeMapSelectionMode(false);
+    setInitiativeMapSelectedTokenIds([]);
   }, [activeScene?.id]);
+  useEffect(() => {
+    if (showInitiative) return;
+    setInitiativeMapSelectionMode(false);
+    setInitiativeMapSelectedTokenIds([]);
+  }, [showInitiative]);
   const [showQuests, setShowQuests] = useState(false);
   const [showHandouts, setShowHandouts] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
@@ -1883,7 +1892,19 @@ const startFogMode = useCallback(() => {
     })
   }, [activeScene, graphRef, handleItemsChange, mapAspect, push]);
 
-  const handleTokenClick = useCallback((tokenId: string) => {
+  const handleTokenClick = useCallback((
+    tokenId: string,
+    modifiers?: { ctrlKey: boolean; metaKey: boolean }
+  ) => {
+    if (initiativeMapSelectionMode) {
+      if (!tokenId || !(modifiers?.ctrlKey || modifiers?.metaKey)) return;
+      setInitiativeMapSelectedTokenIds((current) =>
+        current.includes(tokenId)
+          ? current.filter((id) => id !== tokenId)
+          : [...current, tokenId]
+      );
+      return;
+    }
     if (pendingVfx && tokenId && selectedTokenId && tokenId !== selectedTokenId) {
       const attacker = sceneCharsRef.current.find((s) => s.id === selectedTokenId);
       const target = sceneCharsRef.current.find((s) => s.id === tokenId);
@@ -1985,7 +2006,7 @@ const startFogMode = useCallback(() => {
     setDistanceFrom(null);
     setDistanceTo(null);
     setSelectedTokenId((prev) => prev === tokenId ? null : tokenId);
-  }, [distanceFrom, attachLightMode, handleAttachComplete, pendingVfx, selectedTokenId, activeScene, push, t]);
+  }, [distanceFrom, attachLightMode, handleAttachComplete, initiativeMapSelectionMode, pendingVfx, selectedTokenId, activeScene, push, t]);
 
   const getMoveSender = useCallback((sceneCharId: string) => {
     const wsMode = wsOpenRef.current ? 'ws' : 'http';
@@ -2828,6 +2849,33 @@ const startFogMode = useCallback(() => {
       }];
     });
   }, [characters, npcs, sceneChars]);
+
+  const initiativeSelectedTokenIdSet = useMemo(
+    () => new Set(initiativeMapSelectedTokenIds),
+    [initiativeMapSelectedTokenIds]
+  );
+  const initiativeMapSelectedCombatants = useMemo(() => {
+    const selectedIds = new Set(initiativeMapSelectedTokenIds);
+    const selectedCombatants: Array<{
+      entityId: string;
+      entityType: 'character' | 'npc';
+    }> = [];
+    for (const sceneChar of sceneChars) {
+      if (
+        !selectedIds.has(sceneChar.id) ||
+        hiddenPlayerIds.has(sceneChar.id)
+      ) {
+        continue;
+      }
+      if (sceneChar.entity_type === 'character' || sceneChar.entity_type === 'npc') {
+        selectedCombatants.push({
+          entityId: sceneChar.entity_id,
+          entityType: sceneChar.entity_type,
+        });
+      }
+    }
+    return selectedCombatants;
+  }, [hiddenPlayerIds, initiativeMapSelectedTokenIds, sceneChars]);
 
   const activeCombatantMarker =
     activeScene && activeInitiativeTurn?.sceneId === activeScene.id
@@ -4155,6 +4203,8 @@ const startFogMode = useCallback(() => {
                 backgroundUrl={staticUrl(activeScene.background_path)!}
                 focusedMapId={focusedMapId}
                 activeCombatant={activeCombatantMarker}
+                initiativeSelectionMode={initiativeMapSelectionMode}
+                initiativeSelectedTokenIds={initiativeSelectedTokenIdSet}
                 characters={sceneChars
                   .filter((sc) => !hiddenPlayerIds.has(sc.id))
                   .map((sc) => {
@@ -4541,8 +4591,12 @@ const startFogMode = useCallback(() => {
             <InitiativeTracker
               isOpen={showInitiative}
               combatants={initiativeCombatants}
+              mapSelectionMode={initiativeMapSelectionMode}
+              mapSelectedCombatants={initiativeMapSelectedCombatants}
               campaignId={campaignId}
               sceneId={activeScene.id}
+              onMapSelectionModeChange={setInitiativeMapSelectionMode}
+              onClearMapSelection={() => setInitiativeMapSelectedTokenIds([])}
               onUpdateHp={handleInitiativeHp}
               onUpdatePm={handleInitiativePm}
               onOpenSheet={handleInitiativeOpenSheet}

@@ -165,7 +165,7 @@ Plan y criterios: `PLAN_EDITOR_MARCOS_PERSONAJES_ROLEITO.md`.
 | Scene Renderer | Implemented | `components/SceneRenderer.tsx` |
 | Map Viewer | Implemented | `components/MapViewer.tsx` |
 | Character Sheet | Implemented | `components/CharacterSheet.tsx` |
-| Initiative Tracker | Implemented | `components/InitiativeTracker.tsx`: cantidades por ficha, duplicados con PV/PM independientes, d6 validado en API, desempate por orden de tirada, turno inicial por resultado, orden manual y marcador de turno activo en el tablero |
+| Initiative Tracker | Implemented | `components/InitiativeTracker.tsx`: selección múltiple de fichas con Ctrl/Cmd + clic en el mapa, tiradas grupales con un d6 independiente por combatiente, duplicados con PV/PM independientes, d6 validado en API, desempate por orden de tirada, turno inicial por resultado, orden manual y marcador de turno activo en el tablero |
 | Dice Roller | Implemented | `components/DiceRoller.tsx` |
 | Token Sprite | Implemented | `components/TokenSprite.tsx` |
 | Token Model | Implemented | `components/TokenModel.tsx` |

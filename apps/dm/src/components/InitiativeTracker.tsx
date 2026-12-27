@@ -14,11 +14,20 @@ interface CombatantSource {
   max_pm: number;
 }
 
+interface MapCombatantSelection {
+  entityId: string;
+  entityType: CombatantSource['type'];
+}
+
 interface InitiativeTrackerProps {
   isOpen: boolean;
   combatants: CombatantSource[];
+  mapSelectionMode: boolean;
+  mapSelectedCombatants: MapCombatantSelection[];
   campaignId: string;
   sceneId: string;
+  onMapSelectionModeChange: (enabled: boolean) => void;
+  onClearMapSelection: () => void;
   onUpdateHp: (type: CombatantSource['type'], id: string, current_pv: number) => Promise<void>;
   onUpdatePm: (type: CombatantSource['type'], id: string, current_pm: number) => Promise<void>;
   onOpenSheet: (type: CombatantSource['type'], id: string) => void;
@@ -31,8 +40,12 @@ const keyOf = (type: string, id: string) => `${type}:${id}`;
 export default function InitiativeTracker({
   isOpen,
   combatants,
+  mapSelectionMode,
+  mapSelectedCombatants,
   campaignId,
   sceneId,
+  onMapSelectionModeChange,
+  onClearMapSelection,
   onUpdateHp,
   onUpdatePm,
   onOpenSheet,
@@ -181,6 +194,36 @@ export default function InitiativeTracker({
       setBusy(false);
     }
   }, [combat, campaignId, selPool, quantityBySource]);
+
+  const handleAddMapSelection = useCallback(async () => {
+    if (!combat || mapSelectedCombatants.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.combat.addCombatants(
+        campaignId,
+        combat.id,
+        mapSelectedCombatants.map(({ entityId, entityType }) => ({
+          entity_type: entityType,
+          entity_id: entityId,
+          quantity: 1,
+        }))
+      );
+      setCombat(updated);
+      onMapSelectionModeChange(false);
+      onClearMapSelection();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudieron agregar las fichas del mapa');
+    } finally {
+      setBusy(false);
+    }
+  }, [
+    campaignId,
+    combat,
+    mapSelectedCombatants,
+    onClearMapSelection,
+    onMapSelectionModeChange,
+  ]);
 
   const handleRoll = useCallback(
     async (cc: CombatantResponse) => {
@@ -447,14 +490,73 @@ export default function InitiativeTracker({
               </div>
             </div>
 
+            <div className="space-y-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-2">
+              <button
+                type="button"
+                aria-pressed={mapSelectionMode}
+                onClick={() => onMapSelectionModeChange(!mapSelectionMode)}
+                disabled={busy}
+                className={`w-full rounded border px-2 py-1.5 text-[10px] font-semibold disabled:opacity-50 ${
+                  mapSelectionMode
+                    ? 'border-[var(--accent)] text-[var(--accent)]'
+                    : 'border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]'
+                }`}
+              >
+                {mapSelectionMode ? 'Terminar selección en mapa' : 'Seleccionar en mapa'}
+              </button>
+              {mapSelectionMode && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  data-testid="initiative-map-selection-hint"
+                  className="text-[10px] text-[var(--text-secondary)]"
+                >
+                  Ctrl/Cmd + clic en cada ficha para seleccionarla.
+                </p>
+              )}
+              {mapSelectedCombatants.length > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    data-testid="initiative-map-selection-count"
+                    className="text-[10px] text-[var(--text-primary)]"
+                  >
+                    {mapSelectedCombatants.length}{' '}
+                    {mapSelectedCombatants.length === 1 ? 'ficha' : 'fichas'} seleccionadas
+                  </span>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleAddMapSelection()}
+                      disabled={busy}
+                      className="rounded border border-[var(--accent)] px-2 py-1 text-[10px] text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
+                    >
+                      Agregar al combate
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClearMapSelection}
+                      disabled={busy}
+                      className="rounded border border-[var(--border-subtle)] px-2 py-1 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                    >
+                      Limpiar
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {selected.length > 0 && (
               <div className="grid grid-cols-2 gap-1">
                 <button
                   onClick={handleRollBatch}
                   disabled={busy}
+                  aria-label={`Tirada grupal d6 para ${selected.length} combatientes`}
+                  title="Un d6 independiente por combatiente"
                   className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2 py-1 text-[10px] text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
                 >
-                  Tirar d6 ({selected.length})
+                  Tirada grupal d6 ({selected.length})
                 </button>
                 <button
                   onClick={() => void removeSelected()}

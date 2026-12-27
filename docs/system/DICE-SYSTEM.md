@@ -381,6 +381,9 @@ DM:
 Cuando todos los combatientes tienen resultado, el turno inicial pasa al de
 mayor iniciativa. Los empates respetan el orden de llegada de las tiradas. El
 HUD permite seleccionar fichas y elegir cuántas instancias agregar de cada una.
+También permite activar la selección en el mapa con Ctrl/Cmd + clic y agregar
+varias fichas de forma discontinua. La tirada grupal asigna un d6 independiente
+a cada combatiente seleccionado; no suma los resultados.
 El DM ve el turno activo marcado sobre la ficha del tablero; el marcador aparece
 solo cuando todas las tiradas están resueltas y permanece visible al cerrar el
 HUD de iniciativa.
