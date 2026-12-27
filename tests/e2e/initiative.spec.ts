@@ -469,16 +469,16 @@ test.describe('Initiative Tracker', () => {
 
     const rows = page.getByTestId('combatant-row');
     await expect(rows).toHaveCount(5);
-    await expect(page.getByText('Aria (2)', { exact: true })).toBeVisible();
-    await expect(page.getByText('Aria (3)', { exact: true })).toBeVisible();
-    await expect(page.getByText('Borin (2)', { exact: true })).toBeVisible();
+    await expect(page.getByText('Aria-2', { exact: true })).toBeVisible();
+    await expect(page.getByText('Aria-3', { exact: true })).toBeVisible();
+    await expect(page.getByText('Borin-2', { exact: true })).toBeVisible();
 
     const patchResponse = page.waitForResponse(
       (response) =>
         response.url().includes('/combatants/') &&
         response.request().method() === 'PATCH',
     );
-    await page.getByRole('button', { name: 'Restar PV a Aria (2)' }).click();
+    await page.getByRole('button', { name: 'Restar PV a Aria-2' }).click();
     await patchResponse;
 
     const source = await request.get(
@@ -491,13 +491,13 @@ test.describe('Initiative Tracker', () => {
         response.url().endsWith('/order') &&
         response.request().method() === 'PUT',
     );
-    await page.getByRole('button', { name: 'Mover Aria (3) arriba' }).click();
+    await page.getByRole('button', { name: 'Mover Aria-3 arriba' }).click();
     await orderResponse;
-    await expect(rows.nth(2).getByText('Aria (3)', { exact: true })).toBeVisible();
+    await expect(rows.nth(2).getByText('Aria-3', { exact: true })).toBeVisible();
 
-    await page.getByRole('checkbox', { name: 'Seleccionar Aria (2)' }).check();
+    await page.getByRole('checkbox', { name: 'Seleccionar Aria-2' }).check();
     await page.getByRole('button', { name: 'Quitar (1)' }).click();
-    await expect(page.getByText('Aria (2)', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Aria-2', { exact: true })).toHaveCount(0);
     await expect(rows).toHaveCount(4);
   });
 
@@ -571,5 +571,89 @@ test.describe('Initiative Tracker', () => {
     await panel.getByRole('button', { name: 'Cerrar' }).click();
     await expect(panel).toHaveCount(0);
     await expect(marker).toBeVisible();
+  });
+
+  test('I13: el POV ve el turno activo remarcado y recibe el aviso "es tu turno"', async ({
+    page,
+    campaign,
+    request,
+    browser,
+  }) => {
+    const scene = await createScene(request, campaign.id, 'Escena Turno POV');
+    await uploadBackground(request, campaign.id, scene.id, {
+      name: 'map.png',
+      mimeType: 'image/png',
+      buffer: PNG_1PX,
+    });
+    await updateScene(request, campaign.id, scene.id, { status: 'active' });
+    const aria = await createCharacter(request, campaign.id, { name: 'Aria' });
+    const borin = await createCharacter(request, campaign.id, { name: 'Borin' });
+    const code = await generateInviteCode(request, campaign.id);
+
+    await openEmptyCombat(page, campaign.id, scene.id, request, aria, borin);
+    // Solo Aria pelea: cuando tire su iniciativa queda sola y en turno (determinista).
+    await page.getByRole('checkbox', { name: 'Agregar Aria' }).check();
+    await page.getByRole('button', { name: 'Agregar (1)' }).click();
+    await expect(page.getByTestId('combatant-row')).toHaveCount(1);
+
+    const playerContext = await browser.newContext();
+    const player = await playerContext.newPage();
+    await player.goto(`/campaigns/join/${code}`);
+    await player.getByRole('button', { name: /Aria/ }).click();
+    await expect(player.getByTestId('initiative-prompt')).toHaveCount(1, {
+      timeout: 10_000,
+    });
+    await rollInitiativeDice(player);
+    await expect(player.getByTestId('initiative-prompt')).toHaveCount(0);
+
+    // El POV marca la ficha en turno (mismo remarcado que el DM) y avisa al jugador.
+    await expect(player.getByTestId('active-turn-indicator')).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(player.getByTestId('pv-my-turn-banner')).toBeVisible();
+
+    await playerContext.close();
+  });
+
+  test('I14: el dado de una fila tira por todos los combatientes marcados', async ({
+    page,
+    campaign,
+    request,
+  }) => {
+    const scene = await createScene(request, campaign.id, 'Escena Dado Fila');
+    const aria = await createCharacter(request, campaign.id, { name: 'Aria' });
+    const borin = await createCharacter(request, campaign.id, { name: 'Borin' });
+
+    await openWithTwoCombatants(page, campaign.id, scene.id, request, aria, borin);
+
+    // Con ambos marcados, el dado de UNA sola fila tira la selección completa.
+    await page.getByRole('checkbox', { name: 'Seleccionar Aria' }).check();
+    await page.getByRole('checkbox', { name: 'Seleccionar Borin' }).check();
+
+    const rollResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/combatants') &&
+        response.request().method() === 'POST',
+    );
+    await page.getByTitle('Tirar d6').first().click();
+    const tray = page.getByTestId('dice-tray');
+    await expect(tray).toBeVisible({ timeout: 10_000 });
+    await expect(tray.getByText('d6 ×2')).toBeVisible();
+    await rollInitiativeDice(page);
+    const rolled = await rollResponse;
+    expect(rolled.status()).toBe(200);
+
+    const body = await rolled.json();
+    const roster = body.combatants.filter(
+      (combatant: { entity_id: string }) =>
+        combatant.entity_id === aria.id || combatant.entity_id === borin.id,
+    );
+    expect(roster).toHaveLength(2);
+    expect(roster.every(
+      (combatant: { initiative: number | null }) =>
+        combatant.initiative !== null &&
+        combatant.initiative >= 1 &&
+        combatant.initiative <= 6,
+    )).toBe(true);
   });
 });

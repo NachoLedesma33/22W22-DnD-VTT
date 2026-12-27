@@ -194,6 +194,12 @@ interface SceneRendererProps {
   backgroundUrl: string;
   characters: SceneEntity[];
   activeCombatant?: {
+    /**
+     * Token del mapa en turno. Es la clave real: dos copias de la misma ficha
+     * comparten `entityId` pero son tokens distintos. `null` = combatiente sin
+     * token vinculado (se cae al match por entidad).
+     */
+    sceneCharId: string | null;
     entityId: string;
     entityType: string;
     label: string;
@@ -780,6 +786,18 @@ function DragController({
       releaseDrag();
     };
 
+    // Red de seguridad: si el `pointerup` del canvas nunca llega (p. ej. el foco
+    // salta a DevTools al abrir/cerrar F12), los OrbitControls quedaban con
+    // `enabled = false` para siempre: se perdían zoom, pan, rotate y el foco de
+    // cámara (que depende de que `controls.update()` corra). Ante pérdida de
+    // foco del window o cancelación del pointer cerramos el drag y devolvemos el
+    // control. El `pointerup` de documento va en fase de burbuja para no pisar
+    // el drop del canvas, que corre antes por ser el target del evento.
+    const abortDrag = () => {
+      if (!dragState.current) return;
+      releaseDrag();
+    };
+
     const onDragOver = (e: DragEvent) => {
       const types = e.dataTransfer?.types ?? [];
       if (types.includes('roleito/token') || types.includes('roleito/asset')) {
@@ -832,12 +850,18 @@ function DragController({
     canvas.addEventListener('pointercancel', onPointerCancel);
     canvas.addEventListener('dragover', onDragOver);
     canvas.addEventListener('drop', onDrop);
+    window.addEventListener('blur', abortDrag);
+    document.addEventListener('pointerup', abortDrag);
+    document.addEventListener('pointercancel', abortDrag);
     return () => {
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('dragover', onDragOver);
       canvas.removeEventListener('drop', onDrop);
+      window.removeEventListener('blur', abortDrag);
+      document.removeEventListener('pointerup', abortDrag);
+      document.removeEventListener('pointercancel', abortDrag);
     };
   }, [gl, getGroundPoint, clampToBackground, onTokenDrop, onTokenDrag, onItemDrag, onItemDrop, onTokenPlace, onAssetDrop, controls, scene, gridSize, gridSnap, otherTokens]);
 
@@ -2169,8 +2193,10 @@ const SceneRendererImpl = function SceneRenderer({
             key={ch.sceneCharId}
             activeTurnLabel={
               activeCombatant &&
-              activeCombatant.entityId === ch.entityId &&
-              activeCombatant.entityType === ch.type
+              (activeCombatant.sceneCharId
+                ? activeCombatant.sceneCharId === ch.sceneCharId
+                : activeCombatant.entityId === ch.entityId &&
+                  activeCombatant.entityType === ch.type)
                 ? activeCombatant.label
                 : undefined
             }

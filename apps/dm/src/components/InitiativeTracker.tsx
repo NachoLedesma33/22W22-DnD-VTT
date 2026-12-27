@@ -17,6 +17,7 @@ interface CombatantSource {
 interface MapCombatantSelection {
   entityId: string;
   entityType: CombatantSource['type'];
+  sceneCharId: string;
 }
 
 interface PendingInitiativeDiceRoll {
@@ -87,22 +88,34 @@ export default function InitiativeTracker({
 
   const poolCandidates = combatants;
   const mapSelection = useMemo(() => {
-    const alreadyInCombat = new Set(
-      (combat?.combatants ?? []).map((combatant) =>
-        keyOf(combatant.entity_type, combatant.entity_id)
-      )
+    // Un combatiente puede estar atado a un token del mapa (copias de la misma
+    // ficha son tokens distintos) o ser una entrada "suelta" creada desde el pool
+    // (sin token). Se evita duplicar: por token ya vinculado, o —para entradas
+    // sin token— por entidad, para no repetir la misma ficha.
+    const linkedTokens = new Set(
+      (combat?.combatants ?? [])
+        .map((combatant) => combatant.scene_char_id)
+        .filter((id): id is string => Boolean(id))
+    );
+    const entityOnly = new Set(
+      (combat?.combatants ?? [])
+        .filter((combatant) => !combatant.scene_char_id)
+        .map((combatant) => keyOf(combatant.entity_type, combatant.entity_id))
     );
     const seen = new Set<string>();
     const fresh: MapCombatantSelection[] = [];
     let skipped = 0;
 
     for (const candidate of mapSelectedCombatants) {
-      const key = keyOf(candidate.entityType, candidate.entityId);
-      if (alreadyInCombat.has(key) || seen.has(key)) {
+      if (
+        linkedTokens.has(candidate.sceneCharId) ||
+        entityOnly.has(keyOf(candidate.entityType, candidate.entityId)) ||
+        seen.has(candidate.sceneCharId)
+      ) {
         skipped += 1;
         continue;
       }
-      seen.add(key);
+      seen.add(candidate.sceneCharId);
       fresh.push(candidate);
     }
 
@@ -231,9 +244,10 @@ export default function InitiativeTracker({
       const updated = await api.combat.addCombatants(
         campaignId,
         combat.id,
-        mapSelection.fresh.map(({ entityId, entityType }) => ({
+        mapSelection.fresh.map(({ entityId, entityType, sceneCharId }) => ({
           entity_type: entityType,
           entity_id: entityId,
+          scene_char_id: sceneCharId,
           quantity: 1,
         }))
       );
@@ -253,17 +267,6 @@ export default function InitiativeTracker({
     onMapSelectionModeChange,
   ]);
 
-  const handleRoll = useCallback((cc: CombatantResponse) => {
-    if (!combat) return;
-    const source = sources.get(keyOf(cc.entity_type, cc.entity_id));
-    setError(null);
-    setPendingDiceRoll({
-      combatantIds: [cc.id],
-      title: `Iniciativa de ${cc.instance_name ?? source?.name ?? 'combatiente'}`,
-      entityKey: `initiative:${combat.id}:${cc.id}`,
-    });
-  }, [combat, sources]);
-
   const handleRollBatch = useCallback(() => {
     if (!combat || selected.length === 0) return;
     setError(null);
@@ -273,6 +276,23 @@ export default function InitiativeTracker({
       entityKey: `initiative:${combat.id}:group`,
     });
   }, [combat, selected]);
+
+  // El dado de una fila tira por la selección completa si hay fichas marcadas
+  // (un d6 por combatiente); si no hay ninguna, tira solo esa ficha.
+  const handleRoll = useCallback((cc: CombatantResponse) => {
+    if (!combat) return;
+    if (selected.length > 0) {
+      handleRollBatch();
+      return;
+    }
+    const source = sources.get(keyOf(cc.entity_type, cc.entity_id));
+    setError(null);
+    setPendingDiceRoll({
+      combatantIds: [cc.id],
+      title: `Iniciativa de ${cc.instance_name ?? source?.name ?? 'combatiente'}`,
+      entityKey: `initiative:${combat.id}:${cc.id}`,
+    });
+  }, [combat, sources, selected, handleRollBatch]);
 
   const handleInitiativeDiceRoll = useCallback(async (
     results: number[]

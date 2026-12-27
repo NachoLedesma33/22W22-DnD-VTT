@@ -228,6 +228,48 @@ async def _broadcast_pending(
     })
 
 
+def _ready_turn_combatant(
+    combat: Combat, combatants: list[CombatCombatant]
+) -> Optional[CombatCombatant]:
+    """Combatiente en turno, o None si el combate no esta listo.
+
+    Mismo criterio que el tracker del DM: no hay turno visible hasta que TODOS
+    tiraron iniciativa. Evita que el POV remarque un token antes de tiempo.
+    """
+    if combat.status != "active" or not combatants:
+        return None
+    if any(c.initiative is None or c.pending_roll for c in combatants):
+        return None
+    return next(
+        (c for c in combatants if c.id == combat.current_combatant_id), None
+    )
+
+
+async def _broadcast_turn(
+    combat: Combat, combatants: list[CombatCombatant]
+) -> None:
+    """Empuja el turno actual a todos los POV.
+
+    El POV remarca el token en turno y avisa "es tu turno" cuando el combatiente
+    pertenece al personaje del jugador. `combatant: None` limpia el marcador
+    (combate terminado o aun sin tirar todas las iniciativas).
+    """
+    current = _ready_turn_combatant(combat, combatants)
+    await ws_manager.broadcast(combat.campaign_id, {
+        "type": "combat_turn",
+        "scene_id": combat.scene_id,
+        "combat_id": combat.id,
+        "status": combat.status,
+        "combatant": None if current is None else {
+            "combatant_id": current.id,
+            "entity_type": current.entity_type,
+            "entity_id": current.entity_id,
+            "scene_char_id": current.scene_char_id,
+            "instance_name": current.instance_name,
+        },
+    })
+
+
 @router.post(
     "/campaigns/{campaign_id}/scenes/{scene_id}/combat",
     response_model=CombatResponse,
@@ -263,6 +305,7 @@ async def start_combat(
     db.add(combat)
     await db.commit()
     await db.refresh(combat)
+    await _broadcast_turn(combat, [])
     return _to_response(combat, [])
 
 
@@ -351,7 +394,8 @@ async def add_combatants(
                 pending_roll=(
                     1 if item.entity_type == "character" and item.initiative is None else 0
                 ),
-                instance_name=f"{entity.name} ({len(instances) + 1})" if is_copy else None,
+                instance_name=f"{entity.name}-{len(instances) + 1}" if is_copy else None,
+                scene_char_id=item.scene_char_id,
                 current_pv_override=stats[0] if stats else None,
                 max_pv_override=stats[1] if stats else None,
                 current_pm_override=stats[2] if stats else None,
@@ -374,6 +418,7 @@ async def add_combatants(
     await db.commit()
     for character_id in affected_characters:
         await _broadcast_pending(db, combat, character_id)
+    await _broadcast_turn(combat, updated_combatants)
     return _to_response(combat, updated_combatants)
 
 
@@ -439,6 +484,7 @@ async def initiative_roll(
     await db.commit()
     combatants = await _combatants(db, combat_id, bool(combat.manual_order))
     await _broadcast_pending(db, combat, cc.entity_id)
+    await _broadcast_turn(combat, combatants)
     return _to_response(combat, combatants)
 
 
@@ -528,6 +574,7 @@ async def update_combatant(
     combatants = await _combatants(db, combat_id, bool(combat.manual_order))
     if combatant.entity_type == "character" and data.initiative is not None:
         await _broadcast_pending(db, combat, combatant.entity_id)
+    await _broadcast_turn(combat, combatants)
     return _to_response(combat, combatants)
 
 
@@ -565,6 +612,7 @@ async def update_combat_order(
 
     await db.commit()
     combatants = await _combatants(db, combat_id, bool(combat.manual_order))
+    await _broadcast_turn(combat, combatants)
     return _to_response(combat, combatants)
 
 
@@ -630,6 +678,7 @@ async def remove_combatants(
     await db.commit()
     for character_id in affected_characters:
         await _broadcast_pending(db, combat, character_id)
+    await _broadcast_turn(combat, updated)
     return _to_response(combat, updated)
 
 
@@ -664,6 +713,7 @@ async def next_turn(
     combat.finished_turns += 1
     await db.commit()
     combatants = await _combatants(db, combat_id, bool(combat.manual_order))
+    await _broadcast_turn(combat, combatants)
     return _to_response(combat, combatants)
 
 
@@ -694,4 +744,5 @@ async def end_combat(
     combatants = await _combatants(db, combat_id, bool(combat.manual_order))
     for character_id in affected_characters:
         await _broadcast_pending(db, combat, character_id)
+    await _broadcast_turn(combat, combatants)
     return _to_response(combat, combatants)

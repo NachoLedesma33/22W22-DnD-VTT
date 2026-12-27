@@ -31,6 +31,19 @@ export interface PlayerCharOption {
 /** A quién está mirando el jugador. `null` = todavía no eligió. */
 export type Choice = { kind: 'character'; id: string } | { kind: 'spectator' } | null;
 
+/** Turno actual del combate empujado por WS: quién tiene la iniciativa ahora. */
+export interface CombatTurnInfo {
+  sceneId: string;
+  status: string;
+  combatant: {
+    combatant_id: string;
+    entity_type: string;
+    entity_id: string;
+    scene_char_id: string | null;
+    instance_name: string | null;
+  } | null;
+}
+
 /** Lo que el DM puede cambiar entre snapshots, como lo ve el jugador. */
 export interface JoinData {
   campaign_id: string;
@@ -78,6 +91,8 @@ export interface UsePlayerSyncRefs {
   onAssetShared?: () => void;
   /** Tirada en vivo (de cualquier POV) empujada por WS, sin esperar el poll. */
   onDiceRoll?: (roll: import('@/lib/api').DiceRollResponse) => void;
+  /** Turno de iniciativa actual (WS). `combatant: null` = sin turno / combate cerrado. */
+  onCombatTurn?: (turn: CombatTurnInfo) => void;
 }
 
 export interface UsePlayerSyncResult {
@@ -117,17 +132,19 @@ export interface UsePlayerSyncResult {
  * barato el poll.
  */
 export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs): UsePlayerSyncResult {
-  const { sceneIdRef, choiceRef, wasdTargetRef, onMarker, onVfx, onCombatPending, onAssetShared, onDiceRoll } = refs;
+  const { sceneIdRef, choiceRef, wasdTargetRef, onMarker, onVfx, onCombatPending, onAssetShared, onDiceRoll, onCombatTurn } = refs;
   const onMarkerRef = useRef(onMarker);
   const onVfxRef = useRef(onVfx);
   const onCombatPendingRef = useRef(onCombatPending);
   const onAssetSharedRef = useRef(onAssetShared);
   const onDiceRollRef = useRef(onDiceRoll);
+  const onCombatTurnRef = useRef(onCombatTurn);
   onMarkerRef.current = onMarker;
   onVfxRef.current = onVfx;
   onCombatPendingRef.current = onCombatPending;
   onAssetSharedRef.current = onAssetShared;
   onDiceRollRef.current = onDiceRoll;
+  onCombatTurnRef.current = onCombatTurn;
 
   const [data, setData] = useState<JoinData | null>(null);
   const [myChar, setMyChar] = useState<Character | null>(null);
@@ -403,6 +420,8 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
             revision?: string;
             scene_id?: string;
             character_id?: string;
+            status?: string;
+            combatant?: CombatTurnInfo['combatant'];
             characters?: unknown[];
              x?: number;
              z?: number;
@@ -439,6 +458,13 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
                 : null,
               typeof msg.character_id === 'string' ? msg.character_id : null
             );
+          } else if (msg.type === 'combat_turn') {
+            setLive(true);
+            onCombatTurnRef.current?.({
+              sceneId: typeof msg.scene_id === 'string' ? msg.scene_id : '',
+              status: typeof msg.status === 'string' ? msg.status : 'active',
+              combatant: msg.combatant ?? null,
+            });
           } else if (msg.type === 'asset_shared') {
             setLive(true);
             onAssetSharedRef.current?.();

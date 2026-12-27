@@ -447,6 +447,10 @@ class CombatCombatant(Base):
     roll_seq = Column(Integer, nullable=True)  # orden global de tirada
     pending_roll = Column(Integer, default=0)  # 1 = jugador debe tirar iniciativa
     instance_name = Column(String, nullable=True)
+    # Token del mapa (SceneCharacter) que representa a este combatiente. Las copias
+    # de la misma ficha son tokens distintos, asi que este id los distingue en la
+    # pelea y ancla el marcador de turno al token exacto.
+    scene_char_id = Column(String, nullable=True)
     current_pv_override = Column(Integer, nullable=True)
     max_pv_override = Column(Integer, nullable=True)
     current_pm_override = Column(Integer, nullable=True)

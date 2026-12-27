@@ -102,6 +102,7 @@ MIGRATIONS = [
     ("combats", "manual_order", "ALTER TABLE combats ADD COLUMN manual_order INTEGER DEFAULT 0"),
     ("combat_combatants", "pending_roll", "ALTER TABLE combat_combatants ADD COLUMN pending_roll INTEGER DEFAULT 0"),
     ("combat_combatants", "instance_name", "ALTER TABLE combat_combatants ADD COLUMN instance_name TEXT"),
+    ("combat_combatants", "scene_char_id", "ALTER TABLE combat_combatants ADD COLUMN scene_char_id TEXT"),
     ("combat_combatants", "current_pv_override", "ALTER TABLE combat_combatants ADD COLUMN current_pv_override INTEGER"),
     ("combat_combatants", "max_pv_override", "ALTER TABLE combat_combatants ADD COLUMN max_pv_override INTEGER"),
     ("combat_combatants", "current_pm_override", "ALTER TABLE combat_combatants ADD COLUMN current_pm_override INTEGER"),

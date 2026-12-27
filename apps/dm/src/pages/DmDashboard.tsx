@@ -243,6 +243,7 @@ export default function DmDashboard() {
   const [initiativeMapSelectedTokenIds, setInitiativeMapSelectedTokenIds] = useState<string[]>([]);
   const [activeInitiativeTurn, setActiveInitiativeTurn] = useState<{
     sceneId: string;
+    sceneCharId: string | null;
     entityType: string;
     entityId: string;
     instanceName: string | null;
@@ -255,11 +256,13 @@ export default function DmDashboard() {
         }
         const next = {
           sceneId,
+          sceneCharId: combatant.scene_char_id,
           entityType: combatant.entity_type,
           entityId: combatant.entity_id,
           instanceName: combatant.instance_name,
         };
         return current?.sceneId === next.sceneId &&
+          current.sceneCharId === next.sceneCharId &&
           current.entityType === next.entityType &&
           current.entityId === next.entityId &&
           current.instanceName === next.instanceName
@@ -2865,6 +2868,7 @@ const startFogMode = useCallback(() => {
     const selectedCombatants: Array<{
       entityId: string;
       entityType: 'character' | 'npc';
+      sceneCharId: string;
     }> = [];
     for (const sceneChar of sceneChars) {
       if (
@@ -2877,6 +2881,7 @@ const startFogMode = useCallback(() => {
         selectedCombatants.push({
           entityId: sceneChar.entity_id,
           entityType: sceneChar.entity_type,
+          sceneCharId: sceneChar.id,
         });
       }
     }
@@ -2886,6 +2891,7 @@ const startFogMode = useCallback(() => {
   const activeCombatantMarker =
     activeScene && activeInitiativeTurn?.sceneId === activeScene.id
       ? {
+          sceneCharId: activeInitiativeTurn.sceneCharId,
           entityId: activeInitiativeTurn.entityId,
           entityType: activeInitiativeTurn.entityType,
           label:

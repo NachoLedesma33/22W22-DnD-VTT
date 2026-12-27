@@ -558,6 +558,9 @@ class CombatantIn(BaseModel):
     initiative: Optional[int] = Field(default=None, ge=1, le=6)
     quantity: int = Field(default=1, ge=1, le=20)
     combatant_id: Optional[str] = None
+    # Token del mapa que origina el combatiente. Las copias de una misma ficha son
+    # tokens distintos: este id permite agregarlas por separado y sin dedupe.
+    scene_char_id: Optional[str] = None
 
 
 class CombatantUpdate(BaseModel):
@@ -592,6 +595,7 @@ class CombatantResponse(BaseModel):
     roll_seq: Optional[int] = None
     pending_roll: int = 0
     instance_name: Optional[str] = None
+    scene_char_id: Optional[str] = None
     current_pv_override: Optional[int] = None
     max_pv_override: Optional[int] = None
     current_pm_override: Optional[int] = None

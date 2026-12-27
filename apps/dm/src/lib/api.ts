@@ -434,6 +434,7 @@ export interface CombatantResponse {
   roll_seq: number | null;
   pending_roll: number;
   instance_name: string | null;
+  scene_char_id: string | null;
   current_pv_override: number | null;
   max_pv_override: number | null;
   current_pm_override: number | null;
@@ -1339,6 +1340,7 @@ export const api = {
       initiative?: number | null;
       quantity?: number;
       combatant_id?: string;
+      scene_char_id?: string | null;
     }[]) =>
       request<CombatResponse>(`/campaigns/${campaignId}/combat/${combatId}/combatants`, {
         method: 'POST',

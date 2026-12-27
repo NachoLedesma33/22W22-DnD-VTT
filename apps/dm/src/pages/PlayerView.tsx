@@ -186,6 +186,14 @@ export default function PlayerView() {
   const [initiativeRollError, setInitiativeRollError] = useState<string | null>(null);
   const autoOpenedInitiativeIds = useRef(new Set<string>());
   const pendingRollsRef = useRef<PendingInitiativeResponse['combatants']>([]);
+  // Combatiente en turno (iniciativa). Lo empuja el WS y, como respaldo, un poll
+  // de `getActive`. `null` = combate sin turno visible o terminado.
+  const [activeTurnCombatant, setActiveTurnCombatant] = useState<{
+    sceneCharId: string | null;
+    entityId: string;
+    entityType: string;
+    instanceName: string | null;
+  } | null>(null);
   const initiativeRollTargetRef = useRef<
     PendingInitiativeResponse['combatants'][number] | null
   >(null);
@@ -304,6 +312,19 @@ export default function PlayerView() {
     }
   }, onAssetShared: () => {
     void loadAssets();
+  }, onCombatTurn: (turn) => {
+    // Turno empujado por el DM: remarca el token en su POV y avisa si es el suyo.
+    if (turn.sceneId !== sceneIdRef.current) return;
+    setActiveTurnCombatant(
+      turn.status === 'active' && turn.combatant
+        ? {
+            sceneCharId: turn.combatant.scene_char_id,
+            entityId: turn.combatant.entity_id,
+            entityType: turn.combatant.entity_type,
+            instanceName: turn.combatant.instance_name,
+          }
+        : null
+    );
   }, onDiceRoll: (roll) => {
     // Tirada de cualquier POV por WS: toast inmediato. El poll de respaldo
     // (30s con WS vivo) o la dedupe por id evitan duplicados.
@@ -502,6 +523,73 @@ export default function PlayerView() {
     setPendingInitiativeRolls,
     wsOpen,
   ]);
+
+  // Respaldo del turno: si el WS no empuja `combat_turn` (tunel sin WS o primera
+  // carga), el poll de `getActive` mantiene el marcador y el aviso al día. Mismo
+  // criterio de "listo" que el tracker del DM (todas las iniciativas tiradas).
+  useEffect(() => {
+    if (!data?.campaign_id || !data.scene_id) return;
+    const campaignId = data.campaign_id;
+    const sceneId = data.scene_id;
+    let cancelled = false;
+    let timer: number;
+
+    const pollTurn = async () => {
+      try {
+        const combat = await api.combat.getActive(campaignId, sceneId);
+        if (cancelled) return;
+        const ready =
+          !!combat &&
+          combat.status === 'active' &&
+          combat.combatants.length > 0 &&
+          combat.combatants.every(
+            (cb) => cb.initiative !== null && cb.pending_roll === 0
+          );
+        const current = ready && combat
+          ? combat.combatants.find((cb) => cb.id === combat.current_combatant_id) ?? null
+          : null;
+        setActiveTurnCombatant(
+          current
+            ? {
+                sceneCharId: current.scene_char_id,
+                entityId: current.entity_id,
+                entityType: current.entity_type,
+                instanceName: current.instance_name,
+              }
+            : null
+        );
+      } catch {
+        // best-effort
+      }
+      if (!cancelled) timer = window.setTimeout(pollTurn, wsOpen ? 5000 : 2500);
+    };
+
+    timer = window.setTimeout(pollTurn, 1200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [data?.campaign_id, data?.scene_id, wsOpen]);
+
+  // Marcador del token en turno (mismo remarcado que ve el DM) y aviso "es tu turno".
+  const activeTurnLabel = activeTurnCombatant
+    ? activeTurnCombatant.instanceName ??
+      data?.characters.find((c) => c.entity_id === activeTurnCombatant.entityId)?.name ??
+      myChar?.name ??
+      i18n.t('pv.unknownChar', 'Personaje')
+    : null;
+  const isMyTurn =
+    !!activeTurnCombatant &&
+    choice?.kind === 'character' &&
+    activeTurnCombatant.entityId === choice.id;
+  const povActiveCombatant = activeTurnCombatant
+    ? {
+        sceneCharId: activeTurnCombatant.sceneCharId,
+        entityId: activeTurnCombatant.entityId,
+        entityType: activeTurnCombatant.entityType,
+        label: activeTurnLabel ?? '',
+      }
+    : null;
 
   const handleInitiativeRoll = useCallback(async (
     pending: PendingInitiativeResponse['combatants'][number],
@@ -1562,6 +1650,24 @@ export default function PlayerView() {
             </p>
           </div>
         )}
+        {isMyTurn && (
+          <div
+            role="status"
+            aria-live="assertive"
+            className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 rounded-lg border-2 border-[var(--accent)] bg-[var(--bg-surface)] px-4 py-2.5 shadow-[0_10px_40px_rgba(0,0,0,0.8)] animate-pulse"
+            data-testid="pv-my-turn-banner"
+          >
+            <Target className="h-5 w-5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+            <div className="flex flex-col leading-tight">
+              <span className="text-sm font-semibold text-[var(--text-primary)]">
+                {t('pv.yourTurn', '¡Es tu turno!')}
+              </span>
+              <span className="text-[10px] text-[var(--text-secondary)]">
+                {t('pv.yourTurnHint', 'Te toca actuar en la iniciativa.')}
+              </span>
+            </div>
+          </div>
+        )}
         {data.background_path ? (
           <Suspense
             fallback={
@@ -1585,7 +1691,7 @@ export default function PlayerView() {
                 // respondan sin lag. La interpolación visual 60fps está en SceneRenderer.
                 if (isMyChar && wasdTarget) {
                   return {
-                    id: c.id, sceneCharId: c.id, name: c.name, type: c.type,
+                    id: c.id, sceneCharId: c.id, entityId: c.entity_id, name: c.name, type: c.type,
                     x: wasdTarget.x, y: c.y, z: wasdTarget.z,
                     visible: true, portraitUrl: staticUrl(c.portrait_path),
                     modelUrl: staticUrl(c.model_path), rotation: wasdTarget.rotation,
@@ -1598,7 +1704,7 @@ export default function PlayerView() {
                   };
                 }
                 return {
-                  id: c.id, sceneCharId: c.id, name: c.name, type: c.type,
+                  id: c.id, sceneCharId: c.id, entityId: c.entity_id, name: c.name, type: c.type,
                   x: c.x, y: c.y, z: c.z,
                   visible: true, portraitUrl: staticUrl(c.portrait_path),
                   modelUrl: staticUrl(c.model_path),
@@ -1611,6 +1717,7 @@ export default function PlayerView() {
                   statuses: c.statuses ?? [],
                 };
               })}
+              activeCombatant={povActiveCombatant}
               draggingId={draggingCharId}
               localTokenId={
                 choice?.kind === 'character'

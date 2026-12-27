@@ -726,7 +726,7 @@ async def test_combat_duplicate_instances_keep_independent_stats(client):
     assert len(combatants) == 3
     assert len({combatant["id"] for combatant in combatants}) == 3
     assert [combatant["instance_name"] for combatant in combatants] == [
-        None, "Gólem (2)", "Gólem (3)"
+        None, "Gólem-2", "Gólem-3"
     ]
 
     copy = combatants[1]
