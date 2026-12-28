@@ -37,6 +37,7 @@ import { packReveal, revealSignature } from '@/lib/revealMask';
 import { computeSensed, sensedIds as sensedIdSet, type SensedChar } from '@/lib/playerSense';
 import { loadExplored, saveExplored } from '@/lib/exploredMemory';
 import { getRoomSkin } from '@/lib/roomSkins';
+import { useNetworkQuality } from '@/lib/netQuality';
 import type { VisionConfig } from '@core/domain/types';
 import type { FogRegion } from '@/lib/fogMask';
 import type { LosJob } from '@/lib/losWorker';
@@ -337,16 +338,20 @@ export default function PlayerView() {
   // arrancar cuando React.lazy resuelve. El HTTP cache del preview
   // (max-age=3600 en estáticos públicos) hace que el GLTFLoader los reuse.
   // Las deps son las URLs (strings): una revisión del DM no re-dispara el fetch.
+  const slowNet = useNetworkQuality() === 'slow';
   const envSkinUrl = data ? getRoomSkin(data.room_skin).modelUrl : undefined;
   const envBgUrl = data ? staticUrl(data.background_path) : null;
   useEffect(() => {
     const urls = new Set<string>();
-    if (envSkinUrl) urls.add(envSkinUrl);
+    // En red lenta el room skin pesa decenas de MB: no se precalienta ni se
+    // renderiza; el mapa 2D + sprites alcanzan para jugar. Si la red mejora,
+    // slowNet pasa a false y el GLB pesado llega después (progresivo).
+    if (envSkinUrl && !slowNet) urls.add(envSkinUrl);
     if (envBgUrl && /\.(glb|gltf)(\?|#|$)/i.test(envBgUrl)) urls.add(envBgUrl);
     for (const url of urls) {
       void fetch(url, { priority: 'high' } as RequestInit).catch(() => {});
     }
-  }, [envSkinUrl, envBgUrl]);
+  }, [envSkinUrl, envBgUrl, slowNet]);
 
   // Mientras baja el chunk 3D, el fondo 2D (si la escena lo tiene) se muestra
   // como preview: el jugador ve el mapa real en vez de una pantalla negra, y
@@ -1737,7 +1742,7 @@ export default function PlayerView() {
                     id: c.id, sceneCharId: c.id, entityId: c.entity_id, name: c.name, type: c.type,
                     x: wasdTarget.x, y: c.y, z: wasdTarget.z,
                     visible: true, portraitUrl: staticUrl(c.portrait_path),
-                    modelUrl: staticUrl(c.model_path), rotation: wasdTarget.rotation,
+                    modelUrl: slowNet ? null : staticUrl(c.model_path), rotation: wasdTarget.rotation,
                     frameUrl: c.frame_url ?? null,
                     frameScale: c.frame_scale ?? 1,
                     tokenScale: c.token_scale ?? 1,
@@ -1750,7 +1755,7 @@ export default function PlayerView() {
                   id: c.id, sceneCharId: c.id, entityId: c.entity_id, name: c.name, type: c.type,
                   x: c.x, y: c.y, z: c.z,
                   visible: true, portraitUrl: staticUrl(c.portrait_path),
-                  modelUrl: staticUrl(c.model_path),
+                  modelUrl: slowNet ? null : staticUrl(c.model_path),
                   frameUrl: c.frame_url ?? null,
                   frameScale: c.frame_scale ?? 1,
                   rotation: c.rotation ?? 0,
@@ -1806,6 +1811,7 @@ export default function PlayerView() {
               }}
               modelYOffset={data.model_y_offset ?? 0}
               roomSkinId={data.room_skin ?? ''}
+              roomModel={!slowNet}
               onGroundContextMenu={(x, z) => {
                 if (!code) return;
                 api.campaigns.placeMarkerByInvite(code, { x, z, color: '#facc15', ttl_ms: 3000 }).catch(() => {});
