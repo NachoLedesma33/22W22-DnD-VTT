@@ -41,11 +41,23 @@ description: Carga un modelo 3D nuevo al catálogo de ambientes de fondo (room s
    },
    ```
 
-5. **Verificar** que `camera.far` en `SceneRenderer.tsx` cubra el tamaño (ya es 100000).
+5. **Comprimir el GLB antes de commitear** (obligatorio — los assets sin comprimir son el cuello de botella del POV remoto):
+   ```bash
+   # Texturas: resize a máx 4096px + webp q90 (los skyboxes 8K PNG pesan 20-35MB)
+   npx gltf-transform resize scene.glb /tmp/r.glb --width 4096 --height 2048
+   npx gltf-transform webp /tmp/r.glb scene.glb --quality 90
+   # Geometría: draco (el decoder ya está en /draco/ y useGLTF.setDecoderPath lo usa)
+   npx gltf-transform draco scene.glb /tmp/d.glb && mv /tmp/d.glb scene.glb
+   ```
+   Orden: resize → webp → draco (draco último, toca el resultado de los anteriores).
+   Resultado típico: 20-250MB → 0.5-38MB. Para `.gltf`+bin+textures externos el mismo flujo aplica sobre `scene.gltf`.
+   ⚠️ Draco es lossy (quantize de posiciones): en backgrounds/skyboxes es imperceptible; en interiores con geometría fina revisar visualmente.
 
-6. **Typecheck**: `npm run typecheck`.
+6. **Verificar** que `camera.far` en `SceneRenderer.tsx` cubra el tamaño (ya es 100000).
 
-7. **Probar**: cambiar ambiente en HUD de ajustes de escena; ajustar "Altura de los tokens" si el piso visual no coincide.
+7. **Typecheck**: `npm run typecheck`.
+
+8. **Probar**: cambiar ambiente en HUD de ajustes de escena; ajustar "Altura de los tokens" si el piso visual no coincide.
 
 ## Reglas
 - No tocar presets existentes (oggys, skybox-*).
