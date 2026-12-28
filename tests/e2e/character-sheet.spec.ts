@@ -461,7 +461,7 @@ test.describe('Character Sheet HUD', () => {
     const char = (await created.json()) as { id: string; name: string };
 
     await openSheet(page, campaign.id, scene.id, request, char);
-    await expect(page.locator('img[alt="marco"]')).toHaveAttribute('src', /\/api\/static\//);
+    await expect(page.locator('img[alt^="aur"]')).toHaveAttribute('src', /\/api\/static\//);
   });
 
   test('CS21: la ficha 2D lista y guarda marcos del catálogo', async ({ page, campaign, request }) => {
