@@ -246,8 +246,6 @@ interface SceneRendererProps {
   backgroundOffsetZ?: number;
   roomBackgroundSkin?: string;
   roomSkinId?: string;
-  /** false = no montar el GLB del room skin (red lenta); la cámara y el mapa 2D quedan igual. */
-  roomModel?: boolean;
   markers?: Array<{ id: number; x: number; z: number; color: string }>;
   vfx?: VfxEffect[];
   gridSize?: number;
@@ -1733,7 +1731,6 @@ const SceneRendererImpl = function SceneRenderer({
   zoneFogActive = false,
   roomBackgroundSkin: _roomBackgroundSkin = 'wood',
   roomSkinId = '',
-  roomModel = true,
   markers = [],
   vfx = [],
   onZoneFogSelect,
@@ -2023,7 +2020,7 @@ const SceneRendererImpl = function SceneRenderer({
           onTokenAreaSelect={onTokenAreaSelect}
           onMarqueeChange={setInitiativeMarquee}
         />
-        {skin.modelUrl && roomModel && (
+        {skin.modelUrl && (
           <Suspense fallback={null}>
             <RoomBackground
               modelUrl={skin.modelUrl}
