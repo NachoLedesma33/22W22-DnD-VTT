@@ -463,4 +463,28 @@ test.describe('Character Sheet HUD', () => {
     await openSheet(page, campaign.id, scene.id, request, char);
     await expect(page.locator('img[alt="marco"]')).toHaveAttribute('src', /\/api\/static\//);
   });
+
+  test('CS21: la ficha 2D lista y guarda marcos del catálogo', async ({ page, campaign, request }) => {
+    const scene = await createScene(request, campaign.id, 'Escena Catálogo de marcos');
+    const char = await createCharacter(request, campaign.id, { name: 'Lira' });
+
+    await openSheet(page, campaign.id, scene.id, request, char);
+
+    const frameSelect = page.getByLabel('Marco del token 2D');
+    await expect(frameSelect).toBeVisible();
+    await expect(frameSelect.locator('option[value="1"]')).toHaveCount(1);
+
+    const updatePromise = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/characters/${char.id}`) &&
+        res.request().method() === 'PUT' &&
+        res.status() === 200,
+      { timeout: 30_000 },
+    );
+    await frameSelect.selectOption('1');
+    await updatePromise;
+
+    const stored = await request.get(`${BACKEND_URL}/api/campaigns/${campaign.id}/characters/${char.id}`);
+    expect((await stored.json()).frame).toBe('1');
+  });
 });

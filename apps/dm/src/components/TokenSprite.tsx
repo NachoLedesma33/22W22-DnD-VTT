@@ -2,6 +2,7 @@ import { useRef, useMemo, useCallback } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Billboard, Text } from '@react-three/drei';
 import * as THREE from 'three';
+import { TOKEN_SPRITE_CENTER_Y } from '@/lib/tokenBounds';
 
 const TOKEN_COLORS: Record<string, string> = {
   character: '#4ade80',
@@ -69,7 +70,7 @@ export default function TokenSprite({
 
   useFrame(({ clock }) => {
     if (groupRef.current && !isDragging) {
-      groupRef.current.position.y = position[1] + 0.6 * tokenScale + Math.sin(clock.elapsedTime * 2 + position[0]) * 0.04 * tokenScale;
+      groupRef.current.position.y = position[1] + TOKEN_SPRITE_CENTER_Y * tokenScale + Math.sin(clock.elapsedTime * 2 + position[0]) * 0.04 * tokenScale;
     }
   });
 
@@ -90,18 +91,18 @@ export default function TokenSprite({
           onPointerOut={() => { document.body.style.cursor = 'auto'; }}
         >
           {texture ? (
-            <mesh position={[0, 0.6 * tokenScale, 0]}>
+            <mesh position={[0, TOKEN_SPRITE_CENTER_Y * tokenScale, 0]}>
               <circleGeometry args={[radius, 32]} />
               <meshStandardMaterial map={texture} emissiveMap={texture} emissive={new THREE.Color(petrified ? 0x4a4f57 : iceTint ? 0x66d9ff : 0xffffff)} emissiveIntensity={petrified ? 0.15 : iceTint ? 0.5 : 0.3} color={petrified ? '#9ca3af' : iceTint ? '#a8dcff' : '#ffffff'} transparent={invisible} opacity={invisible ? 0.25 : 1} depthWrite={!invisible} />
             </mesh>
           ) : (
-            <mesh position={[0, 0.6 * tokenScale, 0]}>
+            <mesh position={[0, TOKEN_SPRITE_CENTER_Y * tokenScale, 0]}>
               <circleGeometry args={[radius, 32]} />
               <meshStandardMaterial color={petrified ? '#9ca3af' : iceTint ? '#a8dcff' : color} emissive={petrified ? '#4a4f57' : iceTint ? '#55ccff' : color} emissiveIntensity={petrified ? 0.15 : iceTint ? 0.5 : 0.4} transparent={invisible} opacity={invisible ? 0.25 : 1} depthWrite={!invisible} />
             </mesh>
           )}
           {frameTexture && (
-            <mesh position={[0, 0.6 * tokenScale, 0.05]} renderOrder={10} scale={frameScale}>
+            <mesh position={[0, TOKEN_SPRITE_CENTER_Y * tokenScale, 0.05]} renderOrder={10} scale={frameScale}>
               <circleGeometry args={[radius + 0.15, 32]} />
               <meshBasicMaterial map={frameTexture} transparent depthWrite={false} depthTest={false} alphaTest={0.05} />
             </mesh>
@@ -109,7 +110,7 @@ export default function TokenSprite({
           {!texture && (
             <group userData={{ isVfx: true }}>
               <Text
-                position={[0, 0.6 * tokenScale, 0.01]}
+                position={[0, TOKEN_SPRITE_CENTER_Y * tokenScale, 0.01]}
                 fontSize={fontSize}
                 color="#000000"
                 anchorX="center"
@@ -135,7 +136,7 @@ export default function TokenSprite({
           </Text>
         </group>
         {isSelected && (
-          <mesh position={[0, 0.6 * tokenScale, -0.01]} userData={{ isVfx: true }}>
+          <mesh position={[0, TOKEN_SPRITE_CENTER_Y * tokenScale, -0.01]} userData={{ isVfx: true }}>
             <ringGeometry args={[radius + 0.02, radius + 0.08, 32]} />
             <meshBasicMaterial color="#60a5fa" />
           </mesh>

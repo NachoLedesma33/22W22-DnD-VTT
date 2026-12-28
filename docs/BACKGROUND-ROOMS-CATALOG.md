@@ -2,8 +2,7 @@
 
 > Plan vivo para convertir el cuarto virtual actual (Oggy's room) en un
 > **catálogo de rooms precargados** que el DM puede elegir al crear una
-> campaña o cambiar durante la partida. Por ahora solo existe Oggy's room;
-> este doc define los endpoints y el modelo para sumar más.
+> campaña o cambiar durante la partida.
 
 ## Objetivo
 
@@ -70,9 +69,17 @@ o campo `background_room_id` en `Scene` (nullable, default `oggys-room`).
 
 ## Estado actual
 
-- Solo Oggy's room disponible, hardcodeado en `RoomBackground.tsx`.
-- Offset recomendado Oggy: `{x:0, y:136, z:0}`.
-- El cuarto no captura clics (`raycast = () => {}`).
+- El catálogo vive en `apps/dm/src/lib/roomSkins.ts` y los modelos se sirven
+  desde `apps/dm/public/room/`.
+- Oggy's Room conserva escala base 40; el modelo se desplaza para centrar el
+  piso útil bajo el mapa, y el offset vertical deja el plano del mapa apenas
+  por encima de la plataforma. El ajuste dinámico solo agranda el modelo si el
+  tamaño del mapa lo requiere.
+- Los skyboxes se centran en el origen del mapa y sus mallas se renderizan
+  por ambas caras (`DoubleSide`) para que la orientación del GLB no los oculte;
+  el límite de zoom se ajusta al radio de la esfera para mantener la cámara
+  dentro del cielo.
+- Los fondos no capturan clics (`raycast = () => {}`).
 
 ## Próximos pasos
 

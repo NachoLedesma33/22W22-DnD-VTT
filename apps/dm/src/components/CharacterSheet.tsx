@@ -25,6 +25,7 @@ function portraitUrl(path: string | null): string | null {
 }
 
 type FrameAsset = { asset_id: string; name: string; url: string; type: string; category?: string };
+type FrameCatalogEntry = { id: string; name: string; url: string | null };
 
 function genId(): string {
   return crypto.randomUUID();
@@ -62,6 +63,8 @@ export default function CharacterSheet({
 
   const [catalog, setCatalog] = useState<CampaignAbility[]>([]);
   const [frameAssets, setFrameAssets] = useState<FrameAsset[]>([]);
+  const [frameCatalog, setFrameCatalog] = useState<FrameCatalogEntry[]>([]);
+  const [frameCatalogError, setFrameCatalogError] = useState<string | null>(null);
   const reloadCatalog = useCallback(async () => {
     try {
       setCatalog(await api.abilities.list(campaignId));
@@ -79,6 +82,26 @@ export default function CharacterSheet({
       .then((res) => setFrameAssets(res.assets.filter((asset) => asset.category === 'frames')))
       .catch(() => setFrameAssets([]));
   }, [campaignId]);
+
+  useEffect(() => {
+    if (entityType !== 'character' || entity.model_path) return;
+    let cancelled = false;
+    setFrameCatalogError(null);
+    fetch('/frames/catalog.json')
+      .then((res) => {
+        if (!res.ok) throw new Error(`Frame catalog request failed: ${res.status}`);
+        return res.json() as Promise<FrameCatalogEntry[]>;
+      })
+      .then((frames) => {
+        if (!cancelled) setFrameCatalog(frames);
+      })
+      .catch(() => {
+        if (!cancelled) setFrameCatalogError('No se pudo cargar el catálogo de marcos.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entity.model_path, entityType]);
 
   const handlePortraitUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -101,6 +124,7 @@ export default function CharacterSheet({
   const frameAsset = entity.frame === 'custom'
     ? frameAssets.find((asset) => asset.asset_id === frameCfg.assetId)
     : undefined;
+  const selectedCatalogFrame = frameCatalog.find((frame) => frame.id === entity.frame);
 
   const handleFrameChange = useCallback(async (frame: string) => {
     if (entityType !== 'character') return;
@@ -460,27 +484,45 @@ export default function CharacterSheet({
               </div>
             )}
           </button>
-          <div className="flex items-center gap-2">
-            <label className="text-[10px] text-[var(--text-secondary)] uppercase tracking-wide">Marco</label>
-            <select
-              className="flex-1 text-[11px] bg-[var(--bg-tertiary)] border border-[var(--bg-tertiary)] rounded px-2 py-1"
-              value={entity.frame ?? 'none'}
-              onChange={(e) => handleFrameChange(e.target.value)}
-            >
-              <option value="none">Sin marco</option>
-              <option value="gold">Oro</option>
-              <option value="silver">Plata</option>
-              <option value="iron">Hierro</option>
-              <option value="magical">Mágico</option>
-              {frameAsset && <option value="custom">{frameAsset.name}</option>}
-            </select>
-          </div>
-          {frameAsset && (
-            <div className="flex justify-center">
-              {frameAsset.type === 'video' ? (
-                <video src={frameAsset.url} aria-label="marco" autoPlay loop muted playsInline className="w-24 h-24 object-contain" />
-              ) : (
-                <img src={frameAsset.url} alt="marco" className="w-24 h-24 object-contain" />
+          {entityType === 'character' && !entity.model_path && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <label htmlFor={`token-frame-${entity.id}`} className="text-[10px] text-[var(--text-secondary)] uppercase tracking-wide">
+                  Marco del token 2D
+                </label>
+                <select
+                  id={`token-frame-${entity.id}`}
+                  className="flex-1 text-[11px] bg-[var(--bg-tertiary)] border border-[var(--bg-tertiary)] rounded px-2 py-1"
+                  value={entity.frame ?? 'none'}
+                  disabled={frameCatalog.length === 0}
+                  onChange={(e) => handleFrameChange(e.target.value)}
+                >
+                  {frameCatalog.length === 0 && (
+                    <option value={entity.frame ?? 'none'}>
+                      {frameCatalogError ? 'Catálogo no disponible' : 'Cargando catálogo…'}
+                    </option>
+                  )}
+                  {frameCatalog.map((frame) => (
+                    <option key={frame.id} value={frame.id}>{frame.name}</option>
+                  ))}
+                  {frameAsset && <option value="custom">{frameAsset.name}</option>}
+                </select>
+              </div>
+              {frameCatalogError && (
+                <p role="alert" className="text-[10px] text-[var(--danger)]">{frameCatalogError}</p>
+              )}
+              {frameAsset ? (
+                <div className="flex justify-center">
+                  {frameAsset.type === 'video' ? (
+                    <video src={frameAsset.url} aria-label="marco" autoPlay loop muted playsInline className="w-24 h-24 object-contain" />
+                  ) : (
+                    <img src={frameAsset.url} alt={frameAsset.name} className="w-24 h-24 object-contain" />
+                  )}
+                </div>
+              ) : selectedCatalogFrame?.url && entity.frame !== 'none' && (
+                <div className="flex justify-center">
+                  <img src={selectedCatalogFrame.url} alt={selectedCatalogFrame.name} className="w-24 h-24 object-contain" />
+                </div>
               )}
             </div>
           )}

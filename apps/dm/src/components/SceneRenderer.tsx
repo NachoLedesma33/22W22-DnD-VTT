@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import RoomBackground from './RoomBackground';
 import { VfxBurst, VFX_AREA_RADIUS, type VfxEffect } from './VfxBurst';
 import { getRoomSkin, roomBoundsForScene } from '@/lib/roomSkins';
-import { tokenModelHeights } from '@/lib/tokenBounds';
+import { TOKEN_SPRITE_CENTER_Y, tokenModelHeights } from '@/lib/tokenBounds';
 import { isFocusedMapSurface, imageMeta, imageWorldSize, mapSurfaceAt, surfaceHeightAt } from '@/lib/surfaceHeight';
 import { isNewMapFocus } from '@/lib/mapFocus';
 import {
@@ -1183,13 +1183,13 @@ function DraggableToken({
   const tokenScale = entity.tokenScale ?? 1;
   const topY = entity.modelUrl
     ? (modelH > 0 ? modelH * tokenScale * 1.06 : 1.15 * tokenScale)
-    : 1.3 * tokenScale;
+    : (TOKEN_SPRITE_CENTER_Y + 0.6) * tokenScale;
   // Bounds del cuerpo para marcas que abrazan la superficie: el modelo 3D usa el
   // cilindro proxy de su hitbox (0.38·scale); el orbe 2D es un billboard de
   // radio 0.4·scale centrado a 0.6·scale.
   const bounds = useMemo<TokenBounds>(() => entity.modelUrl
     ? { isModel: true, radius: 0.38 * tokenScale, centerY: topY * 0.5, headY: topY * 0.92, topY }
-    : { isModel: false, radius: 0.42 * tokenScale, centerY: 0.6 * tokenScale, headY: 1.02 * tokenScale, topY },
+    : { isModel: false, radius: 0.42 * tokenScale, centerY: TOKEN_SPRITE_CENTER_Y * tokenScale, headY: (TOKEN_SPRITE_CENTER_Y + 0.32) * tokenScale, topY },
   [entity.modelUrl, tokenScale, topY]);
 
   return (
@@ -2026,6 +2026,7 @@ const SceneRendererImpl = function SceneRenderer({
               modelUrl={skin.modelUrl}
               modelScale={skin.modelScale ?? 40}
               scaleBoost={skin.scaleBoost}
+              skybox={skin.skybox}
               floorOffset={skin.floorOffset ?? 0}
               offsetX={skin.offsetX ?? 0}
               offsetZ={skin.offsetZ ?? 0}

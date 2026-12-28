@@ -118,7 +118,7 @@ export default function SceneSettingsHud({ scene, onUpdate, onClose }: SceneSett
           <input
             type="range"
             min={-500}
-            max={500}
+            max={5000}
             step={1}
             value={modelYOffset}
             onChange={(e) => {

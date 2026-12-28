@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 
+export const TOKEN_SPRITE_CENTER_Y = 0.5;
+
 /**
  * Altura medida del modelo 3D de cada token (bbox del GLTF, en unidades de
  * modelo antes de tokenScale), por sceneCharId. La escribe TokenModel cuando
