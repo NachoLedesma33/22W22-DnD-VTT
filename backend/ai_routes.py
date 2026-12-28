@@ -55,11 +55,26 @@ def _load_settings() -> AISettingsUpdate:
 
 
 def _save_settings(settings: AISettingsUpdate) -> None:
+    """Guarda la config legacy SIN pisar lo que no es suyo.
+
+    El archivo mezcla dos mundos: los campos legacy (`provider`,
+    `remote_base_url`…) y el sistema de perfiles (`profiles`,
+    `default_profile`, `agents`, `billing`). Escribir solo el schema
+    borraba los perfiles enteros: el DM creaba un proveedor en el panel
+    nuevo, tocaba "Guardar" en ajustes avanzados y los perdia todos.
+    """
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(settings.model_dump(), indent=2), encoding="utf-8"
-    )
+    merged: dict = {}
+    if path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                merged = raw
+        except (json.JSONDecodeError, OSError):
+            merged = {}
+    merged.update(settings.model_dump())
+    path.write_text(json.dumps(merged, indent=2), encoding="utf-8")
 
 
 @router.get("/ai/config", response_model=AISettingsResponse)
@@ -391,19 +406,46 @@ async def test_ai(data: AITestRequest, _session: AuthSession = Depends(require_d
     La key sale del vault por el `key_ref` del perfil: el backend la usa y
     no la devuelve.
     """
-    from core.agents.profiles import all_profiles, build_provider_for_profile, profile_for_agent
+    from core.agents.profiles import (
+        ADAPTERS,
+        all_profiles,
+        build_provider_for_profile,
+        normalize_adapter,
+        profile_for_agent,
+    )
+    from infrastructure.ai import build_provider
 
     config = load_ai_config()
     profiles = all_profiles(config)
-    if data.profile:
-        profile = profiles.get(data.profile)
-        if not profile:
-            raise HTTPException(status_code=404, detail="Perfil no encontrado")
+    if data.adapter:
+        # Borrador sin guardar: la key viaja en la request y no se persiste.
+        adapter = normalize_adapter(data.adapter)
+        if adapter not in ADAPTERS:
+            raise HTTPException(status_code=422, detail=f"Adapter desconocido: {data.adapter}")
+        api_key = data.api_key
+        if not api_key and data.key_ref:
+            try:
+                from vault import get_api_key
+                api_key = get_api_key(data.key_ref)
+            except Exception:
+                api_key = None
+        provider = build_provider(
+            adapter,
+            base_url=data.base_url or None,
+            api_key=api_key,
+            key_ref=data.key_ref,
+        )
+        provider.default_model = data.model
+        model = data.model or config.get("model")
     else:
-        _, profile = profile_for_agent("", config)
-
-    provider = build_provider_for_profile(profile)
-    model = profile.get("model") or config.get("model")
+        if data.profile:
+            profile = profiles.get(data.profile)
+            if not profile:
+                raise HTTPException(status_code=404, detail="Perfil no encontrado")
+        else:
+            _, profile = profile_for_agent("", config)
+        provider = build_provider_for_profile(profile)
+        model = profile.get("model") or config.get("model")
     settings = _load_settings()
     start = time.perf_counter()
     try:

@@ -805,6 +805,13 @@ class AISettingsResponse(AISettingsUpdate):
 class AITestRequest(BaseModel):
     prompt: str = "Responde con OK si me estas leyendo."
     profile: Optional[str] = None
+    # Borrador sin guardar: probar la conexion ANTES de persistir nada.
+    # `api_key` viaja solo en esta request; nunca se guarda ni vuelve.
+    adapter: Optional[str] = None
+    base_url: Optional[str] = None
+    model: Optional[str] = None
+    key_ref: Optional[str] = None
+    api_key: Optional[str] = None
 
 
 class AIProfileCreate(BaseModel):

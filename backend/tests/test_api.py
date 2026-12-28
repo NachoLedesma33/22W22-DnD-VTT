@@ -3742,6 +3742,85 @@ async def test_el_crud_de_perfiles_nunca_devuelve_la_key(client, monkeypatch, tm
     assert all(p["id"] != "groq" for p in res.json()["profiles"])
 
 
+@pytest.mark.asyncio
+async def test_guardar_la_config_global_no_borra_los_perfiles(client, monkeypatch, tmp_path):
+    """El bug del panel duplicado: PUT /ai/config escribia solo los campos
+    legacy y eliminaba `profiles`/`agents`/`billing` del archivo — el DM
+    perdia todos sus proveedores al tocar "Guardar" en ajustes avanzados."""
+    from uuid import uuid4
+
+    cfg = tmp_path / "ai_config.json"
+    monkeypatch.setenv("ROLEITO_AI_CONFIG", str(cfg))
+    cfg.write_text(
+        json.dumps(
+            {
+                "profiles": {"openrouter": {"adapter": "openai_compatible", "base_url": "https://openrouter.ai/api/v1"}},
+                "default_profile": "openrouter",
+                "agents": {"lore": "openrouter"},
+                "billing": {"enabled": True},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    reg = (
+        await client.post(
+            "/api/auth/register", json={"name": f"DM Merge {uuid4().hex[:6]}", "pin": "1234"}
+        )
+    ).json()
+    headers = {"Authorization": f"Bearer {reg['token']}"}
+
+    res = await client.put(
+        "/api/ai/config",
+        json={"provider": "remote", "remote_base_url": "https://api.groq.com/openai/v1"},
+        headers=headers,
+    )
+    assert res.status_code == 200, res.text
+
+    raw = json.loads(cfg.read_text(encoding="utf-8"))
+    assert raw["provider"] == "remote"
+    assert raw["profiles"]["openrouter"]["base_url"] == "https://openrouter.ai/api/v1"
+    assert raw["default_profile"] == "openrouter"
+    assert raw["agents"] == {"lore": "openrouter"}
+    assert raw["billing"] == {"enabled": True}
+
+
+@pytest.mark.asyncio
+async def test_test_ai_con_borrador_no_guarda_nada(client, monkeypatch, tmp_path):
+    """Probar antes de guardar: el draft viaja en la request, la key no se
+    persiste y la config no cambia."""
+    from uuid import uuid4
+
+    cfg = tmp_path / "ai_config.json"
+    monkeypatch.setenv("ROLEITO_AI_CONFIG", str(cfg))
+    cfg.write_text(json.dumps({"provider": "mock"}), encoding="utf-8")
+    before = cfg.read_text(encoding="utf-8")
+
+    reg = (
+        await client.post(
+            "/api/auth/register", json={"name": f"DM Test {uuid4().hex[:6]}", "pin": "1234"}
+        )
+    ).json()
+    headers = {"Authorization": f"Bearer {reg['token']}"}
+
+    res = await client.post(
+        "/api/ai/test",
+        json={"adapter": "mock", "api_key": "sk-no-se-guarda"},
+        headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["ok"] is True
+
+    # Ni la config ni el vault cambiaron.
+    assert cfg.read_text(encoding="utf-8") == before
+
+    res = await client.post(
+        "/api/ai/test", json={"adapter": "no-existe"}, headers=headers
+    )
+    assert res.status_code == 422
+
+
 # ── M0: la monetizacion, con candado ────────────────────────────────
 
 

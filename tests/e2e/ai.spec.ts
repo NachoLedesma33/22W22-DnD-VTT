@@ -138,7 +138,7 @@ test.describe('AI Provider Layer', () => {
 
     // El connect a un puerto cerrado puede tardar hasta ~21s (timeout del OS
     // en Windows) antes de fallar — margen holgado para evitar flaky.
-    await expect(page.getByTestId('ai-test-result')).toContainText('Error', {
+    await expect(page.getByTestId('ai-test-result')).toContainText('No se pudo conectar', {
       timeout: 25_000,
     });
 
@@ -209,6 +209,50 @@ test.describe('AI Provider Layer', () => {
     const res = await request.get(`${API}/ai/profiles`, { headers: authHeaders });
     const body = await res.json();
     expect(body.profiles.some((p: { id: string }) => p.id === 'mi-perfil')).toBe(true);
+
+    // Limpieza: los perfiles persisten entre tests (PUT /ai/config ya no
+    // los pisa), así que el perfil de prueba se borra para no chocar en
+    // la próxima corrida.
+    const del = await request.delete(`${API}/ai/profiles/mi-perfil`, { headers: authHeaders });
+    expect(del.status()).toBe(200);
+  });
+
+  test('AI11: preset de proveedor llena el formulario y crea el perfil', async ({
+    page,
+    campaign,
+    request,
+    dmToken,
+    authHeaders,
+  }) => {
+    const scene = await createScene(request, campaign.id, 'Escena AI11');
+    await page.goto('/');
+    await page.evaluate((token) => {
+      sessionStorage.setItem('roleito:auth:token', token);
+    }, dmToken);
+    await page.goto(`/campaigns/${campaign.id}`);
+    await page.getByLabel('Escena activa').selectOption(scene.id);
+
+    // Si ya existe un perfil 'groq' (config real del DM), el preset lo
+    // edita en vez de crearlo: se borra antes para que el test sea estable.
+    await request.delete(`${API}/ai/profiles/groq`, { headers: authHeaders });
+
+    await page.getByTestId('ai-panel-button').click();
+    const panel = page.getByTestId('ai-settings-panel');
+
+    // Un clic en el preset deja el formulario listo: adapter, URL e id.
+    await panel.getByTestId('ai-preset-groq').click();
+    await expect(panel.getByTestId('ai-profile-url')).toHaveValue(
+      'https://api.groq.com/openai/v1',
+    );
+    await expect(panel.getByTestId('ai-profile-id')).toHaveValue('groq');
+
+    await panel.getByTestId('ai-profile-model').fill('llama-3.1-8b-instant');
+    await panel.getByTestId('ai-profile-save').click();
+    await expect(panel.getByTestId('ai-profile-groq')).toBeVisible();
+
+    // Limpieza: el perfil de prueba no queda en la config real.
+    const del = await request.delete(`${API}/ai/profiles/groq`, { headers: authHeaders });
+    expect(del.status()).toBe(200);
   });
 
   test('AI7: asistente con dictado por voz — sin micrófono no se rompe', async ({

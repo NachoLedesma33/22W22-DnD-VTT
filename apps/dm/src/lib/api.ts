@@ -1170,10 +1170,29 @@ export const api = {
     getConfig: () => request<AISettings>('/ai/config'),
     updateConfig: (data: Partial<AISettings>) =>
       request<AISettings>('/ai/config', { method: 'PUT', body: JSON.stringify(data) }),
-    test: (prompt?: string) =>
+    test: (
+      prompt?: string,
+      profile?: string,
+      draft?: {
+        adapter: string;
+        base_url?: string;
+        model?: string | null;
+        key_ref?: string;
+        /** Key sin guardar: viaja solo en esta request, nunca se persiste. */
+        api_key?: string;
+      },
+    ) =>
       request<AITestResult>('/ai/test', {
         method: 'POST',
-        body: JSON.stringify(prompt ? { prompt } : {}),
+        body: JSON.stringify({
+          ...(prompt ? { prompt } : {}),
+          ...(profile ? { profile } : {}),
+          ...(draft ? { adapter: draft.adapter } : {}),
+          ...(draft?.base_url ? { base_url: draft.base_url } : {}),
+          ...(draft?.model ? { model: draft.model } : {}),
+          ...(draft?.key_ref ? { key_ref: draft.key_ref } : {}),
+          ...(draft?.api_key ? { api_key: draft.api_key } : {}),
+        }),
       }),
     audit: (limit?: number) =>
       request<{ entries: AIAuditEntry[] }>(`/ai/audit?limit=${limit ?? 50}`),

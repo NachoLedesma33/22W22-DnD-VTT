@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import HudPanel from './HudPanel';
 import AIProfiles from './AIProfiles';
 import { api, AISettings, AIAuditEntry, AIUsage, AIBilling } from '@/lib/api';
+import { friendlyAIError, detectKeyProvider } from '@/lib/aiErrors';
 
 interface AISettingsPanelProps {
   onClose: () => void;
@@ -100,6 +101,10 @@ export default function AISettingsPanel({ onClose, campaignId }: AISettingsPanel
 
   const handleSaveKey = async () => {
     if (!apiKey.trim()) return;
+    if (/\s/.test(apiKey.trim())) {
+      setSaveError('La clave tiene espacios o saltos de línea — copiá solo la key, completa.');
+      return;
+    }
     try {
       await api.vault.store('remote', apiKey.trim());
       setVaultStatus({ ...vaultStatus, remote: true });
@@ -154,7 +159,7 @@ export default function AISettingsPanel({ onClose, campaignId }: AISettingsPanel
         ok: res.ok,
         text: res.ok
           ? `OK (${res.latency_ms}ms): ${res.response}`
-          : `Error: ${res.error}`,
+          : friendlyAIError(res.error ?? 'sin respuesta', PROVIDER_LABELS[settings.provider]),
         usage: res.usage,
       });
     } catch {
@@ -166,6 +171,24 @@ export default function AISettingsPanel({ onClose, campaignId }: AISettingsPanel
   return (
     <HudPanel title="IA" panelId="ai-settings" onClose={onClose} defaultX={Math.max(8, window.innerWidth - 380)} defaultY={120} defaultWidth={360}>
       <div className="space-y-3" data-testid="ai-settings-panel">
+        <AIProfiles />
+
+        <div className="pt-1 border-t border-[var(--bg-tertiary)]">
+          <p className="text-[10px] uppercase tracking-wide text-[var(--text-secondary)] mb-1">
+            Ajustes avanzados
+          </p>
+          <p className="text-[10px] text-[var(--text-secondary)] mb-2">
+            Config global de compatibilidad: solo la usan los agentes si no hay
+            ningún perfil configurado arriba. Con perfiles cargados, ignorala.
+          </p>
+          <p
+            className="text-[10px] text-amber-500/80 mb-2 rounded border border-amber-800/40 bg-amber-950/20 px-2 py-1"
+            data-testid="ai-advanced-warning"
+          >
+            Casi nunca hace falta tocar esto. Tu clave de API va en los perfiles
+            de arriba, no acá: si la pegás en este formulario puede terminar
+            llamando al proveedor equivocado.
+          </p>
         <div>
           <label className="block text-[10px] uppercase tracking-wide text-[var(--text-secondary)] mb-1">
             Proveedor
@@ -193,6 +216,7 @@ export default function AISettingsPanel({ onClose, campaignId }: AISettingsPanel
               type="text"
               value={settings.local_base_url}
               onChange={(e) => update({ local_base_url: e.target.value })}
+              autoComplete="off"
               className="w-full text-xs bg-[var(--bg-secondary)] border border-[var(--bg-tertiary)] rounded px-2 py-1.5 text-[var(--text-primary)]"
               placeholder="http://localhost:11434"
             />
@@ -208,6 +232,7 @@ export default function AISettingsPanel({ onClose, campaignId }: AISettingsPanel
               type="text"
               value={settings.remote_base_url}
               onChange={(e) => update({ remote_base_url: e.target.value })}
+              autoComplete="off"
               className="w-full text-xs bg-[var(--bg-secondary)] border border-[var(--bg-tertiary)] rounded px-2 py-1.5 text-[var(--text-primary)]"
               placeholder="https://api.groq.com/openai/v1"
             />
@@ -234,6 +259,9 @@ export default function AISettingsPanel({ onClose, campaignId }: AISettingsPanel
                     type="password"
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
+                    autoComplete="new-password"
+                    data-1p-ignore
+                    data-lpignore="true"
                     className="flex-1 text-xs bg-[var(--bg-tertiary)] border border-[var(--bg-tertiary)] rounded px-2 py-1 text-[var(--text-primary)]"
                     placeholder="••••••••"
                     data-testid="api-key-input"
@@ -252,6 +280,9 @@ export default function AISettingsPanel({ onClose, campaignId }: AISettingsPanel
                     type="password"
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
+                    autoComplete="new-password"
+                    data-1p-ignore
+                    data-lpignore="true"
                     className="flex-1 text-xs bg-[var(--bg-tertiary)] border border-[var(--bg-tertiary)] rounded px-2 py-1 text-[var(--text-primary)]"
                     placeholder="sk-..."
                     data-testid="api-key-input"
@@ -265,6 +296,12 @@ export default function AISettingsPanel({ onClose, campaignId }: AISettingsPanel
                     {keySaved ? 'Guardada' : 'Guardar'}
                   </button>
                 </div>
+              )}
+              {detectKeyProvider(apiKey) && (
+                <p className="text-[10px] text-amber-500/90 mt-1.5" data-testid="ai-legacy-key-hint">
+                  Esta clave parece de {detectKeyProvider(apiKey)}. Las claves van en los
+                  perfiles de arriba — acá puede terminar llamando al proveedor equivocado.
+                </p>
               )}
             </div>
           </div>
@@ -301,6 +338,7 @@ export default function AISettingsPanel({ onClose, campaignId }: AISettingsPanel
               type="text"
               value={settings.model ?? ''}
               onChange={(e) => update({ model: e.target.value || null })}
+              autoComplete="off"
               className="w-full text-xs mt-1 bg-[var(--bg-secondary)] border border-[var(--bg-tertiary)] rounded px-2 py-1.5 text-[var(--text-primary)]"
               placeholder="o escribí un modelo manualmente"
             />
@@ -380,9 +418,6 @@ export default function AISettingsPanel({ onClose, campaignId }: AISettingsPanel
             )}
           </div>
         )}
-
-        <div className="pt-1 border-t border-[var(--bg-tertiary)]">
-          <AIProfiles />
         </div>
 
         <div className="pt-1 border-t border-[var(--bg-tertiary)]" data-testid="ai-billing">
