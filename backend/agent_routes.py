@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from database import get_session
-from models import Campaign, Session, Character, NPC, Location, Event, Quest, Scene
+from models import Campaign, Session, Character, NPC, Location, Event, Quest, Scene, DMNotebook
 from core.agents.session_processor import SessionProcessor
 from core.agents.lore_agent import LoreAgent
 from core.agents.narrator import NarratorAgent
@@ -199,6 +199,16 @@ async def query_lore(
         ).order_by(Event.id.desc()).limit(20)
     )).scalars().all()
 
+    # Cuadernos del DM que el DM marco como contexto para la IA (opt-in,
+    # default OFF). Contenido recortado por cuaderno: el presupuesto total lo
+    # maneja build_context, esto evita que una nota gigante se coma todo.
+    notebooks = (await db.execute(
+        select(DMNotebook).where(
+            DMNotebook.campaign_id == campaign_id,
+            DMNotebook.ai_context == 1,
+        ).order_by(DMNotebook.pinned.desc(), DMNotebook.updated_at.desc()).limit(10)
+    )).scalars().all()
+
     provider = get_provider_for_agent("lore")
     agent = LoreAgent(provider)
 
@@ -223,6 +233,10 @@ async def query_lore(
         characters=[character_for_prompt(c) for c in chars],
         npcs=[character_for_prompt(n) for n in npcs],
         locations=[{"name": l.name, "description": l.description} for l in locs],
+        notebooks=[
+            {"title": n.title, "content": (n.content or "")[:1500]}
+            for n in notebooks
+        ],
         events=[{"type": e.type, "description": e.description, "status": e.status} for e in events],
     )
 

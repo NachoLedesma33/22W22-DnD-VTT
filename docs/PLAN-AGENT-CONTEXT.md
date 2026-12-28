@@ -29,8 +29,8 @@ Heredadas de `core/agents/context_manager.py` y `docs/system/AGENTS.md`:
 | `Character`/`NPC` name+desc | ✅ | ✅ | — | ✅ | — | — | — |
 | `Location` name+desc | — | ✅ | — | ✅ | — | — | — |
 | `Quest` title+status | — | ✅ | — | ✅ | — | — | — |
-| `Scene.notes` | — | — | — | — | ⚠️ manual (DM copia) | — | — |
-| `DMNotebook` | — | — | — | — | — | — | — |
+| `Scene.notes` | — | — | — | — | ✅ `scene_id` en `/agents/scene` | — | — |
+| `DMNotebook` | — | ✅ opt-in `ai_context` | — | — | — | — | — |
 | `Handout` | — | — | — | — | — | — | — |
 | `player_notes` / `Player.notes` | ❌ excluido a propósito | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `Campaign.description` | ✅ | ✅ | ✅ | — | — | — | — |
@@ -46,34 +46,23 @@ Heredadas de `core/agents/context_manager.py` y `docs/system/AGENTS.md`:
   `WorldStateEngine`), fail-closed sin status, y las queries de eventos
   filtran en DB. Tests: `test_agents.py` (+2 casos).
 
-### Fase 1 — `Scene.notes` → Scene Agent (bajo riesgo)
+### Fase 1 — `Scene.notes` → Scene Agent (bajo riesgo) — HECHO
 
-Hoy el DM escribe la descripción a mano en AgentPanel. Propuesta:
+`POST /agents/scene` acepta `scene_id` opcional; el backend arma el contexto
+con `Scene.name` + `description` + `notes` (scopeado por `campaign_id`, 404
+si es de otra campaña) y el texto libre del body queda como "Pedido del DM".
+AgentPanel suma un selector de escena. `SceneAgent` ya envolvía en `<datos>`.
 
-- `POST /agents/scene` acepta `scene_id` opcional; si viene, el backend
-  lee `Scene.notes` + `Scene.name` y los usa como `scene_description`
-  cuando el body no la trae (o la antepone como contexto).
-- El texto de `Scene.notes` va por `wrap_data()` (ya lo hace el agente).
-- Sin migración: es un campo existente.
+### Fase 2 — `DMNotebook` → contexto opt-in del DM — HECHO
 
-**Verificación**: pytest del endpoint + e2e manual en AgentPanel.
-
-### Fase 2 — `DMNotebook` → contexto opt-in del DM (riesgo medio)
-
-El notebook es texto libre del DM (misma clase de riesgo que las notas de
-sesión, ya mitigado con `<datos>`). Conexión propuesta:
-
-- Flag por notebook: `DMNotebook.ai_context: bool = false` (default OFF —
-  el DM decide qué cuadernos son "lore para la IA" y cuáles son scratch).
-- En `query_lore`, si el DM marca notebooks, se agregan como sección
-  `DM Notebook` dentro de `build_context` (nueva sección, mismo budget).
-- Alternativa más simple si se prefiere cero schema: el DM pega el contenido
-  en el campo de pregunta — pero eso no escala.
-- **No** exponer al POV ni a tools de jugadores: el notebook sigue siendo
-  `require_dm` en lectura y escritura.
-
-**Verificación**: pytest (flag off → no aparece; flag on → aparece dentro
-de `<datos>`); revisar que `player_notes` siga fuera.
+- `DMNotebook.ai_context` (default 0/OFF) + migración en `database.py`.
+- Sección `DM Notebooks` en `build_context` (mismo budget); el contenido de
+  cada cuaderno se recorta a 1500 chars en la ruta (máx. 10 cuadernos).
+- Llega al Lore Agent por los dos caminos: `POST /agents/lore` y el
+  orchestrator (`_campaign_data` → `_lore_inquiry`).
+- UI: toggle Bot en `DMNotebookHud` (icono verde = compartida).
+- Verificación: `test_lore_recibe_solo_los_notebooks_opt_in` (flag off → no
+  aparece; flag on → aparece dentro de `<datos>`; apagar el flag la saca).
 
 ### Fase 3 — Cobertura de entidades (bajo riesgo, incremental)
 

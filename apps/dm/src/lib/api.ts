@@ -386,6 +386,8 @@ export interface DMNotebook {
   content: string;
   category: string;
   pinned: number;
+  /** 1 = el contenido entra al contexto del Lore Agent (opt-in del DM). */
+  ai_context: number;
   created_at: string;
   updated_at: string;
 }
@@ -1154,7 +1156,7 @@ export const api = {
       request<DMNotebook>(`/campaigns/${campaignId}/notebooks/${id}`),
     create: (campaignId: string, data: { title: string; content?: string; category?: string }) =>
       request<DMNotebook>(`/campaigns/${campaignId}/notebooks`, { method: 'POST', body: JSON.stringify(data) }),
-    update: (campaignId: string, id: string, data: { title?: string; content?: string; category?: string; pinned?: number }) =>
+    update: (campaignId: string, id: string, data: { title?: string; content?: string; category?: string; pinned?: number; ai_context?: number }) =>
       request<DMNotebook>(`/campaigns/${campaignId}/notebooks/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (campaignId: string, id: string) =>
       request<{ status: string; id: string }>(`/campaigns/${campaignId}/notebooks/${id}`, { method: 'DELETE' }),

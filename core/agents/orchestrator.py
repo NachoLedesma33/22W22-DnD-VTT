@@ -66,7 +66,7 @@ class OrchestratorAgent:
             return {}
 
         from sqlalchemy import select
-        from backend.models import Campaign, Character, Event, Location, NPC, Quest
+        from backend.models import Campaign, Character, DMNotebook, Event, Location, NPC, Quest
 
         campaign = (await self.db.execute(
             select(Campaign).where(Campaign.id == campaign_id)
@@ -91,6 +91,12 @@ class OrchestratorAgent:
         )).scalars().all()
         quests = (await self.db.execute(
             select(Quest).where(Quest.campaign_id == campaign_id)
+        )).scalars().all()
+        notebooks = (await self.db.execute(
+            select(DMNotebook).where(
+                DMNotebook.campaign_id == campaign_id,
+                DMNotebook.ai_context == 1,
+            ).order_by(DMNotebook.pinned.desc(), DMNotebook.updated_at.desc()).limit(10)
         )).scalars().all()
 
         loc_name = {loc.id: loc.name for loc in locs}
@@ -117,6 +123,10 @@ class OrchestratorAgent:
             ],
             "locations": [{"name": l.name, "description": l.description} for l in locs],
             "quests": [{"title": q.title, "status": q.status} for q in quests],
+            "notebooks": [
+                {"title": n.title, "content": (n.content or "")[:1500]}
+                for n in notebooks
+            ],
             "events": [{"type": e.type, "description": e.description, "status": e.status} for e in events],
         }
 
@@ -278,6 +288,7 @@ class OrchestratorAgent:
             characters=data.get("characters"),
             npcs=data.get("npcs"),
             locations=data.get("locations"),
+            notebooks=data.get("notebooks"),
             events=data.get("events"),
         )
         result.agent_results["lore"] = {

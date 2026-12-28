@@ -39,6 +39,7 @@ async def create_notebook(
         title=data.title,
         content=data.content,
         category=data.category,
+        ai_context=data.ai_context,
     )
     db.add(notebook)
     await db.commit()

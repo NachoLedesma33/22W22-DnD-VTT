@@ -3446,6 +3446,82 @@ async def test_scene_agent_recibe_las_notas_de_la_escena(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_lore_recibe_solo_los_notebooks_opt_in(client, monkeypatch):
+    """DMNotebook.ai_context es opt-in: con el flag en 0 el contenido NO entra
+    al prompt del Lore Agent; con 1 entra como seccion 'DM Notebooks' dentro
+    del wrap_data."""
+    from uuid import uuid4
+
+    from infrastructure.ai.mock import MockProvider
+    import agent_routes
+
+    class SpyProvider(MockProvider):
+        def __init__(self):
+            self.prompts: list[str] = []
+
+        async def complete(self, messages, **kwargs):
+            self.prompts.append("\n".join(m.text for m in messages))
+            return await super().complete(messages, **kwargs)
+
+    spy = SpyProvider()
+    monkeypatch.setattr(agent_routes, "get_provider_for_agent", lambda *_args: spy)
+
+    reg = await client.post(
+        "/api/auth/register", json={"name": f"DM NB {uuid4().hex[:6]}", "pin": "1234"}
+    )
+    headers = {"Authorization": f"Bearer {reg.json()['token']}"}
+
+    camp = (await client.post("/api/campaigns", json={"name": "Camp NB"})).json()
+
+    privado = (
+        await client.post(
+            f"/api/campaigns/{camp['id']}/notebooks",
+            headers=headers,
+            json={"title": "Scratch", "content": "NOTA_PRIVADA_SECRETA"},
+        )
+    ).json()
+    compartido = (
+        await client.post(
+            f"/api/campaigns/{camp['id']}/notebooks",
+            headers=headers,
+            json={"title": "Lore canon", "content": "NOTA_COMPARTIDA_LORE", "ai_context": 1},
+        )
+    ).json()
+
+    res = await client.post(
+        f"/api/campaigns/{camp['id']}/agents/lore",
+        headers=headers,
+        json={"question": "¿Qué sabes del reino?"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "success"
+    prompt = spy.prompts[-1]
+    assert "NOTA_COMPARTIDA_LORE" in prompt
+    assert "NOTA_PRIVADA_SECRETA" not in prompt
+    # El contenido del cuaderno va como dato, no como instruccion.
+    assert "<datos>" in prompt and "</datos>" in prompt
+
+    # Apagar el flag saca la nota del contexto.
+    await client.put(
+        f"/api/campaigns/{camp['id']}/notebooks/{compartido['id']}",
+        headers=headers,
+        json={"ai_context": 0},
+    )
+    res = await client.post(
+        f"/api/campaigns/{camp['id']}/agents/lore",
+        headers=headers,
+        json={"question": "¿Qué sabes del reino?"},
+    )
+    assert res.json()["status"] == "success"
+    assert "NOTA_COMPARTIDA_LORE" not in spy.prompts[-1]
+    assert "NOTA_PRIVADA_SECRETA" not in spy.prompts[-1]
+
+    # El flag sobrevive en el GET (el DM lo ve en la lista).
+    got = (await client.get(f"/api/campaigns/{camp['id']}/notebooks/{privado['id']}")).json()
+    assert got["ai_context"] == 0
+
+
+@pytest.mark.asyncio
 async def test_recap_del_agente_queda_guardado_en_la_sesion(client, monkeypatch):
     """El recap del agente se guarda: antes solo vivia en el navegador.
 

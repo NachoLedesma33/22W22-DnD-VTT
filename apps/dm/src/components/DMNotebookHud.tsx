@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  Bot,
   Map as MapIcon,
   MapPin,
   NotebookPen,
@@ -139,6 +140,11 @@ export default function DMNotebookHud({ campaignId, onClose }: DMNotebookHudProp
     setShowVersions(false);
   }, []);
 
+  const handleAiContext = useCallback(async (id: string, ai_context: number) => {
+    const updated = await api.notebooks.update(campaignId, id, { ai_context: ai_context ? 0 : 1 });
+    setNotebooks((prev) => prev.map((n) => (n.id === id ? updated : n)));
+  }, [campaignId]);
+
   const handleCategoryChange = useCallback(async (id: string, category: string) => {
     const updated = await api.notebooks.update(campaignId, id, { category });
     setNotebooks((prev) => prev.map((n) => (n.id === id ? updated : n)));
@@ -252,6 +258,13 @@ export default function DMNotebookHud({ campaignId, onClose }: DMNotebookHudProp
                   <MapPin className="h-3.5 w-3.5" />
                 )}
               </button>
+              <button
+                onClick={() => handleAiContext(selected.id, selected.ai_context)}
+                className={`text-xs ${selected.ai_context ? 'text-emerald-400' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
+                title={selected.ai_context ? 'La IA usa esta nota como contexto. Click para sacar.' : 'La IA no ve esta nota. Click para compartirla como contexto.'}
+              >
+                <Bot className="h-3.5 w-3.5" />
+              </button>
               <VoiceInputButton onResult={handleDictation} disabled={!editing} />
               <button
                 onClick={() => handleDelete(selected.id)}
@@ -347,6 +360,7 @@ export default function DMNotebookHud({ campaignId, onClose }: DMNotebookHudProp
                   <CategoryGlyph category={n.category} />
                   <span className="text-xs font-medium truncate flex-1 flex items-center gap-1">
                     {n.pinned && <Pin className="h-3 w-3 shrink-0 text-amber-400" />}
+                    {n.ai_context ? <Bot className="h-3 w-3 shrink-0 text-emerald-400" /> : null}
                     {n.title}
                   </span>
                   <span className="text-[10px] text-[var(--text-secondary)] shrink-0">

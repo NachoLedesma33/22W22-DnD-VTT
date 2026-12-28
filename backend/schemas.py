@@ -748,6 +748,7 @@ class DMNotebookCreate(BaseModel):
     title: str
     content: str = ""
     category: str = "notes"
+    ai_context: int = 0
 
 
 class DMNotebookUpdate(BaseModel):
@@ -755,6 +756,7 @@ class DMNotebookUpdate(BaseModel):
     content: Optional[str] = None
     category: Optional[str] = None
     pinned: Optional[int] = None
+    ai_context: Optional[int] = None
 
 
 class DMNotebookResponse(BaseModel):
@@ -764,6 +766,7 @@ class DMNotebookResponse(BaseModel):
     content: str
     category: str
     pinned: int
+    ai_context: int
     created_at: datetime
     updated_at: datetime
 

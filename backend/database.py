@@ -117,6 +117,7 @@ MIGRATIONS = [
     ("scenes", "remember_explored", "ALTER TABLE scenes ADD COLUMN remember_explored INTEGER DEFAULT 0"),
     ("sessions", "ai_recap_json", "ALTER TABLE sessions ADD COLUMN ai_recap_json TEXT DEFAULT '{}'"),
     ("contact_messages", "consent_version", "ALTER TABLE contact_messages ADD COLUMN consent_version TEXT DEFAULT '2026-11-27'"),
+    ("dm_notebooks", "ai_context", "ALTER TABLE dm_notebooks ADD COLUMN ai_context INTEGER DEFAULT 0"),
 ]
 
 # Indices idempotentes para hot-paths (polling/WS/revision).

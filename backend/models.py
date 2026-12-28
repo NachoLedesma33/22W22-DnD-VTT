@@ -387,6 +387,9 @@ class DMNotebook(Base):
     content = Column(Text, default="")
     category = Column(String, default="notes")
     pinned = Column(Integer, default=0)
+    # Opt-in del DM: 1 = el contenido entra al contexto del Lore Agent.
+    # Default 0: el cuaderno es scratch privado hasta que el DM lo marque.
+    ai_context = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

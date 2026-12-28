@@ -102,6 +102,7 @@ def build_context(
     characters: list[dict[str, str]] | None = None,
     npcs: list[dict[str, str]] | None = None,
     locations: list[dict[str, str]] | None = None,
+    notebooks: list[dict[str, str]] | None = None,
     events: list[dict[str, Any]] | None = None,
     profile: ContextProfile | None = None,
 ) -> BuiltContext:
@@ -129,6 +130,12 @@ def build_context(
     if locations:
         head_parts.append(_section("Locations", [
             f"{l.get('name', '?')}: {l.get('description', 'no description')}" for l in locations
+        ]))
+    # Cuadernos del DM que el DM marco como contexto para la IA (opt-in).
+    # Texto libre -> va dentro del wrap_data del caller, como todo dato.
+    if notebooks:
+        head_parts.append(_section("DM Notebooks", [
+            f"{n.get('title', '?')}: {n.get('content', '')}" for n in notebooks
         ]))
     head = "\n\n".join(p for p in head_parts if p)
 
