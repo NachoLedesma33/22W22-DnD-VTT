@@ -78,11 +78,12 @@ test.describe('Login nombre + PIN', () => {
     await expect(page.getByTestId('login-submit')).toBeVisible();
   });
 
-  test('L4: el video de marca entra en loop desde la pantalla de login', async ({ page }) => {
+  test('L4: el video de marca espera quieto en el login (sin autoplay)', async ({ page }) => {
     await page.goto('/login');
     const video = page.locator('main video').first();
-    await expect(video).toHaveAttribute('autoplay', '');
-    await expect(video).toHaveAttribute('loop', '');
+    // Quieto en el primer frame: no arranca solo, recien lo hace al entrar.
+    await expect(video).not.toHaveAttribute('autoplay', '');
     await expect(video).toHaveJSProperty('muted', true);
+    await expect(video).toHaveJSProperty('paused', true);
   });
 });

@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import AudioSettingsMenu from '@/components/AudioSettingsMenu';
 import i18n from '@/lib/i18n';
-import { BookOpen, CalendarDays, Dices, Flame, Flashlight, FolderOpen, Target, Volume2, VolumeX, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, RotateCcw, RotateCw, Printer, Download, Activity, Package, Sparkles, Image as ImageIcon, StickyNote, ChevronDown, Users } from 'lucide-react';
+import { BookOpen, CalendarDays, Dices, Flame, Flashlight, FolderOpen, Target, Volume2, VolumeX, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, RotateCcw, RotateCw, Printer, Download, Activity, Package, Sparkles, Image as ImageIcon, StickyNote } from 'lucide-react';
 const SceneRenderer = lazy(() => import('@/components/SceneRenderer'));
 import AssetTray from '@/components/AssetTray';
 import { InitiativeDiceTray } from '@/components/DiceRoller';
@@ -265,7 +265,6 @@ export default function PlayerView() {
   const [vfx, setVfx] = useState<Array<{ id: number; type: VfxType; from: [number, number, number]; to: [number, number, number]; startedAt: number; duration: number }>>([]);
   const localVfxEchoRef = useRef<Map<string, number>>(new Map());
   const [vfxMenuOpen, setVfxMenuOpen] = useState(false);
-  const [onSceneMinimized, setOnSceneMinimized] = useState(false);
   const [pendingVfx, setPendingVfx] = useState<VfxType | null>(null);
   const [assetRefreshKey, setAssetRefreshKey] = useState(0);
   const handleAspectChange = useCallback((a: number) => {
@@ -1846,46 +1845,24 @@ export default function PlayerView() {
 
 
 
-        {data.characters.length > 0 && (onSceneMinimized ? (
-          <button
-            type="button"
-            onClick={() => setOnSceneMinimized(false)}
-            aria-label={t('pv.showOnScene', 'Mostrar personajes en escena')}
-            data-testid="on-scene-list-reopen"
-            className="absolute bottom-4 right-4 z-10 flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 py-1.5 text-[10px] text-white shadow-lg max-sm:bottom-auto max-sm:top-16 max-sm:right-2"
+        {/*
+          El POV no muestra "En escena": listar los nombres filtraría a quien el DM
+          escondió dentro de la niebla de guerra y arruinaría el factor sorpresa. Los
+          datos igual viajan en el snapshot; este nodo invisible queda solo como
+          observable del e2e de sincronización (mismo criterio que `perception-mask`).
+        */}
+        {data.characters.length > 0 && (
+          <div
+            className="hidden"
+            aria-hidden="true"
+            data-testid="pv-scene-characters"
+            data-count={data.characters.length}
           >
-            <Users className="h-3.5 w-3.5 text-[var(--accent)]" />
-            {t('dm.onScene', 'En escena ({{n}})', { n: data.characters.length })}
-          </button>
-        ) : (
-          <div className="absolute bottom-4 right-4 z-10 bg-surface border border-subtle rounded-lg p-2 max-sm:bottom-auto max-sm:top-16 max-sm:right-2 max-sm:max-w-[140px]" data-testid="on-scene-list">
-            <div className="flex items-center gap-1.5">
-              <p className="text-[10px] text-white px-1 flex-1">{t('dm.onScene', 'En escena ({{n}})', { n: data.characters.length })}</p>
-              <button
-                type="button"
-                onClick={() => setOnSceneMinimized(true)}
-                aria-label={t('pv.minimizeOnScene', 'Minimizar lista de personajes')}
-                data-testid="on-scene-list-minimize"
-                className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-white"
-              >
-                <ChevronDown className="h-3 w-3" />
-              </button>
-            </div>
-            <div className="space-y-0.5">
-              {data.characters.map((c) => (
-                <div key={c.id} className="flex items-center gap-1.5 px-1.5 py-0.5 text-xs text-[var(--text-primary)]">
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{
-                      backgroundColor: c.type === 'character' ? 'var(--success)' : 'var(--warning)',
-                    }}
-                  />
-                  <span>{c.name}</span>
-                </div>
-              ))}
-            </div>
+            {data.characters.map((c) => (
+              <span key={c.id}>{c.name}</span>
+            ))}
           </div>
-        ))}
+        )}
 
         {vfxAllowed && vfxMenuOpen && (
           <div className="absolute top-4 right-4 z-10 w-64 bg-surface border border-subtle rounded-lg shadow-lg" data-testid="pv-vfx-menu">

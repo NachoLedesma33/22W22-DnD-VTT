@@ -1,0 +1,45 @@
+<h2>Concepto: Mapas de Bolsillo (Sub-Escenas)</h2>
+<p class="subtitle">¿Cómo interactuamos con estos assets-mapa?</p>
+
+<div class="options">
+  <div class="option" data-choice="integrated" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>Integración Total</h3>
+      <p>El asset-mapa amplía el terreno. Los jugadores pueden caminar del mapa base al asset sin interrupciones, pero el asset tiene su propia elevación y reglas (clima/niebla local).</p>
+    </div>
+  </div>
+  <div class="option" data-choice="isolated" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>Navegación por Salto</h3>
+      <p>El asset actúa como una sub-escena. Para entrar, el DM o el jugador debe "entrar" formalmente. Ideal para barcos o dimensiones paralelas que no tocan el mapa base físicamente.</p>
+    </div>
+  </div>
+</div>
+
+<div class="mockup">
+  <div class="mockup-header">Preview: Dashboard con Asset-Mapa</div>
+  <div class="mockup-body">
+    <div style="background: #1a1a2e; height: 300px; position: relative; border-radius: 8px; overflow: hidden; border: 2px dashed #444;">
+      <!-- Mapa Base -->
+      <div style="position: absolute; bottom: 20px; left: 20px; width: 100px; height: 100px; background: #2d4059; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #eee; font-size: 10px;">Mapa Base</div>
+
+      <!-- Asset Mapa -->
+      <div style="position: absolute; top: 50px; right: 50px; width: 180px; height: 120px; background: #0078d7; border: 2px solid #fff; box-shadow: 0 10px 20px rgba(0,0,0,0.5); display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; transform: perspective(500px) rotateX(20deg);">
+        <div style="font-weight: bold;">Asset en modo 'mapa'</div>
+        <div style="font-size: 10px; opacity: 0.8;">(Niebla y Clima Propios)</div>
+
+        <!-- Token sobre el mapa -->
+        <div style="margin-top: 10px; width: 30px; height: 30px; background: #facc15; border-radius: 50%; border: 2px solid #000; display: flex; align-items: center; justify-content: center; color: #000; font-weight: bold; font-size: 12px;">T</div>
+      </div>
+
+      <!-- Herramientas -->
+      <div style="position: absolute; left: 10px; top: 10px; display: flex; flex-direction: column; gap: 5px;">
+        <div class="mock-button" style="padding: 4px 8px; font-size: 10px;">Muros</div>
+        <div class="mock-button" style="padding: 4px 8px; font-size: 10px;">Luces</div>
+        <div class="mock-button" style="padding: 4px 8px; font-size: 10px; background: #fbbf24; color: #000;">Clima Local</div>
+      </div>
+    </div>
+  </div>
+</div>

@@ -54,9 +54,10 @@ test.describe('Player View', () => {
     await page.goto(`/campaigns/join/${code}`);
 
     await expect(page.getByText(campaign.name)).toBeVisible();
-    await expect(page.getByTestId('on-scene-list')).toContainText('En escena (2)');
-    await expect(page.getByTestId('on-scene-list')).toContainText('Aria');
-    await expect(page.getByTestId('on-scene-list')).not.toContainText('Espia Oculto');
+    const sceneCharacters = page.getByTestId('pv-scene-characters');
+    await expect(sceneCharacters).toHaveAttribute('data-count', '2');
+    await expect(sceneCharacters).toContainText('Aria');
+    await expect(sceneCharacters).not.toContainText('Espia Oculto');
   });
 
   test('PV2: sync — token agregado por el DM aparece sin recargar', async ({
@@ -68,7 +69,7 @@ test.describe('Player View', () => {
     const code = await generateInviteCode(request, campaign.id);
 
     await page.goto(`/campaigns/join/${code}`);
-    await expect(page.getByTestId('on-scene-list')).toContainText('En escena (2)');
+    await expect(page.getByTestId('pv-scene-characters')).toHaveAttribute('data-count', '2');
 
     const nuevo = await createNpc(request, campaign.id, { name: 'Dain Enano' });
     await seedTokens(request, campaign.id, scene.id, [
@@ -77,10 +78,10 @@ test.describe('Player View', () => {
       { entityType: 'npc', entityId: nuevo.id, x: 0, z: 3 },
     ]);
 
-    await expect(page.getByTestId('on-scene-list')).toContainText('En escena (3)', {
+    await expect(page.getByTestId('pv-scene-characters')).toHaveAttribute('data-count', '3', {
       timeout: 10_000,
     });
-    await expect(page.getByTestId('on-scene-list')).toContainText('Dain Enano');
+    await expect(page.getByTestId('pv-scene-characters')).toContainText('Dain Enano');
   });
 
   test('PV3: cambio de escena activa hace transición automática', async ({
@@ -416,7 +417,7 @@ test.describe('Player View', () => {
     });
 
     await page.goto(`/campaigns/join/${code}`);
-    await expect(page.getByTestId('on-scene-list')).toContainText('En escena (2)');
+    await expect(page.getByTestId('pv-scene-characters')).toHaveAttribute('data-count', '2');
 
     // dejar que el WS abra y el polling inicial se asiente
     await page.waitForTimeout(2000);
@@ -435,7 +436,7 @@ test.describe('Player View', () => {
     ]);
     await page.waitForTimeout(1500);
     expect(snapReqs).toBeGreaterThan(snapBaseline);
-    await expect(page.getByTestId('on-scene-list')).toContainText('En escena (2)');
+    await expect(page.getByTestId('pv-scene-characters')).toHaveAttribute('data-count', '2');
   });
 
   test('PV12: usar un hechizo gasta PM y se bloquea cuando no alcanzan', async ({
@@ -539,7 +540,7 @@ test.describe('Player View', () => {
         r.request().method() === 'GET',
     );
     await page.goto(`/campaigns/join/${code}`);
-    await expect(page.getByTestId('on-scene-list')).toContainText('En escena (1)', {
+    await expect(page.getByTestId('pv-scene-characters')).toHaveAttribute('data-count', '1', {
       timeout: 15_000,
     });
 
@@ -668,24 +669,5 @@ test.describe('Player View', () => {
       total: Number(el.getAttribute('data-cols')) * Number(el.getAttribute('data-rows')),
     }));
     expect(raw.visible / raw.total).toBeGreaterThan(0.02);
-  });
-
-  test('PV17: HUD de personajes se minimiza y se reabre', async ({
-    page,
-    campaign,
-    request,
-  }) => {
-    await setupActiveSceneWithTokens(request, campaign.id);
-    const code = await generateInviteCode(request, campaign.id);
-    await page.goto(`/campaigns/join/${code}`);
-    await page.getByRole('button', { name: 'Entrar como espectador' }).click();
-
-    await expect(page.getByTestId('on-scene-list')).toContainText('Aria');
-    await page.getByTestId('on-scene-list-minimize').click();
-    await expect(page.getByTestId('on-scene-list')).toHaveCount(0);
-    await expect(page.getByTestId('on-scene-list-reopen')).toContainText('En escena (2)');
-    await page.getByTestId('on-scene-list-reopen').click();
-    await expect(page.getByTestId('on-scene-list')).toContainText('Aria');
-    await expect(page.getByTestId('on-scene-list-reopen')).toHaveCount(0);
   });
 });

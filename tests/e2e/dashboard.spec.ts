@@ -192,6 +192,60 @@ test.describe('Dashboard VTT Core', () => {
     ).toBe(true);
   });
 
+  test('D4b: perder el foco (DevTools) durante un drag no deja la cámara muerta', async ({
+    page,
+    campaign,
+    request,
+  }) => {
+    const scene = await createScene(request, campaign.id, 'Escena Foco');
+    const char = await createCharacter(request, campaign.id, { name: 'Foco' });
+    const seeded = await seedToken(request, campaign.id, scene.id, 'character', char.id, 0, 0);
+    const sceneCharId = seeded[0].id;
+
+    const canvas = await openSceneWithBackground(page, campaign.id, scene.id);
+
+    const projectOffset = () =>
+      canvas.evaluate((el) => {
+        const c = el as HTMLCanvasElement & {
+          __worldToScreen?: (x: number, y: number, z: number) => { x: number; y: number };
+        };
+        if (!c.__worldToScreen) throw new Error('__worldToScreen no disponible');
+        return c.__worldToScreen(2, 0, 2);
+      });
+
+    // Arrancamos un drag (esto apaga los OrbitControls) y simulamos que el foco
+    // se va a DevTools: el canvas nunca recibe el pointerup que reactivaba los
+    // controles. Regresión: antes, zoom/pan/rotate y el foco de cámara quedaban
+    // muertos hasta recargar.
+    await canvas.evaluate(
+      (el, id) => {
+        const c = el as HTMLCanvasElement & { __startDrag?: (id: string) => void };
+        if (!c.__startDrag) throw new Error('__startDrag no disponible');
+        c.__startDrag(id);
+      },
+      sceneCharId,
+    );
+    await expect(canvas).toHaveCSS('cursor', 'grabbing');
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    // El safety net devuelve el control de cámara al perder el foco.
+    await expect(canvas).toHaveCSS('cursor', 'auto');
+
+    const box = await canvas.boundingBox();
+    if (!box) throw new Error('canvas sin boundingBox');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const before = await projectOffset();
+    await page.mouse.wheel(0, -400);
+    await expect
+      .poll(
+        async () => {
+          const after = await projectOffset();
+          return Math.hypot(after.x - before.x, after.y - before.y);
+        },
+        { timeout: 5_000 },
+      )
+      .toBeGreaterThan(2);
+  });
+
   test('D5: click en token abre character sheet con datos', async ({ page, campaign, request }) => {
     const scene = await createScene(request, campaign.id, 'Escena Sheet');
     const char = await createCharacter(request, campaign.id, {

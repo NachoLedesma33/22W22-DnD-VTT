@@ -266,10 +266,15 @@ Componente `Island` reutilizable implementado una vez. Resuelve P1/P10.
 `PinLogin.tsx` se re-estiliza (misma lógica, misma seguridad). Teclado grande tipo llave;
 errores claros (a11y).
 
-- **HECHO 2026-11-27 (`160176e`)**: el fondo de video de `LoginShell` usa
-  `<video autoplay loop muted playsInline>` desde el montaje. Antes `play()` se llamaba al
-  confirmar sesión: el video arrancaba desde cero y rebufferneaba justo al abrirse el portal.
-  Regresión cubierta por `tests/e2e/login.spec.ts` L4.
+- **HECHO 2026-11-27 (`160176e`)**: el fondo de video de `LoginShell` es un `<video muted
+  playsInline preload="auto">` que **no se desmonta** en toda la entrada: el mismo elemento
+  pasa de fondo del formulario a pantalla de carga (así el paso no reinicia la reproducción).
+- **HECHO 2026-12-28**: el video queda **quieto en su primer frame** mientras se completa el
+  formulario (sin `autoplay`; antes arrancaba solo desde el montaje). Al confirmar la sesión
+  se llama a `play()` sobre ese mismo elemento: como ya está mostrando el primer frame, arranca
+  sin salto ni corte, y `preload="auto"` mantiene el buffer listo. El video **no hace `loop`**:
+  termina y entra al lobby directo, sin volver al principio. Regresión cubierta por
+  `tests/e2e/login.spec.ts` L4.
 
 ### 6.3 Intro / Lobby loader (video)
 
@@ -282,7 +287,10 @@ Al iniciar un perfil (una vez autenticado/elegido):
 └───────────────────────────────────────────────────────────────┘
 ```
 
-- Overlay `fixed`, `z` alto, `<video autoplay muted playsInline>`.
+- Overlay `fixed`, `z` alto, **sin `<video>` propio**: la barra de `ProfileIntro` se monta
+  encima del `<video>` de `LoginShell`, que ya arrancó al confirmar el login. Es una **vista
+  tonta**: el porcentaje (`Cargando el mundo… NN%`) se calcula del tiempo real del video
+  (`currentTime / duration`), así que la barra termina justo en el `ended` del video.
 - `ended` / "Saltar" / timeout → **Lobby**. Si el video falla → fondo animado + transición.
 - `prefers-reduced-motion` o setting "rápido" → se omite.
 - Solo en arranque de perfil.

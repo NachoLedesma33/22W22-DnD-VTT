@@ -2,7 +2,6 @@ import { Suspense, lazy, useState } from 'react';
 import { Navigate, Routes, Route, Outlet } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import LoginShell from '@/components/LoginShell';
-import ProfileIntro from '@/components/ProfileIntro';
 
 /**
  * Cada pagina se carga cuando se la necesita (lazy).
@@ -69,16 +68,20 @@ function HomeRoute() {
   return <Landing />;
 }
 
-/** Login público: PIN ok → remolino → intro de video → lobby. */
+/**
+ * Login público: PIN ok → remolino → overlay de carga → lobby.
+ *
+ * `LoginShell` queda montado de principio a fin (form y carga): el <video> de
+ * marca es uno solo y no se reinicia, asi que la entrada no tiene el corte
+ * bruto que habia al cambiar de pantalla. LoginShell avisa con
+ * `onExitComplete` recien cuando termina la carga.
+ */
 function LoginRoute() {
-  const { session, loading } = useAuth();
-  const [phase, setPhase] = useState<'form' | 'intro' | 'done'>('form');
+  const { loading } = useAuth();
+  const [done, setDone] = useState(false);
   if (loading) return <Splash />;
-  if (!session || phase === 'form') {
-    return <LoginShell onExitComplete={() => setPhase('intro')} />;
-  }
-  if (phase === 'intro') return <ProfileIntro onDone={() => setPhase('done')} />;
-  return <Navigate to="/campaigns" replace />;
+  if (done) return <Navigate to="/campaigns" replace />;
+  return <LoginShell onExitComplete={() => setDone(true)} />;
 }
 
 function App() {

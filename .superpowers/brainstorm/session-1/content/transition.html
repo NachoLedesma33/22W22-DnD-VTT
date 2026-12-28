@@ -1,0 +1,41 @@
+<h2>Mecánica de Entrada (Check-In)</h2>
+<p class="subtitle">¿Cómo pasan los personajes del mapa base al mapa de bolsillo?</p>
+
+<div class="options">
+  <div class="option" data-choice="dm-move" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>DM Autoridad</h3>
+      <p>El DM arrastra la ficha sobre el asset y confirma "Mover a Sub-Mapa". El jugador aparece automáticamente en la nueva superficie y ya no puede salir al mapa base solo con WASD.</p>
+    </div>
+  </div>
+  <div class="option" data-choice="portal-trigger" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>Portal / Trigger</h3>
+      <p>El DM define un área (o usa un Portal existente). Cuando el jugador la pisa, le sale un aviso: "¿Entrar a Barco?". Si acepta, su cámara y controles se "anclan" al asset.</p>
+    </div>
+  </div>
+</div>
+
+<div class="mockup">
+  <div class="mockup-header">Interfaz de Transición</div>
+  <div class="mockup-body">
+    <div style="display: flex; gap: 20px; align-items: center;">
+      <!-- Escena -->
+      <div style="flex: 1; height: 200px; background: #222; border-radius: 4px; display: flex; align-items: center; justify-content: center; position: relative;">
+        <div style="width: 100px; height: 60px; background: #0078d7; border: 2px solid #fff;"></div>
+        <!-- Cursor drag -->
+        <div style="position: absolute; top: 80px; left: 60px; width: 24px; height: 24px; background: #facc15; border-radius: 50%; border: 2px solid #000; box-shadow: 0 0 10px #facc15;"></div>
+      </div>
+
+      <!-- Menú Flotante Mock -->
+      <div style="width: 150px; background: #333; padding: 10px; border-radius: 4px; box-shadow: 0 4px 12px rgba(0,0,0,0.5);">
+        <div style="font-size: 11px; margin-bottom: 8px; color: #aaa;">Acción de ficha:</div>
+        <div class="mock-button" style="padding: 4px; font-size: 10px; margin-bottom: 4px; width: 100%; text-align: left;">Mover</div>
+        <div class="mock-button" style="padding: 4px; font-size: 10px; margin-bottom: 4px; width: 100%; text-align: left; background: #3b82f6;">Entrar a Mapa</div>
+        <div class="mock-button" style="padding: 4px; font-size: 10px; width: 100%; text-align: left;">Cancelar</div>
+      </div>
+    </div>
+  </div>
+</div>
