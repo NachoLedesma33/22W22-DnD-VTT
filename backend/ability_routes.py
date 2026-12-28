@@ -6,7 +6,7 @@ import os
 from database import get_session
 from base_abilities import seed_base_abilities
 from models import Ability, Campaign, Character, CharacterAbility, Event
-from services.assets import remove_asset_file, save_campaign_file
+from services.assets import remove_asset_file, save_campaign_file_async
 from services.vida import apply_vida_response, spell_payload
 from routes import broadcast_revision, ws_manager
 from auth import require_dm, AuthSession
@@ -127,7 +127,7 @@ async def upload_ability_icon(
     remove_asset_file(ability.icon)
 
     ext = os.path.splitext(file.filename or "icon.png")[1] or ".png"
-    file_path = save_campaign_file(
+    file_path = await save_campaign_file_async(
         campaign_id,
         "abilities",
         ability_id,
@@ -172,7 +172,7 @@ async def upload_ability_audio(
     remove_asset_file(ability.audio_path)
 
     ext = os.path.splitext(file.filename or "audio.mp3")[1] or ".mp3"
-    file_path = save_campaign_file(
+    file_path = await save_campaign_file_async(
         campaign_id,
         "abilities",
         ability_id,

@@ -329,11 +329,11 @@ async def upload_map_image(
     if not map_record:
         raise HTTPException(status_code=404, detail="Map not found")
 
-    from services.assets import remove_asset_file, save_campaign_file
+    from services.assets import remove_asset_file, save_campaign_file_async
 
     ext = os.path.splitext(file.filename or "map.png")[1] or ".png"
     remove_asset_file(map_record.file_path)
-    file_path = save_campaign_file(
+    file_path = await save_campaign_file_async(
         campaign_id, "maps", map_id,
         filename=f"map{ext}", content=await file.read(), optimize=True,
     )
@@ -401,13 +401,13 @@ async def upload_asset(
     if not campaign_r.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Campaign not found")
 
-    from services.assets import save_campaign_file
+    from services.assets import save_campaign_file_async
 
     asset_id = str(uuid.uuid4())
     raw_name = file.filename or "asset"
     ext = os.path.splitext(raw_name)[1] or ".png"
     content = await file.read()
-    file_path = save_campaign_file(
+    file_path = await save_campaign_file_async(
         campaign_id, "assets", filename=f"{asset_id}{ext}", content=content, optimize=True,
     )
     final_name = os.path.basename(file_path)

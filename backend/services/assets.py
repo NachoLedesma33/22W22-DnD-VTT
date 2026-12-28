@@ -9,6 +9,7 @@ Un path de columna = `ASSETS_DIR/campaña/...` (absoluto).
 Un path de JSON = `data/assets/campaña/...` (con `/`, para cruzar SO).
 """
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -157,13 +158,34 @@ def _convert_image_to_webp(content: bytes, source_ext: str) -> tuple[bytes, str]
         return None
 
 
+def _gltf_transform_bin() -> str | None:
+    """El CLI local del repo (`@gltf-transform/cli` es devDependency).
+
+    Correr el binario de `node_modules` evita la resolucion de `npx -y`
+    (que puede salir a la red y tarda segundos antes de empezar). Si el
+    deploy no tiene node_modules, se cae al npx de siempre.
+    """
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    bindir = os.path.join(root, "node_modules", ".bin")
+    for name in ("gltf-transform.cmd", "gltf-transform.exe", "gltf-transform"):
+        path = os.path.join(bindir, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def _convert_model_to_glb(content: bytes, source_ext: str, filename: str) -> tuple[bytes, str] | None:
     ext = source_ext.lower()
     if ext not in MODEL_EXTS:
         return None
     # Skip if already small-ish; still try for big glb where savings likely.
+    local_bin = _gltf_transform_bin()
     npx = shutil.which("npx") or shutil.which("npx.cmd")
-    if not npx:
+    if local_bin:
+        cmd_prefix = [local_bin]
+    elif npx:
+        cmd_prefix = [npx, "-y", "@gltf-transform/cli"]
+    else:
         return None
     with tempfile.TemporaryDirectory(prefix="roleito-glb-") as tmp:
         src = os.path.join(tmp, _safe_stem(filename) + ext)
@@ -171,7 +193,7 @@ def _convert_model_to_glb(content: bytes, source_ext: str, filename: str) -> tup
         with open(src, "wb") as f:
             f.write(content)
         cmd = [
-            npx, "-y", "@gltf-transform/cli", "optimize", src, dst,
+            *cmd_prefix, "optimize", src, dst,
             "--compress", "draco", "--texture-compress", "webp", "--texture-size", "1024",
         ]
         try:
@@ -181,7 +203,7 @@ def _convert_model_to_glb(content: bytes, source_ext: str, filename: str) -> tup
                 text=True,
                 timeout=180,
                 check=False,
-                shell=os.name == "nt" and npx.lower().endswith(".cmd"),
+                shell=os.name == "nt" and cmd_prefix[0].lower().endswith((".cmd", ".bat")),
             )
         except Exception:
             logger.warning("glb optimize failed to run", exc_info=True)
@@ -210,18 +232,41 @@ def optimize_asset_upload(filename: str, content: bytes) -> tuple[str, bytes]:
     return f"{stem}{out_ext}", out_content
 
 
-def save_campaign_file(
-    campaign_id: str, *parts: str, filename: str, content: bytes, optimize: bool = True
+def _write_campaign_file(
+    campaign_id: str, *parts: str, filename: str, content: bytes
 ) -> str:
-    """Escribe un archivo bajo `data/assets/<campaña>/<parts...>` y devuelve el absoluto."""
-    if optimize:
-        filename, content = optimize_asset_upload(filename, content)
     target_dir = os.path.join(ASSETS_DIR, campaign_id, *parts)
     os.makedirs(target_dir, exist_ok=True)
     file_path = os.path.join(target_dir, filename)
     with open(file_path, "wb") as f:
         f.write(content)
     return file_path
+
+
+def save_campaign_file(
+    campaign_id: str, *parts: str, filename: str, content: bytes, optimize: bool = True
+) -> str:
+    """Escribe un archivo bajo `data/assets/<campaña>/<parts...>` y devuelve el absoluto."""
+    if optimize:
+        filename, content = optimize_asset_upload(filename, content)
+    return _write_campaign_file(campaign_id, *parts, filename=filename, content=content)
+
+
+async def save_campaign_file_async(
+    campaign_id: str, *parts: str, filename: str, content: bytes, optimize: bool = True
+) -> str:
+    """Igual que `save_campaign_file`, pero la optimizacion corre en un thread.
+
+    PIL (WebP method=6) y el CLI de gltf-transform son CPU/subproceso: en el
+    event loop congelan TODO el backend durante la subida — el POV, el WS y
+    el polling de los jugadores se quedan sin responder. Los endpoints async
+    tienen que usar esta version.
+    """
+    if optimize:
+        filename, content = await asyncio.to_thread(
+            optimize_asset_upload, filename, content
+        )
+    return _write_campaign_file(campaign_id, *parts, filename=filename, content=content)
 
 
 def remove_asset_file(path: str | None) -> None:

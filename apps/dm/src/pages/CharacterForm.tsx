@@ -219,25 +219,19 @@ export default function CharacterForm() {
         },
         can_use_vfx: canUseVfx,
       };
+      let charId = characterId!;
       if (isEdit) {
-        await api.characters.update(campaignId, characterId!, data);
-        if (portraitFile) {
-          await api.characters.uploadPortrait(campaignId, characterId!, portraitFile);
-        }
-        if (modelFile) {
-          await api.characters.uploadModel(campaignId, characterId!, modelFile);
-        }
-        navigate(`/campaigns/${campaignId}/characters/${characterId}`);
+        await api.characters.update(campaignId, charId, data);
       } else {
-        const char = await api.characters.create(campaignId, data);
-        if (portraitFile) {
-          await api.characters.uploadPortrait(campaignId, char.id, portraitFile);
-        }
-        if (modelFile) {
-          await api.characters.uploadModel(campaignId, char.id, modelFile);
-        }
-        navigate(`/campaigns/${campaignId}/characters/${char.id}`);
+        charId = (await api.characters.create(campaignId, data)).id;
       }
+      // Los uploads van en paralelo: cada uno puede tardar (el backend
+      // optimiza imagen/modelo antes de guardar) y antes eran secuenciales.
+      await Promise.all([
+        portraitFile ? api.characters.uploadPortrait(campaignId, charId, portraitFile) : null,
+        modelFile ? api.characters.uploadModel(campaignId, charId, modelFile) : null,
+      ]);
+      navigate(`/campaigns/${campaignId}/characters/${charId}`);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : t('characterForm.saveError', 'No se pudo guardar'));
     } finally {

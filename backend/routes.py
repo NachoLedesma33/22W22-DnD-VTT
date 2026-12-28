@@ -32,7 +32,7 @@ from models import (
     SceneReveal,
     LightRequest,
 )
-from services.assets import remove_asset_file, save_campaign_file
+from services.assets import remove_asset_file, save_campaign_file_async
 from base_abilities import seed_base_abilities
 from schemas import (
     BulkDeleteRequest,
@@ -616,7 +616,7 @@ async def upload_asset(
     import uuid
     asset_id = str(uuid.uuid4())
     filename = f"{asset_id}{ext}"
-    file_path = save_campaign_file(campaign_id, "uploads", filename=filename, content=content, optimize=True)
+    file_path = await save_campaign_file_async(campaign_id, "uploads", filename=filename, content=content, optimize=True)
     ext = os.path.splitext(file_path)[1].lower()
     filename = os.path.basename(file_path)
 
@@ -1023,7 +1023,7 @@ async def upload_audio_track(
 
     track_id = secrets.token_hex(8)
     filename = f"{track_id}{ext}"
-    file_path = save_campaign_file(
+    file_path = await save_campaign_file_async(
         campaign_id, "audio", "tracks", filename=filename, content=await file.read(), optimize=False,
     )
     filename = os.path.basename(file_path)

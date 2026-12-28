@@ -123,11 +123,11 @@ async def upload_handout_image(
 ):
     handout = await _get_handout(db, campaign_id, handout_id)
 
-    from services.assets import remove_asset_file, save_campaign_file
+    from services.assets import remove_asset_file, save_campaign_file_async
 
     ext = os.path.splitext(file.filename or "handout.png")[1] or ".png"
     remove_asset_file(handout.image_path)
-    file_path = save_campaign_file(
+    file_path = await save_campaign_file_async(
         campaign_id, "handouts", handout_id,
         filename=f"image{ext}", content=await file.read(), optimize=True,
     )
