@@ -2,7 +2,7 @@ import { defineConfig, type PreviewServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 import { compression } from 'vite-plugin-compression2'
-import { createReadStream, existsSync } from 'node:fs'
+import { createReadStream, existsSync, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 /**
@@ -43,7 +43,33 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.json': 'application/json',
   '.wasm': 'application/wasm',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
 }
+
+/**
+ * Política de caché del preview de producción:
+ *
+ * - `/assets/*` son bundles con hash en el nombre → `immutable` (nunca cambian
+ *   sin cambiar de URL).
+ * - HTML → `no-cache`: es el entrypoint de la SPA, tiene que revalidar siempre
+ *   o un deploy deja sirviendo chunks viejos.
+ * - El resto de estáticos públicos (`/draco`, `/room`, `/frames`, `/ui`,
+ *   favicons) tienen nombre fijo y A VECES se reemplazan en el lugar →
+ *   `max-age=3600`: una hora sin revalidar (una sesión de juego entera) y al
+ *   día siguiente se refresca solo. Sin esto cada carga del POV re-descargaba
+ *   el GLB del room skin (decenas de MB) y el wasm de Draco.
+ */
+const PUBLIC_STATIC_MAX_AGE = 3600;
 
 function precompressedPreview() {
   return {
@@ -56,13 +82,32 @@ function precompressedPreview() {
         if (!MIME[ext]) return next()
         const accept = String(req.headers['accept-encoding'] || '')
         const outDir = path.resolve(server.config.build.outDir)
-        const file = path.join(outDir, url.replace(/^\//, ''))
+        const file = path.resolve(path.join(outDir, url.replace(/^\//, '')))
+        // El URL puede traer `..`: nunca servir nada fuera del outDir.
+        if (file !== outDir && !file.startsWith(outDir + path.sep)) return next()
+        const cacheControl = ext === '.html'
+          ? 'no-cache'
+          : url.startsWith('/assets/')
+            ? 'public, max-age=31536000, immutable'
+            : `public, max-age=${PUBLIC_STATIC_MAX_AGE}`
         const enc = accept.includes('br') && existsSync(`${file}.br`) ? 'br' : accept.includes('gzip') && existsSync(`${file}.gz`) ? 'gzip' : null
-        if (!enc) return next()
+        if (!enc) {
+          // Sin variante comprimida (p.ej. un GLB que brotli no pudo achicar):
+          // sirv caería a `no-cache` y el archivo se revalidaría en cada carga.
+          // Lo servimos acá con la misma política de caché por path.
+          if (ext === '.html' || !existsSync(file)) return next()
+          const size = statSync(file).size
+          res.setHeader('Content-Type', MIME[ext])
+          res.setHeader('Cache-Control', cacheControl)
+          res.setHeader('Content-Length', size)
+          if (req.method === 'HEAD') { res.statusCode = 200; res.end(); return }
+          createReadStream(file).pipe(res)
+          return
+        }
         res.setHeader('Content-Encoding', enc)
         res.setHeader('Content-Type', MIME[ext])
         res.setHeader('Vary', 'Accept-Encoding')
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+        res.setHeader('Cache-Control', cacheControl)
         if (req.method === 'HEAD') { res.statusCode = 200; res.end(); return }
         createReadStream(`${file}.${enc}`).pipe(res)
       })
@@ -81,7 +126,13 @@ const apiProxy = {
 export default defineConfig({
   plugins: [
     react(),
-    compression({ algorithms: ['gzip', 'brotliCompress'], threshold: 1024 }),
+    compression({
+      algorithms: ['gzip', 'brotliCompress'],
+      threshold: 1024,
+      // Sin wasm/glb/gltf/bin el decodificador de Draco y los room skins GLB
+      // (decenas de MB) viajaban sin comprimir en cada carga del POV.
+      include: /\.(js|mjs|css|html|svg|json|txt|xml|webmanifest|wasm|glb|gltf|bin)$/i,
+    }),
     precompressedPreview(),
   ],
   resolve: {

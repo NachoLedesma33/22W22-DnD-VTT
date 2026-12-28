@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import HudPanel from './HudPanel';
-import { InitiativeDiceTray } from './DiceRoller';
+import { InitiativeDiceTray } from './InitiativeDiceTray';
 import { api, type CombatantResponse, type CombatResponse } from '@/lib/api';
 import InitiativeCombatantRow from './InitiativeCombatantRow';
 

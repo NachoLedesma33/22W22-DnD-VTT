@@ -72,6 +72,8 @@ export interface JoinData {
   characters: PlayerSceneToken[];
   player_characters: PlayerCharOption[];
   items: SceneItem[];
+  /** Ficha completa embebida cuando el request mandó `?pick=<charId>` válido. */
+  picked_character?: Character | null;
 }
 
 export interface UsePlayerSyncRefs {
@@ -168,8 +170,9 @@ export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs)
   const [joined, setJoined] = useState(false);
   const lastRevRef = useRef<string>('');
 
-  const fetchSnapshot = useCallback(async (opts?: { signal?: AbortSignal }): Promise<JoinData> => {
-    const res = await fetch(`/api/campaigns/invite/${code}`, { signal: opts?.signal });
+  const fetchSnapshot = useCallback(async (opts?: { signal?: AbortSignal; pick?: string | null }): Promise<JoinData> => {
+    const qs = opts?.pick ? `?pick=${encodeURIComponent(opts.pick)}` : '';
+    const res = await fetch(`/api/campaigns/invite/${code}${qs}`, { signal: opts?.signal });
     if (!res.ok) throw new Error(i18n.t('pv.invalidCode', 'Código de invitación inválido'));
     return res.json();
   }, [code]);
@@ -203,11 +206,16 @@ export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs)
     [sceneIdRef, wasdTargetRef],
   );
 
-  // Join inicial: una vez por código.
+  // Join inicial: una vez por código. La elección guardada viaja como `pick`
+  // para que el snapshot ya traiga la ficha embebida y nos ahorramos un RTT.
   useEffect(() => {
     if (!code) return;
     const ac = new AbortController();
-    fetchSnapshot({ signal: ac.signal })
+    const stored = localStorage.getItem(`roleito:pv:${code}`);
+    fetchSnapshot({
+      signal: ac.signal,
+      pick: stored && stored !== 'spectator' ? stored : null,
+    })
       .then((snap) => {
         if (ac.signal.aborted) return;
         sceneIdRef.current = snap.scene_id;
@@ -215,7 +223,6 @@ export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs)
         setJoined(true);
         setLoading(false);
 
-        const stored = localStorage.getItem(`roleito:pv:${code}`);
         if (stored === 'spectator') {
           const c: Choice = { kind: 'spectator' };
           choiceRef.current = c;
@@ -224,12 +231,17 @@ export function usePlayerSync(code: string | undefined, refs: UsePlayerSyncRefs)
           const c: Choice = { kind: 'character', id: stored };
           choiceRef.current = c;
           setChoice(c);
-          fetchMyChar(snap.campaign_id, stored).then((ch) => {
-            if (ch && !ac.signal.aborted) {
-              setMyChar(ch);
-              syncNotesDraft(ch);
-            }
-          });
+          if (snap.picked_character) {
+            setMyChar(snap.picked_character);
+            syncNotesDraft(snap.picked_character);
+          } else {
+            fetchMyChar(snap.campaign_id, stored).then((ch) => {
+              if (ch && !ac.signal.aborted) {
+                setMyChar(ch);
+                syncNotesDraft(ch);
+              }
+            });
+          }
         } else if (snap.player_characters.length > 0) {
           setPickerOpen(true);
         }
@@ -311,18 +323,28 @@ const applySceneCharacters = useCallback((sceneId: string, incoming: unknown[]) 
       if (revision === lastRevRef.current) return;
       lastRevRef.current = revision;
       setPanelRevision(revision);
-      const snap = await fetchSnapshot({ signal: ac.signal });
+      const c = choiceRef.current;
+      const snap = await fetchSnapshot({
+        signal: ac.signal,
+        pick: c?.kind === 'character' ? c.id : null,
+      });
       if (cancelled) return;
       applySnapshot(snap);
 
-      const c = choiceRef.current;
       if (c?.kind === 'character') {
-        fetchMyChar(snap.campaign_id, c.id).then((ch) => {
-          if (ch && !cancelled) {
-            setMyChar(ch);
-            syncNotesDraft(ch);
-          }
-        });
+        // La ficha ya viene embebida en el snapshot (`pick`): ahorra el GET
+        // extra por cada revisión del DM.
+        if (snap.picked_character) {
+          setMyChar(snap.picked_character);
+          syncNotesDraft(snap.picked_character);
+        } else {
+          fetchMyChar(snap.campaign_id, c.id).then((ch) => {
+            if (ch && !cancelled) {
+              setMyChar(ch);
+              syncNotesDraft(ch);
+            }
+          });
+        }
       }
     };
 

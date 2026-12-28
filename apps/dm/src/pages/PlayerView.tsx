@@ -6,7 +6,7 @@ import i18n from '@/lib/i18n';
 import { BookOpen, CalendarDays, Dices, Flame, Flashlight, FolderOpen, Target, Volume2, VolumeX, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, RotateCcw, RotateCw, Printer, Download, Activity, Package, Sparkles, Image as ImageIcon, StickyNote } from 'lucide-react';
 const SceneRenderer = lazy(() => import('@/components/SceneRenderer'));
 import AssetTray from '@/components/AssetTray';
-import { InitiativeDiceTray } from '@/components/DiceRoller';
+import { InitiativeDiceTray } from '@/components/InitiativeDiceTray';
 const DiceRoller = lazy(() => import('@/components/DiceRoller'));
 import { PlayerPanelToggles, PlayerPanels, type PlayerPanelId, type PlayerPanelToggle } from '@/components/player/PlayerPanels';
 import HudPanel from '@/components/HudPanel';
@@ -331,9 +331,17 @@ export default function PlayerView() {
     push(rollToToast(roll));
   } });
 
-  // Preload retrato LCP cuando se conoce (mejora discovery en SPA).
+  // Preload retrato LCP lo antes posible: el snapshot del invite ya trae
+  // `portrait_path` en `player_characters`, así que en cuanto se conoce la
+  // elección (localStorage o picker) arrancamos la descarga sin esperar el
+  // fetch completo de la ficha (`fetchMyChar`), que es un RTT extra.
+  const choicePortraitPath = useMemo(() => {
+    if (!data || choice?.kind !== 'character') return null;
+    return data.player_characters.find((p) => p.id === choice.id)?.portrait_path ?? null;
+  }, [data, choice]);
+  const lcpPortraitPath = myChar?.portrait_path ?? choicePortraitPath;
   useEffect(() => {
-    const url = myChar?.portrait_path ? staticUrl(myChar.portrait_path) : null;
+    const url = lcpPortraitPath ? staticUrl(lcpPortraitPath) : null;
     if (!url) return;
     const id = 'pv-lcp-preload';
     let link = document.getElementById(id) as HTMLLinkElement | null;
@@ -347,7 +355,7 @@ export default function PlayerView() {
     link.href = url;
     link.setAttribute('fetchpriority', 'high');
     return () => { link?.remove(); };
-  }, [myChar?.portrait_path]);
+  }, [lcpPortraitPath]);
 
   const vfxAllowed = choice?.kind === 'character'
     && !!data?.player_characters.find((p) => p.id === choice.id)?.can_use_vfx;

@@ -66,6 +66,7 @@ from services.assets import (
     rewrite_campaign_prefix,
 )
 from services.item_validation import validate_scene_items
+from services.vida import apply_vida_response
 from auth import require_dm, AuthSession
 
 
@@ -2070,6 +2071,7 @@ async def get_reveals(
 @campaigns_router.get("/campaigns/invite/{code}")
 async def join_by_invite_code(
     code: str,
+    pick: str | None = None,
     db: AsyncSession = Depends(get_session),
 ):
     campaign = await find_invite_campaign(db, code)
@@ -2175,9 +2177,21 @@ async def join_by_invite_code(
                     "last_move_at": getattr(sc, 'last_move_at', 0.0),
                 })
 
+    # `pick` = id del personaje que el cliente ya eligió (localStorage). Si es
+    # un player character válido se embebe la ficha completa: ahorra un RTT
+    # entero en el arranque del POV (snapshot -> GET character -> render).
+    picked_character = None
+    if pick:
+        picked = next(
+            (c for c in all_chars if c.id == pick and c.type == "player"), None
+        )
+        if picked:
+            picked_character = await apply_vida_response(db, picked)
+
     return {
         "campaign_id": campaign.id,
         "campaign_name": campaign.name,
+        "picked_character": picked_character,
         "scene_id": active_scene.id if active_scene else None,
         "scene_name": scene_name,
         "background_path": background_path,

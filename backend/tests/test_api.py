@@ -334,6 +334,44 @@ async def test_player_snapshot_includes_remember_explored(client):
 
 
 @pytest.mark.asyncio
+async def test_invite_pick_embeds_picked_character(client):
+    """`?pick=<charId>` embebe la ficha en el snapshot (ahorra un RTT del POV).
+
+    Sin pick o con un id que no es player character, `picked_character` es
+    null y el cliente cae al GET /characters/{id} de siempre.
+    """
+    camp = (await client.post("/api/campaigns", json={"name": "Pick Camp"})).json()
+    cid = camp["id"]
+    await client.post(f"/api/campaigns/{cid}/scenes", json={"name": "Sala"})
+    hero = (await client.post(f"/api/campaigns/{cid}/characters", json={"name": "Héroe"})).json()
+    npc = (await client.post(
+        f"/api/campaigns/{cid}/characters", json={"name": "Extra", "type": "npc"}
+    )).json()
+    scen = (await client.get(f"/api/campaigns/{cid}/scenes")).json()
+    active = next(s for s in scen if s["name"] == "Sala")
+    await client.put(f"/api/campaigns/{cid}/scenes/{active['id']}", json={"status": "active"})
+    code = (await client.post(f"/api/campaigns/{cid}/invite-code")).json()["invite_code"]
+
+    # Sin pick: null.
+    snap = (await client.get(f"/api/campaigns/invite/{code}")).json()
+    assert snap["picked_character"] is None
+
+    # Pick válido: ficha completa embebida.
+    snap = (await client.get(f"/api/campaigns/invite/{code}", params={"pick": hero["id"]})).json()
+    picked = snap["picked_character"]
+    assert picked is not None
+    assert picked["id"] == hero["id"]
+    assert picked["name"] == "Héroe"
+    assert "spells_json" in picked and "player_notes" in picked
+
+    # Pick que no es player character (o no existe): null, no explota.
+    snap = (await client.get(f"/api/campaigns/invite/{code}", params={"pick": npc["id"]})).json()
+    assert snap["picked_character"] is None
+    snap = (await client.get(f"/api/campaigns/invite/{code}", params={"pick": "no-existe"})).json()
+    assert snap["picked_character"] is None
+
+
+@pytest.mark.asyncio
 async def test_player_move_normalizes_rotation_and_clamps(client):
     camp = (await client.post("/api/campaigns", json={"name": "Move Camp"})).json()
     scen = (await client.post(f"/api/campaigns/{camp['id']}/scenes", json={"name": "Arena"})).json()
