@@ -189,7 +189,10 @@ async def query_lore(
     )).scalars().all()
 
     events = (await db.execute(
-        select(Event).where(Event.campaign_id == campaign_id).order_by(Event.id.desc()).limit(20)
+        select(Event).where(
+            Event.campaign_id == campaign_id,
+            Event.status.in_(["CANON", "APPROVED"]),
+        ).order_by(Event.id.desc()).limit(20)
     )).scalars().all()
 
     provider = get_provider_for_agent("lore")
@@ -216,7 +219,7 @@ async def query_lore(
         characters=[character_for_prompt(c) for c in chars],
         npcs=[character_for_prompt(n) for n in npcs],
         locations=[{"name": l.name, "description": l.description} for l in locs],
-        events=[{"type": e.type, "description": e.description} for e in events],
+        events=[{"type": e.type, "description": e.description, "status": e.status} for e in events],
     )
 
     return {

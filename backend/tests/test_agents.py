@@ -175,6 +175,21 @@ def test_filter_canon_drops_proposed_by_default():
     assert all(e["status"] == "CANON" for e in kept)
 
 
+def test_filter_canon_keeps_approved_and_canon():
+    events = _events(1, "CANON") + _events(1, "APPROVED") + _events(1, "REJECTED")
+    kept = filter_canon(events)
+    assert len(kept) == 2
+    assert {e["status"] for e in kept} == {"CANON", "APPROVED"}
+
+
+def test_filter_canon_drops_events_without_status():
+    # Fail-closed: un evento sin status no es canon aunque el caller lo olvide.
+    events = [{"type": "DIALOGUE", "description": "sin status"}] + _events(1, "CANON")
+    kept = filter_canon(events)
+    assert len(kept) == 1
+    assert kept[0]["status"] == "CANON"
+
+
 def test_filter_canon_opt_in_keeps_all():
     events = _events(1, "CANON") + _events(1, "PROPOSED")
     kept = filter_canon(events, ContextProfile(canon_only=False))

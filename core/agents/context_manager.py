@@ -61,7 +61,9 @@ class ContextProfile:
 
     max_chars: int = 6000
     canon_only: bool = True
-    canon_statuses: tuple[str, ...] = ("CANON",)
+    # Mismo set que WorldStateEngine: CANON (aprobado por PUT /events) y
+    # APPROVED (flujo alternativo). PROPOSED/REVIEW/REJECTED quedan afuera.
+    canon_statuses: tuple[str, ...] = ("CANON", "APPROVED")
 
 
 @dataclass
@@ -81,7 +83,9 @@ def filter_canon(
     profile = profile or ContextProfile()
     if not profile.canon_only:
         return list(events)
-    return [e for e in events if e.get("status", "CANON") in profile.canon_statuses]
+    # Fail-closed: un evento sin status no entra. Antes defaulteaba a "CANON"
+    # y cualquier caller que olvidara el campo filtraba borradores al prompt.
+    return [e for e in events if e.get("status") in profile.canon_statuses]
 
 
 def _section(title: str, lines: list[str]) -> str:

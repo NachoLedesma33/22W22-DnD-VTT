@@ -84,7 +84,10 @@ class OrchestratorAgent:
             select(Location).where(Location.campaign_id == campaign_id)
         )).scalars().all()
         events = (await self.db.execute(
-            select(Event).where(Event.campaign_id == campaign_id).order_by(Event.id.desc()).limit(20)
+            select(Event).where(
+                Event.campaign_id == campaign_id,
+                Event.status.in_(["CANON", "APPROVED"]),
+            ).order_by(Event.id.desc()).limit(20)
         )).scalars().all()
         quests = (await self.db.execute(
             select(Quest).where(Quest.campaign_id == campaign_id)
@@ -114,7 +117,7 @@ class OrchestratorAgent:
             ],
             "locations": [{"name": l.name, "description": l.description} for l in locs],
             "quests": [{"title": q.title, "status": q.status} for q in quests],
-            "events": [{"type": e.type, "description": e.description} for e in events],
+            "events": [{"type": e.type, "description": e.description, "status": e.status} for e in events],
         }
 
     async def _session_notes(self, campaign_id: str, session_id: str | None, fallback: str) -> str:

@@ -3012,6 +3012,20 @@ async def test_orchestrator_le_pasa_el_contexto_real_de_la_campana(client, monke
         },
     )
     assert ev_res.status_code == 200, ev_res.text
+    ev_id = ev_res.json()["id"]
+    # Un borrador PROPOSED no entra al contexto del agente: solo canon.
+    draft_res = await client.post(
+        f"/api/campaigns/{camp['id']}/sessions/{ses['id']}/events",
+        json={
+            "session_id": ses["id"],
+            "type": "DIALOGUE",
+            "actor_id": char["id"],
+            "description": "Borrador que el DM todavia no aprobo",
+        },
+    )
+    assert draft_res.status_code == 200, draft_res.text
+    ap = await client.put(f"/api/events/{ev_id}/approve")
+    assert ap.status_code == 200, ap.text
 
     captured: dict = {}
 
@@ -3028,6 +3042,8 @@ async def test_orchestrator_le_pasa_el_contexto_real_de_la_campana(client, monke
     # El sub-agente recibio la campana real, no un placeholder.
     assert captured["characters"][0]["name"] == "Aria"
     assert captured["events"][0]["description"] == "Aria hablo con el guard"
+    assert captured["events"][0]["status"] == "CANON"
+    assert all("Borrador" not in e["description"] for e in captured["events"])
     assert "Camp Orquestador" in captured["campaign_context"]
 
 
