@@ -36,6 +36,7 @@ import { countVisibleCells, type PerceptionMask } from '@/lib/playerPerception';
 import { packReveal, revealSignature } from '@/lib/revealMask';
 import { computeSensed, sensedIds as sensedIdSet, type SensedChar } from '@/lib/playerSense';
 import { loadExplored, saveExplored } from '@/lib/exploredMemory';
+import { getRoomSkin } from '@/lib/roomSkins';
 import type { VisionConfig } from '@core/domain/types';
 import type { FogRegion } from '@/lib/fogMask';
 import type { LosJob } from '@/lib/losWorker';
@@ -330,6 +331,29 @@ export default function PlayerView() {
     lastRollTsRef.current = Date.now();
     push(rollToToast(roll));
   } });
+
+  // Precalienta los GLB del ambiente apenas llega el snapshot: la descarga
+  // corre en paralelo con los chunks de three-vendor/SceneRenderer en vez de
+  // arrancar cuando React.lazy resuelve. El HTTP cache del preview
+  // (max-age=3600 en estáticos públicos) hace que el GLTFLoader los reuse.
+  // Las deps son las URLs (strings): una revisión del DM no re-dispara el fetch.
+  const envSkinUrl = data ? getRoomSkin(data.room_skin).modelUrl : undefined;
+  const envBgUrl = data ? staticUrl(data.background_path) : null;
+  useEffect(() => {
+    const urls = new Set<string>();
+    if (envSkinUrl) urls.add(envSkinUrl);
+    if (envBgUrl && /\.(glb|gltf)(\?|#|$)/i.test(envBgUrl)) urls.add(envBgUrl);
+    for (const url of urls) {
+      void fetch(url, { priority: 'high' } as RequestInit).catch(() => {});
+    }
+  }, [envSkinUrl, envBgUrl]);
+
+  // Mientras baja el chunk 3D, el fondo 2D (si la escena lo tiene) se muestra
+  // como preview: el jugador ve el mapa real en vez de una pantalla negra, y
+  // la textura queda warm en caché para cuando monte el WebGL.
+  const bgPreviewUrl = envBgUrl && /\.(png|jpe?g|webp|gif|avif|bmp|svg)(\?|#|$)/i.test(envBgUrl)
+    ? envBgUrl
+    : null;
 
   // Preload retrato LCP lo antes posible: el snapshot del invite ya trae
   // `portrait_path` en `player_characters`, así que en cuanto se conoce la
@@ -1457,8 +1481,9 @@ export default function PlayerView() {
 
   if (loading && !missingCode) {
     return (
-      <div className="h-screen flex items-center justify-center bg-black text-white">
-        {t('pv.joining', 'Uniéndose a la campaña...')}
+      <div className="h-screen flex flex-col items-center justify-center gap-4 bg-black text-white">
+        <img src="/ui/logo22w22.webp" alt="" className="w-16 h-16 object-contain opacity-80" />
+        <span className="text-sm text-white/70">{t('pv.joining', 'Uniéndose a la campaña...')}</span>
       </div>
     );
   }
@@ -1678,8 +1703,19 @@ export default function PlayerView() {
         {data.background_path ? (
           <Suspense
             fallback={
-              <div className="w-full h-full flex items-center justify-center text-white">
-                {t('pv.loadingScene', 'Cargando escena...')}
+              <div className="relative w-full h-full bg-black overflow-hidden">
+                {bgPreviewUrl && (
+                  <img
+                    src={bgPreviewUrl}
+                    alt=""
+                    className="absolute inset-0 w-full h-full object-cover opacity-60"
+                  />
+                )}
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <span className="text-sm text-white/80 bg-black/50 px-4 py-2 rounded">
+                    {t('pv.loadingScene', 'Cargando escena...')}
+                  </span>
+                </div>
               </div>
             }
           >

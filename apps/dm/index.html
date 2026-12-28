@@ -6,6 +6,9 @@
     <title>22W22 - D&D VTT</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon22w22.png" />
     <link rel="apple-touch-icon" href="/favicon22w22.png" />
+    <!-- Draco decoder: estático y siempre el mismo. Preload para que baje en
+         paralelo con el JS en vez de esperar a que Three.js lo pida. -->
+    <link rel="preload" href="/draco/draco_decoder.wasm" as="fetch" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <!-- Las fuentes NO bloquean el pintado: se piden en paralelo y se aplican
