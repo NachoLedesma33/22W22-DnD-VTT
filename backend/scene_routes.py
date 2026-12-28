@@ -435,13 +435,13 @@ async def upload_scene_background(
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
 
-    from services.assets import remove_asset_file, save_campaign_file_async
+    from services.assets import remove_asset_file, save_campaign_file_async, versioned_name
 
     ext = os.path.splitext(file.filename or "background.png")[1] or ".png"
     remove_asset_file(scene.background_path)
     file_path = await save_campaign_file_async(
         campaign_id, "scenes", scene_id,
-        filename=f"background{ext}", content=await file.read(), optimize=True,
+        filename=versioned_name("background", ext), content=await file.read(), optimize=True,
     )
     scene.background_path = file_path
     await db.commit()
@@ -468,13 +468,13 @@ async def upload_scene_audio(
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
 
-    from services.assets import remove_asset_file, save_campaign_file_async
+    from services.assets import remove_asset_file, save_campaign_file_async, versioned_name
 
     ext = os.path.splitext(file.filename or "audio.mp3")[1] or ".mp3"
     remove_asset_file(scene.audio_path)
     file_path = await save_campaign_file_async(
         campaign_id, "scenes", scene_id,
-        filename=f"audio{ext}", content=await file.read(), optimize=False,
+        filename=versioned_name("audio", ext), content=await file.read(), optimize=False,
     )
     scene.audio_path = file_path
     await db.commit()

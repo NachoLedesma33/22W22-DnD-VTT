@@ -329,13 +329,13 @@ async def upload_map_image(
     if not map_record:
         raise HTTPException(status_code=404, detail="Map not found")
 
-    from services.assets import remove_asset_file, save_campaign_file_async
+    from services.assets import remove_asset_file, save_campaign_file_async, versioned_name
 
     ext = os.path.splitext(file.filename or "map.png")[1] or ".png"
     remove_asset_file(map_record.file_path)
     file_path = await save_campaign_file_async(
         campaign_id, "maps", map_id,
-        filename=f"map{ext}", content=await file.read(), optimize=True,
+        filename=versioned_name("map", ext), content=await file.read(), optimize=True,
     )
     map_record.file_path = file_path
     await db.commit()

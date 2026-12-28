@@ -232,6 +232,17 @@ def optimize_asset_upload(filename: str, content: bytes) -> tuple[str, bytes]:
     return f"{stem}{out_ext}", out_content
 
 
+def versioned_name(stem: str, ext: str) -> str:
+    """`portrait-a1b2c3d4.png`: nombre unico por upload.
+
+    Sin el sufijo, reemplazar un asset deja la MISMA url: el cache de
+    GLTFLoader (`useGLTF`) y el del navegador sirven la version vieja y el
+    cambio del DM nunca llega al render. Con nombre unico la url cambia y
+    el cache falla solo (el archivo viejo lo borra `remove_asset_file`).
+    """
+    return f"{_safe_stem(stem)}-{secrets.token_hex(4)}{ext}"
+
+
 def _write_campaign_file(
     campaign_id: str, *parts: str, filename: str, content: bytes
 ) -> str:

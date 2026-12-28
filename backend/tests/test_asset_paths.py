@@ -11,7 +11,13 @@ from uuid import uuid4
 
 import pytest
 
-from services.assets import ASSETS_DIR, asset_abs, asset_rel, rewrite_campaign_prefix
+from services.assets import (
+    ASSETS_DIR,
+    asset_abs,
+    asset_rel,
+    rewrite_campaign_prefix,
+    versioned_name,
+)
 
 
 @pytest.mark.parametrize(
@@ -41,6 +47,44 @@ def test_asset_abs_rechaza_salida_del_arbol():
 def test_rewrite_rechaza_salida_del_arbol():
     with pytest.raises(ValueError):
         rewrite_campaign_prefix("data/assets/origen/../../secreto.txt", "destino")
+
+
+def test_versioned_name_es_unico_y_mantiene_ext():
+    a = versioned_name("portrait", ".png")
+    b = versioned_name("portrait", ".png")
+    assert a != b
+    assert a.startswith("portrait-") and a.endswith(".png")
+    # Un stem con path raro no escapa el nombre de archivo.
+    assert "/" not in versioned_name("../../etc/passwd", ".glb")
+
+
+@pytest.mark.asyncio
+async def test_subir_dos_veces_cambia_la_url_del_asset(client):
+    """El bug del modelo viejo: el upload pisaba `model.glb`/`portrait.png`
+    en el mismo path y el cache de GLTFLoader/<img> seguia sirviendo el
+    archivo anterior. Con nombre unico por upload la url cambia."""
+    camp = (await client.post("/api/campaigns", json={"name": "Camp Version"})).json()
+    char = (
+        await client.post(
+            f"/api/campaigns/{camp['id']}/characters",
+            json={
+                "name": "Aria", "type": "player",
+                "vigor": "/", "intelligence": "/", "dexterity": "/", "cunning": "/",
+            },
+        )
+    ).json()
+
+    paths = []
+    for contenido in (b"\x89PNG\r\n\x1a\n-uno", b"\x89PNG\r\n\x1a\n-dos"):
+        res = await client.post(
+            f"/api/campaigns/{camp['id']}/characters/{char['id']}/portrait",
+            files={"file": ("p.png", contenido, "image/png")},
+        )
+        assert res.status_code == 200, res.text
+        paths.append(res.json()["portrait_path"])
+
+    assert paths[0] and paths[1]
+    assert paths[0] != paths[1]
 
 
 @pytest.mark.asyncio

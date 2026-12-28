@@ -1760,7 +1760,8 @@ async def test_audio_de_habilidad_sube_viaja_y_borra(client):
     )
     assert res.status_code == 200, res.text
     audio_path = res.json()["audio_path"]
-    assert audio_path and "audio.mp3" in audio_path.replace("\\", "/")
+    nombre = audio_path.replace("\\", "/").rsplit("/", 1)[-1]
+    assert audio_path and nombre.startswith("audio-") and nombre.endswith(".mp3")
 
     # La ficha que la sabe y el catálogo la ven; B la aprende con audio.
     got = (await client.get(f"/api/campaigns/{cid}/characters/{a['id']}")).json()

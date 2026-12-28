@@ -123,13 +123,13 @@ async def upload_handout_image(
 ):
     handout = await _get_handout(db, campaign_id, handout_id)
 
-    from services.assets import remove_asset_file, save_campaign_file_async
+    from services.assets import remove_asset_file, save_campaign_file_async, versioned_name
 
     ext = os.path.splitext(file.filename or "handout.png")[1] or ".png"
     remove_asset_file(handout.image_path)
     file_path = await save_campaign_file_async(
         campaign_id, "handouts", handout_id,
-        filename=f"image{ext}", content=await file.read(), optimize=True,
+        filename=versioned_name("image", ext), content=await file.read(), optimize=True,
     )
     handout.image_path = file_path
     await db.commit()

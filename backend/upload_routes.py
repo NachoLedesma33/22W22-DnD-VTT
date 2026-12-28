@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import os
 from database import get_session
 from models import Character, NPC
-from services.assets import remove_asset_file, save_campaign_file_async
+from services.assets import remove_asset_file, save_campaign_file_async, versioned_name
 from services.vida import apply_npc_vida_response, apply_vida_response
 from auth import require_dm
 
@@ -54,7 +54,7 @@ async def upload_character_portrait(
         campaign_id,
         "characters",
         character_id,
-        filename=f"portrait{ext}",
+        filename=versioned_name("portrait", ext),
         content=await file.read(),
         optimize=True,
     )
@@ -77,7 +77,7 @@ async def upload_npc_portrait(
         campaign_id,
         "npcs",
         npc_id,
-        filename=f"portrait{ext}",
+        filename=versioned_name("portrait", ext),
         content=await file.read(),
         optimize=True,
     )
@@ -104,7 +104,7 @@ async def upload_character_model(
         campaign_id,
         "characters",
         character_id,
-        filename=f"model{ext}",
+        filename=versioned_name("model", ext),
         content=await file.read(),
         optimize=True,
     )
@@ -128,7 +128,7 @@ async def upload_npc_model(
         campaign_id,
         "npcs",
         npc_id,
-        filename=f"model{ext}",
+        filename=versioned_name("model", ext),
         content=await file.read(),
         optimize=True,
     )
