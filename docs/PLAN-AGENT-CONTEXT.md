@@ -32,6 +32,7 @@ Heredadas de `core/agents/context_manager.py` y `docs/system/AGENTS.md`:
 | `Scene.notes` | — | — | — | — | ✅ `scene_id` en `/agents/scene` | — | — |
 | `DMNotebook` | — | ✅ opt-in `ai_context` | — | — | — | — | — |
 | `Handout` (visible_to_players=1) | — | ✅ | — | — | — | — | — |
+| Historia profunda (`core/memory`) | — | ✅ tool `buscar_en_historia` | — | — | — | — | — |
 | `player_notes` / `Player.notes` | ❌ excluido a propósito | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `Campaign.description` | ✅ | ✅ | ✅ | — | — | — | — |
 
@@ -79,13 +80,19 @@ AgentPanel suma un selector de escena. `SceneAgent` ya envolvía en `<datos>`.
 - Verificacion: `test_build_context_muestra_raza_clase_ubicacion_y_handouts`
   + `test_lore_recibe_handouts_publicos_y_ficha_enriquecida`.
 
-### Fase 4 — Profundidad temporal (evaluar, no implementar aún)
+### Fase 4 — Profundidad temporal — HECHO
 
-- Los agentes ven solo los últimos 20 eventos canon. `core/memory`
-  (`MemoryBuilder.search_memory`) ya existe: evaluar exponer una tool
-  `buscar_en_historia` en el Lore Agent para consultas puntuales en vez de
-  inflar el contexto estático.
-- Recap chain ya funciona (`ai_recap` de la sesión anterior).
+- Tool `buscar_en_historia` en el Lore Agent: busca en los resumenes de
+  eventos de TODAS las sesiones via `MemoryBuilder.search_memory` (el
+  contexto estatico solo trae los ultimos 20 canon).
+- `EventSummary` gana `status` (aditivo): la tool filtra CANON/APPROVED —
+  la memoria guarda todo, el agente solo lee canon. Misma regla que el
+  contexto estatico.
+- Alcance: eventos colgados de una sesion (los que `propose_session_events`
+  y la bitacora generan). Un evento sin `session_id` no aparece en la
+  busqueda — el contexto estatico lo cubre si es reciente.
+- Verificacion: `test_buscar_en_historia_solo_trae_canon` (canon aparece,
+  PROPOSED no, `extra=forbid` rechaza `session_id`).
 
 ## 4. Lo que NO se conecta (decisión explícita)
 

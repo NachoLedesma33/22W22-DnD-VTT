@@ -4131,6 +4131,52 @@ async def test_una_tool_que_propone_deja_la_propuesta_para_el_dm(client):
 
 
 @pytest.mark.asyncio
+async def test_buscar_en_historia_solo_trae_canon(client):
+    """La tool buscar_en_historia llega a TODAS las sesiones, pero solo
+    responde con eventos canon: un borrador PROPOSED nunca se lee como
+    historia."""
+    camp = (await client.post("/api/campaigns", json={"name": "Camp Historia"})).json()
+    ses = (
+        await client.post(
+            f"/api/campaigns/{camp['id']}/sessions",
+            json={"number": 1, "date": "2026-10-21", "title": "Sesion 1"},
+        )
+    ).json()
+
+    from database import async_session
+    from models import Event
+    from core.agents.tools import ToolContext, run_tool
+
+    async with async_session() as db:
+        db.add(Event(
+            campaign_id=camp["id"], session_id=ses["id"], type="EVENT",
+            actor_id="", description="El rey fue asesinado en la cripta del norte",
+            status="CANON",
+        ))
+        db.add(Event(
+            campaign_id=camp["id"], session_id=ses["id"], type="EVENT",
+            actor_id="", description="BORRADOR_SECRETO_el pozo tiene un tesoro",
+            status="PROPOSED",
+        ))
+        await db.commit()
+
+        ctx = ToolContext(campaign_id=camp["id"], db=db)
+        out = await run_tool("buscar_en_historia", {"consulta": "rey"}, ctx)
+        assert "rey fue asesinado" in out, out
+
+        out2 = await run_tool("buscar_en_historia", {"consulta": "tesoro"}, ctx)
+        assert "BORRADOR_SECRETO" not in out2, out2
+        assert "No se encontro" in out2
+
+        # Argumentos extra se rechazan (extra=forbid).
+        try:
+            await run_tool("buscar_en_historia", {"consulta": "rey", "session_id": "x"}, ctx)
+            assert False, "debia rechazar session_id"
+        except Exception:
+            pass
+
+
+@pytest.mark.asyncio
 async def test_la_tool_de_proponer_no_elige_sesion_ni_campana(client):
     """El perimetro: la tool cuelga el evento en SU campana, siempre.
 

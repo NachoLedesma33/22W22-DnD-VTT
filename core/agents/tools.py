@@ -243,6 +243,58 @@ register(
 )
 
 
+class BuscarEnHistoriaArgs(BaseModel):
+    """Texto a buscar en la historia de la campana (todas las sesiones)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    consulta: str = Field(min_length=2, max_length=200)
+
+
+async def _buscar_en_historia(ctx: ToolContext, args: dict) -> str:
+    """Busca en TODA la historia canon, no solo los ultimos 20 eventos.
+
+    El contexto estatico del Lore Agent trae los eventos canon recientes;
+    esta tool llega a los resumenes de todas las sesiones via
+    `MemoryBuilder.search_memory`. Filtra a CANON/APPROVED: un borrador
+    (PROPOSED/REJECTED) nunca se responde como si fuera historia.
+    """
+    parsed = BuscarEnHistoriaArgs(**(args or {}))
+    db = ctx.db
+    if db is None:
+        return "No hay base de datos para buscar en la historia."
+
+    from core.memory.builder import MemoryBuilder
+
+    results = await MemoryBuilder(db).search_memory(ctx.campaign_id, parsed.consulta)
+    canon = [
+        r for r in results
+        if (r.status or "").upper() in ("CANON", "APPROVED")
+    ]
+    lines = [
+        f"Sesion {r.session_number} — [{r.event_type}] {r.description}"
+        + (f" ({r.actor})" if r.actor else "")
+        + (f" en {r.location}" if r.location else "")
+        for r in canon[:15]
+    ]
+    return "\n".join(lines) or "No se encontro nada en la historia canon con esa consulta."
+
+
+register(
+    ToolSpec(
+        name="buscar_en_historia",
+        description=(
+            "Busca en toda la historia de la campana (todas las sesiones), "
+            "no solo los eventos recientes. Usala cuando la pregunta sea "
+            "sobre algo viejo: un evento, un personaje, un lugar del pasado."
+        ),
+        parameters=BuscarEnHistoriaArgs.model_json_schema(),
+        handler=_buscar_en_historia,
+        writes=False,
+    )
+)
+
+
 class ProponerEventoArgs(BaseModel):
     """Un evento propuesto. Nace PROPOSED: el DM lo autoriza (o lo rechaza).
 

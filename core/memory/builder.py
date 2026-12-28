@@ -63,6 +63,7 @@ class MemoryBuilder:
                     location=loc_names.get(ev.location_id, ev.location_id) if ev.location_id else None,
                     session_number=sess.number,
                     importance="high" if ev.type in ("combat", "discovery", "quest") else "normal",
+                    status=ev.status or "",
                 )
                 for ev in sess_events
             ]

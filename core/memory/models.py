@@ -15,6 +15,9 @@ class EventSummary:
     location: str | None = None
     session_number: int = 0
     importance: str = "normal"
+    # Estado del evento en canon (PROPOSED/CANON/...): las tools de agentes
+    # filtran por esto — la memoria guarda todo, el prompt solo canon.
+    status: str = ""
 
 
 @dataclass
