@@ -466,8 +466,30 @@ def test_character_for_prompt_saca_las_notas_del_jugador():
         "player_notes": INJECTION,
     }
     payload = character_for_prompt(fila)
-    assert payload == {"name": "Aria", "description": "picaro"}
+    assert payload == {"name": "Aria", "description": "picaro", "race": "", "class_": ""}
     assert "player_notes" not in payload
+
+
+def test_build_context_muestra_raza_clase_ubicacion_y_handouts():
+    """La whitelist de ficha incluye race/class/location (campos del DM, no
+    texto libre) y los handouts visibles para jugadores entran como seccion."""
+    from core.agents.context_manager import build_context
+
+    ctx = build_context(
+        campaign_name="Camp",
+        characters=[{
+            "name": "Aria", "description": "picara",
+            "race": "Elfa", "class_": "Exploradora", "location": "Taberna",
+        }],
+        handouts=[{"title": "Nota del reino", "content": "El rey esta en la cripta."}],
+    )
+    assert "Aria: picara [race: Elfa, class: Exploradora, location: Taberna]" in ctx.text
+    assert "Handouts:\n- Nota del reino: El rey esta en la cripta." in ctx.text
+
+    # Sin extras cargados la linea queda como antes.
+    ctx2 = build_context(characters=[{"name": "Borin", "description": "enano"}])
+    assert "Borin: enano" in ctx2.text
+    assert "[" not in ctx2.text.split("Borin")[1].split("\n")[0]
 
 
 def test_la_config_de_ia_vive_en_la_raiz_del_repo():

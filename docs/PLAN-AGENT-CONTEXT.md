@@ -26,12 +26,12 @@ Heredadas de `core/agents/context_manager.py` y `docs/system/AGENTS.md`:
 |---|---|---|---|---|---|---|---|
 | `Session.raw_notes` (bitácora) | ✅ principal | ✅ tool `consultar_estado` | ✅ | — | — | — | ✅ normaliza |
 | `Event` (canon) | propone nuevos | ✅ últimos 20 canon | vía sesión | ✅ engine | — | — | — |
-| `Character`/`NPC` name+desc | ✅ | ✅ | — | ✅ | — | — | — |
+| `Character`/`NPC` name+desc+race+class+location | ✅ | ✅ | — | ✅ | — | — | — |
 | `Location` name+desc | — | ✅ | — | ✅ | — | — | — |
 | `Quest` title+status | — | ✅ | — | ✅ | — | — | — |
 | `Scene.notes` | — | — | — | — | ✅ `scene_id` en `/agents/scene` | — | — |
 | `DMNotebook` | — | ✅ opt-in `ai_context` | — | — | — | — | — |
-| `Handout` | — | — | — | — | — | — | — |
+| `Handout` (visible_to_players=1) | — | ✅ | — | — | — | — | — |
 | `player_notes` / `Player.notes` | ❌ excluido a propósito | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `Campaign.description` | ✅ | ✅ | ✅ | — | — | — | — |
 
@@ -64,14 +64,20 @@ AgentPanel suma un selector de escena. `SceneAgent` ya envolvía en `<datos>`.
 - Verificación: `test_lore_recibe_solo_los_notebooks_opt_in` (flag off → no
   aparece; flag on → aparece dentro de `<datos>`; apagar el flag la saca).
 
-### Fase 3 — Cobertura de entidades (bajo riesgo, incremental)
+### Fase 3 — Cobertura de entidades — HECHO
 
-- `character_for_prompt` hoy = name+description. Evaluar agregar
-  `race`/`class_`/`location` (ya se agrega location en orchestrator) —
-  whitelist explícita, nunca `player_notes` ni campos de jugador.
-- `Location`: hoy name+description; evaluar `type`/`tags` si existen.
-- `Handout`: hoy no llega a ningún agente. Si el DM reparte handouts con
-  lore, agregar como sección opt-in en lore (mismo patrón que notebook).
+- `PROMPT_CHARACTER_FIELDS` = name + description + race + class_ (los dos
+  ultimos son campos estructurados de la ficha, no texto libre;
+  `player_notes` sigue afuera). `location` la inyectan las rutas como nombre
+  de la ubicacion actual. `build_context` renderiza los extras como
+  `[race: X, class: Y, location: Z]` solo cuando tienen valor.
+- `Handout`: entra al Lore Agent **sin flag nuevo** — solo los que tienen
+  `visible_to_players=1`, porque ese contenido ya es publico para la mesa
+  (no hay fuga nueva). Los handouts privados del DM (`0`) quedan afuera.
+  Seccion `Handouts` en `build_context`, mismo budget, contenido a 1500
+  chars, max 10. Mismo cableado en `/agents/lore` y orchestrator.
+- Verificacion: `test_build_context_muestra_raza_clase_ubicacion_y_handouts`
+  + `test_lore_recibe_handouts_publicos_y_ficha_enriquecida`.
 
 ### Fase 4 — Profundidad temporal (evaluar, no implementar aún)
 

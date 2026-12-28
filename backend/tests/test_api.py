@@ -3522,6 +3522,83 @@ async def test_lore_recibe_solo_los_notebooks_opt_in(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_lore_recibe_handouts_publicos_y_ficha_enriquecida(client, monkeypatch):
+    """Fase 3: los handouts con visible_to_players=1 entran al Lore Agent
+    (contenido ya publico para la mesa); los privados no. Y la ficha lleva
+    race/class/location, nunca player_notes."""
+    from uuid import uuid4
+
+    from infrastructure.ai.mock import MockProvider
+    import agent_routes
+
+    class SpyProvider(MockProvider):
+        def __init__(self):
+            self.prompts: list[str] = []
+
+        async def complete(self, messages, **kwargs):
+            self.prompts.append("\n".join(m.text for m in messages))
+            return await super().complete(messages, **kwargs)
+
+    spy = SpyProvider()
+    monkeypatch.setattr(agent_routes, "get_provider_for_agent", lambda *_args: spy)
+
+    reg = await client.post(
+        "/api/auth/register", json={"name": f"DM HO {uuid4().hex[:6]}", "pin": "1234"}
+    )
+    headers = {"Authorization": f"Bearer {reg.json()['token']}"}
+
+    camp = (await client.post("/api/campaigns", json={"name": "Camp HO"})).json()
+
+    loc = (
+        await client.post(
+            f"/api/campaigns/{camp['id']}/locations",
+            json={"name": "La cripta", "description": "sotano"},
+        )
+    ).json()
+    char = (
+        await client.post(
+            f"/api/campaigns/{camp['id']}/characters",
+            json={
+                "name": "Aria", "type": "player", "race": "Elfa", "class_name": "Exploradora",
+                "vigor": "/", "intelligence": "/", "dexterity": "/", "cunning": "/",
+                "player_notes": "NOTA_JUGADOR_SECRETA",
+            },
+        )
+    ).json()
+    await client.put(
+        f"/api/campaigns/{camp['id']}/characters/{char['id']}",
+        headers=headers,
+        json={"current_location_id": loc["id"]},
+    )
+
+    await client.post(
+        f"/api/campaigns/{camp['id']}/handouts",
+        headers=headers,
+        json={"title": "Bando real", "content": "HANDOUT_PUBLICO_LORE", "visible_to_players": True},
+    )
+    await client.post(
+        f"/api/campaigns/{camp['id']}/handouts",
+        headers=headers,
+        json={"title": "Borrador DM", "content": "HANDOUT_PRIVADO_DM", "visible_to_players": False},
+    )
+
+    res = await client.post(
+        f"/api/campaigns/{camp['id']}/agents/lore",
+        headers=headers,
+        json={"question": "¿Qué dice el bando?"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "success"
+    prompt = spy.prompts[-1]
+    assert "HANDOUT_PUBLICO_LORE" in prompt
+    assert "HANDOUT_PRIVADO_DM" not in prompt
+    # Ficha enriquecida: race/class/location dentro de la whitelist.
+    assert "Elfa" in prompt and "Exploradora" in prompt and "La cripta" in prompt
+    # Lo que escribe el jugador sigue afuera.
+    assert "NOTA_JUGADOR_SECRETA" not in prompt
+
+
+@pytest.mark.asyncio
 async def test_recap_del_agente_queda_guardado_en_la_sesion(client, monkeypatch):
     """El recap del agente se guarda: antes solo vivia en el navegador.
 

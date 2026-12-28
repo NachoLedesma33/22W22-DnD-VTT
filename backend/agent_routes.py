@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from database import get_session
-from models import Campaign, Session, Character, NPC, Location, Event, Quest, Scene, DMNotebook
+from models import Campaign, Session, Character, NPC, Location, Event, Quest, Scene, DMNotebook, Handout
 from core.agents.session_processor import SessionProcessor
 from core.agents.lore_agent import LoreAgent
 from core.agents.narrator import NarratorAgent
@@ -209,6 +209,17 @@ async def query_lore(
         ).order_by(DMNotebook.pinned.desc(), DMNotebook.updated_at.desc()).limit(10)
     )).scalars().all()
 
+    # Handouts que el DM ya muestra a los jugadores: contenido publico para
+    # la mesa, asi que no hay fuga nueva al agente del DM.
+    handouts = (await db.execute(
+        select(Handout).where(
+            Handout.campaign_id == campaign_id,
+            Handout.visible_to_players == 1,
+        ).order_by(Handout.updated_at.desc()).limit(10)
+    )).scalars().all()
+
+    loc_name = {l.id: l.name for l in locs}
+
     provider = get_provider_for_agent("lore")
     agent = LoreAgent(provider)
 
@@ -230,12 +241,22 @@ async def query_lore(
         # Lista blanca: del personaje solo el nombre y la descripcion de la
         # ficha. Las notas del jugador (`player_notes`) no llegan al prompt
         # del DM (son texto libre del jugador, no lore).
-        characters=[character_for_prompt(c) for c in chars],
-        npcs=[character_for_prompt(n) for n in npcs],
+        characters=[
+            {**character_for_prompt(c), "location": loc_name.get(c.current_location_id or "", "")}
+            for c in chars
+        ],
+        npcs=[
+            {**character_for_prompt(n), "location": loc_name.get(n.current_location_id or "", "")}
+            for n in npcs
+        ],
         locations=[{"name": l.name, "description": l.description} for l in locs],
         notebooks=[
             {"title": n.title, "content": (n.content or "")[:1500]}
             for n in notebooks
+        ],
+        handouts=[
+            {"title": h.title, "content": (h.content or "")[:1500]}
+            for h in handouts
         ],
         events=[{"type": e.type, "description": e.description, "status": e.status} for e in events],
     )

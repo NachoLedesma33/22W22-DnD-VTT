@@ -26,8 +26,25 @@ CONTEXT_RULE = (
 
 # Lo que el DM controla y puede entrar al prompt de un agente. Todo lo demas
 # de la ficha (las notas del jugador) queda afuera: es texto libre del
-# jugador, no lore de la campana.
-PROMPT_CHARACTER_FIELDS = ("name", "description")
+# jugador, no lore de la campana. `location` no es columna: la inyectan las
+# rutas (nombre de la ubicacion actual), igual que en el orchestrator.
+PROMPT_CHARACTER_FIELDS = ("name", "description", "race", "class_")
+
+# Campos extra de la ficha que se muestran en la linea de entidad cuando la
+# ruta los provee (whitelist; `class_` es el atributo Python de la columna
+# "class").
+_ENTITY_EXTRA_LABELS = (("race", "race"), ("class_", "class"), ("location", "location"))
+
+
+def _entity_line(entity: dict[str, str]) -> str:
+    name = entity.get("name", "?")
+    desc = entity.get("description") or "no description"
+    extras = ", ".join(
+        f"{label}: {entity[key]}"
+        for key, label in _ENTITY_EXTRA_LABELS
+        if entity.get(key)
+    )
+    return f"{name}: {desc}" + (f" [{extras}]" if extras else "")
 
 
 def wrap_data(text: str) -> str:
@@ -103,6 +120,7 @@ def build_context(
     npcs: list[dict[str, str]] | None = None,
     locations: list[dict[str, str]] | None = None,
     notebooks: list[dict[str, str]] | None = None,
+    handouts: list[dict[str, str]] | None = None,
     events: list[dict[str, Any]] | None = None,
     profile: ContextProfile | None = None,
 ) -> BuiltContext:
@@ -120,13 +138,9 @@ def build_context(
     elif campaign_name or campaign_description:
         head_parts.append(f"Campaign: {campaign_name}: {campaign_description or ''}".rstrip(": "))
     if characters:
-        head_parts.append(_section("Characters", [
-            f"{c.get('name', '?')}: {c.get('description', 'no description')}" for c in characters
-        ]))
+        head_parts.append(_section("Characters", [_entity_line(c) for c in characters]))
     if npcs:
-        head_parts.append(_section("NPCs", [
-            f"{n.get('name', '?')}: {n.get('description', 'no description')}" for n in npcs
-        ]))
+        head_parts.append(_section("NPCs", [_entity_line(n) for n in npcs]))
     if locations:
         head_parts.append(_section("Locations", [
             f"{l.get('name', '?')}: {l.get('description', 'no description')}" for l in locations
@@ -136,6 +150,12 @@ def build_context(
     if notebooks:
         head_parts.append(_section("DM Notebooks", [
             f"{n.get('title', '?')}: {n.get('content', '')}" for n in notebooks
+        ]))
+    # Handouts que el DM ya reparte a los jugadores (visible_to_players=1):
+    # no hay fuga nueva, el contenido ya es publico para la mesa.
+    if handouts:
+        head_parts.append(_section("Handouts", [
+            f"{h.get('title', '?')}: {h.get('content', '')}" for h in handouts
         ]))
     head = "\n\n".join(p for p in head_parts if p)
 

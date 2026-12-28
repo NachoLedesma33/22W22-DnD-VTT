@@ -94,6 +94,7 @@ class LoreAgent(BaseAgent):
         npcs: list[dict[str, str]] | None = None,
         locations: list[dict[str, str]] | None = None,
         notebooks: list[dict[str, str]] | None = None,
+        handouts: list[dict[str, str]] | None = None,
         events: list[dict[str, str]] | None = None,
         history: list[dict[str, str]] | None = None,
         live_state: str = "",
@@ -109,6 +110,7 @@ class LoreAgent(BaseAgent):
             npcs=npcs,
             locations=locations,
             notebooks=notebooks,
+            handouts=handouts,
             events=events,
         )
         context_str = context.text or "No campaign context available."
