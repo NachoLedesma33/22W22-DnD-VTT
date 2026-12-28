@@ -3370,6 +3370,82 @@ async def test_agentes_ingest_world_state_y_scene(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_scene_agent_recibe_las_notas_de_la_escena(client, monkeypatch):
+    """Con `scene_id`, el Scene Agent diseña sobre la escena real de la campana
+    (nombre + descripcion + notas del DM), no solo sobre texto libre. Y un
+    scene_id de otra campana da 404."""
+    from uuid import uuid4
+
+    from infrastructure.ai.mock import MockProvider
+    import agent_routes
+
+    class SpyProvider(MockProvider):
+        def __init__(self):
+            self.prompts: list[str] = []
+
+        async def complete(self, messages, **kwargs):
+            self.prompts.append("\n".join(m.text for m in messages))
+            return await super().complete(messages, **kwargs)
+
+    spy = SpyProvider()
+    monkeypatch.setattr(agent_routes, "get_provider_for_agent", lambda *_args: spy)
+
+    reg = await client.post(
+        "/api/auth/register", json={"name": f"DM SceneCtx {uuid4().hex[:6]}", "pin": "1234"}
+    )
+    headers = {"Authorization": f"Bearer {reg.json()['token']}"}
+
+    camp = (await client.post("/api/campaigns", json={"name": "Camp SceneCtx"})).json()
+    scene = (
+        await client.post(
+            f"/api/campaigns/{camp['id']}/scenes",
+            json={"name": "La cripta", "description": "Sotano inundado"},
+        )
+    ).json()
+    await client.put(
+        f"/api/campaigns/{camp['id']}/scenes/{scene['id']}",
+        headers=headers,
+        json={"notes": "El pozo huele a azufre. Hay un altar al fondo."},
+    )
+
+    res = await client.post(
+        f"/api/campaigns/{camp['id']}/agents/scene",
+        headers=headers,
+        json={"scene_id": scene["id"], "scene_description": "Mas terror", "mood": "dread"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "success"
+    prompt = spy.prompts[-1]
+    assert "La cripta" in prompt
+    assert "Sotano inundado" in prompt
+    assert "El pozo huele a azufre" in prompt
+    assert "Mas terror" in prompt
+
+    # Sin scene_id ni descripcion -> error controlado, no prompt vacio.
+    res = await client.post(
+        f"/api/campaigns/{camp['id']}/agents/scene",
+        headers=headers,
+        json={},
+    )
+    assert res.json()["status"] == "error"
+
+    # scene_id de otra campana -> 404.
+    otra = (await client.post("/api/campaigns", json={"name": "Otra"})).json()
+    scene_ajena = (
+        await client.post(
+            f"/api/campaigns/{otra['id']}/scenes",
+            json={"name": "Ajena"},
+        )
+    ).json()
+    res = await client.post(
+        f"/api/campaigns/{camp['id']}/agents/scene",
+        headers=headers,
+        json={"scene_id": scene_ajena["id"]},
+    )
+    assert res.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_recap_del_agente_queda_guardado_en_la_sesion(client, monkeypatch):
     """El recap del agente se guarda: antes solo vivia en el navegador.
 

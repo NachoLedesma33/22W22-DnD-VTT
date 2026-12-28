@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, apiPost } from '@/lib/api';
+import { api, apiPost, type Scene } from '@/lib/api';
 
 interface SessionProcessResult {
   summary: string;
@@ -119,6 +119,8 @@ export default function AgentPanel() {
   const [worldQuestion, setWorldQuestion] = useState('');
   const [sceneConfigDesc, setSceneConfigDesc] = useState('');
   const [sceneMood, setSceneMood] = useState('');
+  const [sceneId, setSceneId] = useState('');
+  const [scenes, setScenes] = useState<Scene[]>([]);
   const [result, setResult] = useState<AgentResponse | null>(null);
   // El hilo del advisor: lo mantiene el panel y viaja al backend como dato
   // del contexto (asi una repregunta entiende de que se habla).
@@ -241,6 +243,13 @@ export default function AgentPanel() {
     }
   };
 
+  // Las escenas de la campana alimentan al diseñador: el backend arma el
+  // contexto con nombre + descripcion + notas del DM de la escena elegida.
+  useEffect(() => {
+    if (!campaignId || activeTab !== 'scene') return;
+    api.scenes.list(campaignId).then(setScenes).catch(() => setScenes([]));
+  }, [campaignId, activeTab]);
+
   const handleScene = async () => {
     if (!campaignId) return;
     setLoading(true);
@@ -248,7 +257,11 @@ export default function AgentPanel() {
     try {
       const data = await apiPost<AgentResponse>(
         `/campaigns/${campaignId}/agents/scene`,
-        { scene_description: sceneConfigDesc.trim(), mood: sceneMood.trim() }
+        {
+          scene_description: sceneConfigDesc.trim(),
+          mood: sceneMood.trim(),
+          scene_id: sceneId || undefined,
+        }
       );
       setResult(data);
     } catch (e: unknown) {
@@ -465,6 +478,22 @@ export default function AgentPanel() {
       {activeTab === 'scene' && (
         <div className="grid gap-4 mb-6">
           <div>
+            <label className="block text-sm text-[var(--text-secondary)] mb-1">Escena de la campaña (opcional)</label>
+            <select
+              value={sceneId}
+              onChange={(e) => setSceneId(e.target.value)}
+              className="w-full bg-[var(--bg-secondary)] border border-[var(--bg-tertiary)] rounded px-3 py-2 text-sm"
+            >
+              <option value="">Escribir la descripción a mano…</option>
+              {scenes.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+            <p className="text-[11px] text-[var(--text-secondary)] mt-1">
+              Si elegís una escena, el agente usa su nombre, descripción y notas del DM como contexto.
+            </p>
+          </div>
+          <div>
             <label className="block text-sm text-[var(--text-secondary)] mb-1">Descripción de la escena</label>
             <textarea
               value={sceneConfigDesc}
@@ -486,7 +515,7 @@ export default function AgentPanel() {
           </div>
           <button
             onClick={handleScene}
-            disabled={loading || !sceneConfigDesc.trim()}
+            disabled={loading || (!sceneConfigDesc.trim() && !sceneId)}
             className="self-start px-4 py-2 rounded bg-[var(--accent)] text-white text-sm font-medium hover:bg-[var(--accent-hover)] disabled:opacity-50"
           >
             {loading ? 'Proponiendo...' : 'Proponer configuración'}

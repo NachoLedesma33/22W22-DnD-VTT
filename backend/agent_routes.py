@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from database import get_session
-from models import Campaign, Session, Character, NPC, Location, Event, Quest
+from models import Campaign, Session, Character, NPC, Location, Event, Quest, Scene
 from core.agents.session_processor import SessionProcessor
 from core.agents.lore_agent import LoreAgent
 from core.agents.narrator import NarratorAgent
@@ -71,6 +71,10 @@ class WorldStateRequest(BaseModel):
 class SceneRequest(BaseModel):
     scene_description: str = ""
     mood: str = ""
+    # Si viene, el backend arma el contexto con la escena real de la campana
+    # (nombre + descripcion + notas del DM). El texto libre del body queda
+    # como pedido extra, no como reemplazo.
+    scene_id: str = ""
 
 
 @router.post("/campaigns/{campaign_id}/agents/process-session")
@@ -475,9 +479,31 @@ async def design_scene(
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found")
 
+    scene_ctx = ""
+    if body.scene_id:
+        scene = (await db.execute(
+            select(Scene).where(
+                Scene.id == body.scene_id,
+                Scene.campaign_id == campaign_id,
+            )
+        )).scalar_one_or_none()
+        if not scene:
+            raise HTTPException(status_code=404, detail="Scene not found")
+        parts = [f"Escena: {scene.name}"]
+        if scene.description:
+            parts.append(scene.description)
+        if scene.notes:
+            parts.append(f"Notas del DM: {scene.notes}")
+        scene_ctx = "\n".join(parts)
+
+    if scene_ctx and body.scene_description.strip():
+        scene_description = f"{scene_ctx}\n\nPedido del DM: {body.scene_description}"
+    else:
+        scene_description = body.scene_description or scene_ctx
+
     agent = SceneAgent(get_provider_for_agent("scene"))
     result = await agent.run(
-        scene_description=body.scene_description,
+        scene_description=scene_description,
         mood=body.mood,
     )
 
