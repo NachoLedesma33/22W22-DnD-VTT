@@ -99,6 +99,9 @@ graphify-out/
 .opencode/*
 !.opencode/skills/
 
+# Estado de sesiones de brainstorming (superpowers): efímero, local.
+.superpowers/
+
 # Serena (MCP de navegación semántica): config y cache locales del agente.
 .serena/
 
