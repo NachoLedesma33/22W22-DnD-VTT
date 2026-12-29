@@ -8,13 +8,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from database import get_session
-from models import Campaign, Session, Character, NPC, Location, Event, Quest, Scene, DMNotebook, Handout
+from models import Campaign, Session, Character, NPC, Location, Event, Quest, Scene, DMNotebook, Handout, WikiPage
 from core.agents.session_processor import SessionProcessor
 from core.agents.lore_agent import LoreAgent
 from core.agents.narrator import NarratorAgent
@@ -42,6 +42,23 @@ class LoreQueryRequest(BaseModel):
     # El hilo de la conversacion (preguntas y respuestas previas). El DM lo
     # mantiene en el panel; el backend lo arma como dato del contexto.
     history: list[dict[str, str]] = []
+
+
+class LocalSearchRequest(BaseModel):
+    query: str
+    limit: int = 8
+    include_non_canon: bool = False
+    setting_preset: str | None = None
+    use_neural: bool = True
+
+
+class WikiPageCreateRequest(BaseModel):
+    title: str
+    content: str = ""
+    category: str = "lore"
+    setting_preset: str = "generic"
+    source_name: str = "manual"
+    status: str = "REFERENCE"
 
 
 class NarrateRequest(BaseModel):
@@ -572,3 +589,217 @@ async def agents_digest(
     nadie llame al modelo.
     """
     return await build_pending_digest(db, campaign_id)
+
+
+@router.post("/campaigns/{campaign_id}/agents/search")
+async def local_search(
+    campaign_id: str,
+    body: LocalSearchRequest,
+    db: AsyncSession = Depends(get_session),
+    _auth: AuthSession = Depends(require_dm),
+):
+    """Busqueda RAG local (SQLite FTS5 + BM25 + enlaces entre entidades).
+
+    **100% determinista, sin API key y sin gasto**: no lleva `campaign_budget`.
+    Respeta los mismos invariantes de canon/seguridad (`player_notes` nunca se
+    indexa; eventos `PROPOSED`/`REJECTED` quedan afuera salvo opt-in).
+    """
+    campaign = (await db.execute(
+        select(Campaign).where(Campaign.id == campaign_id)
+    )).scalar_one_or_none()
+    if not campaign:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    from core.agents.retrieval import search_campaign
+
+    preset = body.setting_preset
+    if not preset and isinstance(campaign.settings_json, dict):
+        preset = campaign.settings_json.get("setting_preset")
+
+    result = await search_campaign(
+        db,
+        campaign_id,
+        body.query,
+        limit=body.limit,
+        include_non_canon=body.include_non_canon,
+        setting_preset=preset,
+        use_neural=body.use_neural,
+    )
+    return {
+        "agent_id": "local-search",
+        "status": "success",
+        "data": result.to_dict(),
+        "error": None,
+    }
+
+
+@router.get("/campaigns/{campaign_id}/agents/search/capabilities")
+async def local_search_capabilities(
+    campaign_id: str,
+    db: AsyncSession = Depends(get_session),
+    _auth: AuthSession = Depends(require_dm),
+):
+    """Report which local RAG accelerators are installed in this backend."""
+    campaign = (await db.execute(
+        select(Campaign).where(Campaign.id == campaign_id)
+    )).scalar_one_or_none()
+    if not campaign:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    from core.agents.retrieval_semantic import rag_capabilities
+
+    return rag_capabilities()
+
+
+def _serialize_wiki_page(page: WikiPage) -> dict:
+    return {
+        "id": page.id,
+        "campaign_id": page.campaign_id,
+        "title": page.title,
+        "slug": page.slug,
+        "category": page.category,
+        "setting_preset": page.setting_preset,
+        "content": page.content,
+        "source_name": page.source_name,
+        "status": page.status,
+        "created_at": page.created_at.isoformat() if page.created_at else None,
+        "updated_at": page.updated_at.isoformat() if page.updated_at else None,
+    }
+
+
+def _convert_uploaded_to_markdown(filename: str, raw: bytes) -> str:
+    """Convert uploaded doc to Markdown using MarkItDown when available."""
+    import tempfile
+
+    ext = Path(filename).suffix.lower() or ".txt"
+    if ext in (".md", ".markdown", ".txt", ".csv", ".json"):
+        return raw.decode("utf-8", errors="replace").strip()
+
+    try:
+        from markitdown import MarkItDown
+
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+            tmp.write(raw)
+            tmp_path = Path(tmp.name)
+        try:
+            md = MarkItDown()
+            converted = md.convert(str(tmp_path))
+            text = (getattr(converted, "text_content", "") or "").strip()
+            if text:
+                return text
+        finally:
+            tmp_path.unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+    return raw.decode("utf-8", errors="replace").strip()
+
+
+@router.get("/campaigns/{campaign_id}/wiki")
+async def list_wiki_pages(
+    campaign_id: str,
+    db: AsyncSession = Depends(get_session),
+    _auth: AuthSession = Depends(require_dm),
+):
+    rows = (await db.execute(
+        select(WikiPage)
+        .where(WikiPage.campaign_id == campaign_id)
+        .order_by(WikiPage.updated_at.desc())
+    )).scalars().all()
+    return [_serialize_wiki_page(r) for r in rows]
+
+
+@router.post("/campaigns/{campaign_id}/wiki")
+async def create_wiki_page(
+    campaign_id: str,
+    body: WikiPageCreateRequest,
+    db: AsyncSession = Depends(get_session),
+    _auth: AuthSession = Depends(require_dm),
+):
+    campaign = (await db.execute(
+        select(Campaign).where(Campaign.id == campaign_id)
+    )).scalar_one_or_none()
+    if not campaign:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Title is required")
+
+    safe_status = body.status.upper() if body.status.upper() in ("REFERENCE", "CANON_REF") else "REFERENCE"
+    slug = "".join(ch.lower() if ch.isalnum() else "-" for ch in title).strip("-")
+    page = WikiPage(
+        campaign_id=campaign_id,
+        title=title[:200],
+        slug=slug[:120],
+        category=body.category.strip()[:60] or "lore",
+        setting_preset=body.setting_preset.strip()[:40] or "generic",
+        content=body.content[:200_000],
+        source_name=body.source_name.strip()[:200] or "manual",
+        status=safe_status,
+    )
+    db.add(page)
+    await db.commit()
+    await db.refresh(page)
+    return _serialize_wiki_page(page)
+
+
+@router.post("/campaigns/{campaign_id}/wiki/import")
+async def import_wiki_file(
+    campaign_id: str,
+    file: UploadFile = File(...),
+    category: str = Form("lore"),
+    setting_preset: str = Form("generic"),
+    db: AsyncSession = Depends(get_session),
+    _auth: AuthSession = Depends(require_dm),
+):
+    """Import a Markdown, TXT, HTML, DOCX, or PDF file as a REFERENCE WikiPage."""
+    campaign = (await db.execute(
+        select(Campaign).where(Campaign.id == campaign_id)
+    )).scalar_one_or_none()
+    if not campaign:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    filename = Path(file.filename or "wiki.md").name
+    raw = await file.read(10 * 1024 * 1024 + 1)
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Archivo demasiado grande (máximo 10 MB)")
+    if not raw:
+        raise HTTPException(status_code=400, detail="El archivo está vacío")
+
+    content = _convert_uploaded_to_markdown(filename, raw)
+    if not content:
+        raise HTTPException(status_code=400, detail="No se pudo extraer texto del archivo")
+
+    title = Path(filename).stem.replace("_", " ").replace("-", " ").strip() or "Página Wiki"
+    slug = "".join(ch.lower() if ch.isalnum() else "-" for ch in title).strip("-")
+    page = WikiPage(
+        campaign_id=campaign_id,
+        title=title[:200],
+        slug=slug[:120],
+        category=category.strip()[:60] or "lore",
+        setting_preset=setting_preset.strip()[:40] or "generic",
+        content=content[:200_000],
+        source_name=filename[:200],
+        status="REFERENCE",
+    )
+    db.add(page)
+    await db.commit()
+    await db.refresh(page)
+    return _serialize_wiki_page(page)
+
+
+@router.delete("/campaigns/{campaign_id}/wiki/{page_id}")
+async def delete_wiki_page(
+    campaign_id: str,
+    page_id: str,
+    db: AsyncSession = Depends(get_session),
+    _auth: AuthSession = Depends(require_dm),
+):
+    page = (await db.execute(
+        select(WikiPage).where(WikiPage.id == page_id, WikiPage.campaign_id == campaign_id)
+    )).scalar_one_or_none()
+    if not page:
+        raise HTTPException(status_code=404, detail="Wiki page not found")
+    await db.delete(page)
+    await db.commit()
+    return {"deleted": True, "id": page_id}

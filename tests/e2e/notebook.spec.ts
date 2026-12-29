@@ -67,7 +67,7 @@ test.describe('DM Notebook', () => {
     await panel.getByRole('button', { name: '+ Nueva nota' }).click();
     await getPromise;
 
-    await expect(panel.locator('input')).toHaveValue('Nueva nota');
+    await expect(panel.getByTestId('notebook-title')).toHaveValue('Nueva nota');
     await expect(panel.locator('textarea')).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Guardar', exact: true })).toBeVisible();
   });
@@ -80,7 +80,7 @@ test.describe('DM Notebook', () => {
     await panel.getByRole('button', { name: '+ Nueva nota' }).click();
     await getPromise;
 
-    await panel.locator('input').fill('Loot de la mazmorra');
+    await panel.getByTestId('notebook-title').fill('Loot de la mazmorra');
     await panel
       .locator('textarea')
       .fill('El cofre está bajo el altar. Código: 7-3-1');
@@ -213,9 +213,13 @@ test.describe('DM Notebook', () => {
     await openDashboard(page, campaign.id);
     const panel = await openNotebook(page);
 
-    page.on('dialog', (dialog) => dialog.accept());
     await panel.getByRole('button', { name: /Nota basura/ }).click();
     await panel.getByTitle('Eliminar').click();
+
+    // La confirmación es una modal propia (ConfirmModal), no un dialog nativo
+    const modal = panel.getByTestId('confirm-modal');
+    await expect(modal).toBeVisible();
+    await modal.getByTestId('confirm-modal-confirm').click();
 
     await expect(panel.getByText('Nota basura')).toHaveCount(0);
     await expect(panel.getByText(/Sin notas todavía/)).toBeVisible();

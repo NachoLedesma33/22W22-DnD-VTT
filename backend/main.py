@@ -38,6 +38,8 @@ from character_routes import router as character_router
 from ability_routes import router as ability_router
 from upload_routes import router as upload_router
 from session_routes import router as session_router
+from session_log_routes import router as session_log_router
+from scene_note_routes import router as scene_note_router
 from event_routes import router as event_router
 from player_routes import router as player_router
 from scene_routes import router as scene_router
@@ -84,6 +86,19 @@ async def lifespan(_app: FastAPI):
     except Exception as e:  # noqa: BLE001
         logger.warning(f"No se pudo migrar la config de IA: {e}")
     logger.info("Database initialized")
+    if os.getenv("ROLEITO_SKIP_RAG_WARMUP") != "1":
+        import threading
+
+        def _warm_rag() -> None:
+            try:
+                from core.agents.retrieval_semantic import warm_models
+
+                warm_models()
+                logger.info("Modelos RAG locales listos")
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Warmup RAG omitido: %s", e)
+
+        threading.Thread(target=_warm_rag, name="rag-warmup", daemon=True).start()
     yield
     logger.info("Shutting down 22W22 API")
 
@@ -180,6 +195,8 @@ app.include_router(character_router, prefix="/api")
 app.include_router(ability_router, prefix="/api")
 app.include_router(upload_router, prefix="/api")
 app.include_router(session_router, prefix="/api")
+app.include_router(session_log_router, prefix="/api")
+app.include_router(scene_note_router, prefix="/api")
 app.include_router(event_router, prefix="/api")
 app.include_router(player_router, prefix="/api")
 app.include_router(scene_router, prefix="/api")

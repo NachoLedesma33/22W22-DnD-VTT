@@ -1,0 +1,9 @@
+# Optional local RAG power-up stack (zero external API keys, CPU/ONNX).
+# Install with: pip install -r backend/requirements-rag.txt
+# Kept separate from requirements.txt so CI stays lightweight; core/agents/retrieval.py
+# degrades gracefully when any of these packages are absent.
+rapidfuzz>=3.9.0
+sqlite-vec>=0.1.6
+fastembed>=0.4.2
+flashrank>=0.2.9
+markitdown>=0.1.0

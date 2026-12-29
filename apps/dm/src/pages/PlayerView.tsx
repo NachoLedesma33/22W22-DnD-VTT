@@ -1099,6 +1099,10 @@ export default function PlayerView() {
   // unidad por tick de 90 ms (≈11 u/s); ahora es por segundo, tick fino y con
   // default 2× el jugador siente el cambio y lo puede bajar con el slider.
   const MOVE_UPS = 12;
+  // Auto-aim del VFX de "Usar": alcance máximo para tomar un token como objetivo
+  // y distancia del disparo hacia el facing cuando no hay nadie cerca.
+  const AIM_RANGE = 40;
+  const AIM_FALLBACK = 12;
 
   useEffect(() => {
     const c = choiceRef.current;
@@ -1359,10 +1363,40 @@ export default function PlayerView() {
       }
       const sceneChar = data.characters.find((c) => c.id === mySceneCharId);
       const pos = wasdTargetRef.current ?? sceneChar;
-      const point: [number, number, number] = pos ? [pos.x, 0.6, pos.z] : [0, 0.6, 0];
+      const px = pos?.x ?? 0;
+      const pz = pos?.z ?? 0;
+      // Punto de mira del VFX. Mandar from == to colapsa los efectos
+      // direccionales (stream/projectil) a una llamita sobre el token: se
+      // apunta al personaje visible más cercano y, sin objetivo, hacia donde
+      // mira el token. Las habilidades centradas en uno mismo no necesitan
+      // objetivo.
+      const SELF_VFX = new Set<VfxType>(['heal', 'barrier', 'frostnova']);
+      let aimX = px;
+      let aimZ = pz;
+      if (spell.vfx_type && !SELF_VFX.has(spell.vfx_type as VfxType)) {
+        let bestD = AIM_RANGE * AIM_RANGE;
+        let found = false;
+        for (const c of data.characters) {
+          if (c.id === mySceneCharId) continue;
+          const d = (c.x - px) ** 2 + (c.z - pz) ** 2;
+          if (d <= bestD) {
+            bestD = d;
+            aimX = c.x;
+            aimZ = c.z;
+            found = true;
+          }
+        }
+        if (!found) {
+          const rot = pos?.rotation ?? sceneChar?.rotation ?? lastMoveDirRef.current;
+          aimX = px + Math.sin(rot) * AIM_FALLBACK;
+          aimZ = pz + Math.cos(rot) * AIM_FALLBACK;
+        }
+      }
+      const point: [number, number, number] = [px, 0.6, pz];
+      const target: [number, number, number] = [aimX, 0.6, aimZ];
       setUsingSpellId(spell.id);
       try {
-        const used = await api.abilities.use(data.campaign_id, spell.id, myChar.id, { from: point, to: point });
+        const used = await api.abilities.use(data.campaign_id, spell.id, myChar.id, { from: point, to: target });
         setMyChar(used.character);
       } catch {
         // sin respuesta no hay nada que descontar: la ficha queda como estaba

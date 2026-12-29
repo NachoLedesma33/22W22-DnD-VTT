@@ -16,6 +16,11 @@ export interface VfxEffect {
   /** Altura Y del medio del modelo 3D en `from`/`to` (coords locales del efecto). Solo si el token es GLTF medido; si no, undefined y se usa la altura fija. */
   anchorFromY?: number;
   anchorToY?: number;
+  /** Altura del piso bajo `from`/`to` (coords locales del efecto): los decalcos
+   *  de suelo (discos, anillos, manchas) se apoyan acá en vez de en y=0, así un
+   *  submapa elevado no los deja enterrados. Sin definir → offsetY (mapa base). */
+  groundFromY?: number;
+  groundToY?: number;
 }
 
 /** Radio del área de efecto used para areaPoints (lluvia de flechas). */
@@ -1709,7 +1714,9 @@ function buildLayer(
   areaPoints?: [number, number][],
   anchorFromY?: number,
   anchorToY?: number,
+  groundY?: number,
 ): Layer {
+  const gy = groundY ?? offsetY;
   const particles: Particle[] = [];
   const paramList: number[] = [];
   const flow = basis(to[0] - from[0], 0, to[2] - from[2]);
@@ -1777,7 +1784,7 @@ function buildLayer(
       const rr = Math.sqrt(rnd()) * (cfg.spread || 1);
       ox = anchor[0] + Math.cos(theta) * rr + (rnd() - 0.5) * 0.15;
       oz = anchor[2] + Math.sin(theta) * rr + (rnd() - 0.5) * 0.15;
-      oy = cfg.anchor === 'from' ? from[1] + offsetY + 0.3 : offsetY + 0.05;
+      oy = cfg.anchor === 'from' ? from[1] + offsetY + 0.3 : gy + 0.05;
       dirX = 0; dirY = 1; dirZ = 0;
       curParams = [(rnd() - 0.5) * 0.55, (rnd() - 0.5) * 0.55, 0.24 + rnd() * 0.22, rnd() * Math.PI * 2];
     } else if (cfg.mode === 'bounce') {
@@ -1854,7 +1861,7 @@ function buildLayer(
       const vx0 = hx * vh;
       const vz0 = hz * vh;
       // impacto: y(t) = oy + vy0 t - ½ g t² = piso → raíz positiva de la caída
-      const floorY = offsetY + 0.02;
+      const floorY = gy + 0.02;
       const disc = vy0 * vy0 + 2 * g * (oy - floorY);
       const tImpact = Math.min(1.4, (vy0 + Math.sqrt(Math.max(0, disc))) / g);
       const ek = (1 - Math.exp(-k * tImpact)) / k;
@@ -2021,7 +2028,7 @@ function buildLayer(
   if (cfg.mode === 'blood' && particles.length) {
     const B = BLD;
     const k = B.drag;
-    const floorY = offsetY + 0.045;
+    const floorY = gy + 0.045;
     const mains: { x: number; z: number; yaw: number; sx: number; sy: number; birth: number; seed: number }[] = [];
     const sats: typeof mains = [];
     const rndSt = seededRandom((seed ^ 0x51ab) >>> 0);
@@ -2331,6 +2338,10 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
   const size = useThree((s) => s.size);
   const look = LOOKS[effect.type];
   const durationSec = effect.duration / 1000;
+  // Piso bajo cada extremo (submapas elevados). Sin dato → offsetY, que es la
+  // altura del mapa base: el comportamiento en el mapa principal no cambia.
+  const gFrom = effect.groundFromY ?? offsetY;
+  const gTo = effect.groundToY ?? offsetY;
 
   const engine = useMemo(() => {
     const seed = effect.id >>> 0;
@@ -2347,7 +2358,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       arrivalT = bulletSpeed ? Math.min(0.92, streamDist / (bulletSpeed * durationSec)) : 1;
     }
     const layers = look.layers.map((cfg, i) =>
-      buildLayer(cfg, (seed ^ Math.imul(i + 1, 40503)) >>> 0, durationSec, effect.type, effect.from, effect.to, offsetY, arrivalT, effect.areaPoints, effect.anchorFromY, effect.anchorToY),
+      buildLayer(cfg, (seed ^ Math.imul(i + 1, 40503)) >>> 0, durationSec, effect.type, effect.from, effect.to, offsetY, arrivalT, effect.areaPoints, effect.anchorFromY, effect.anchorToY, gTo),
     );
     // ── Rayos: saltos encadenados (from→to→areaPoints) o caída del cielo ──
     const boltEnds: Array<{ ax: number; ay: number; az: number; bx: number; by: number; bz: number }> = [];
@@ -2409,7 +2420,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       for (let i = 0; i < sc.count; i++) {
         const group = new THREE.Group();
         const ringPos = sc.origin === 'from' ? effect.from : effect.to;
-        group.position.set(ringPos[0], offsetY + 0.05, ringPos[2]);
+        group.position.set(ringPos[0], (sc.origin === 'from' ? gFrom : gTo) + 0.05, ringPos[2]);
         const rim = new THREE.Mesh(
           new THREE.RingGeometry(0.9, 1, 80),
           new THREE.MeshBasicMaterial({ color: sc.color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
@@ -2436,7 +2447,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       : null;
     if (ring) {
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(effect.to[0], offsetY + 0.04, effect.to[2]);
+      ring.position.set(effect.to[0], gTo + 0.04, effect.to[2]);
       ring.frustumCulled = false;
     }
     const impactFrom = look.impactFrom
@@ -2450,7 +2461,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       : null;
     if (impactFrom) {
       impactFrom.rotation.x = -Math.PI / 2;
-      impactFrom.position.set(effect.from[0], offsetY + 0.05, effect.from[2]);
+      impactFrom.position.set(effect.from[0], gFrom + 0.05, effect.from[2]);
       impactFrom.frustumCulled = false;
     }
     const decalFill = look.decal
@@ -2474,7 +2485,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
     for (const d of [decalFill, decalRim]) {
       if (!d) continue;
       d.rotation.x = -Math.PI / 2;
-      d.position.set(effect.to[0], offsetY + 0.035, effect.to[2]);
+      d.position.set(effect.to[0], gTo + 0.035, effect.to[2]);
       d.frustumCulled = false;
     }
     // sombras elípticas bajo cada punto de impacto de las flechas (fall)
@@ -2508,7 +2519,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
         }),
       );
       mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(effect.to[0], offsetY + 0.05, effect.to[2]);
+      mesh.position.set(effect.to[0], gTo + 0.05, effect.to[2]);
       mesh.frustumCulled = false;
       frost = { mesh, mat: mesh.material as THREE.MeshBasicMaterial, baseColor: (mesh.material as THREE.MeshBasicMaterial).color.clone() };
     }
@@ -2539,7 +2550,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
         const s = fp.radius * (0.55 + rnd() * 0.9);
         births[i] = (fp.birth[0] + (fp.birth[1] - fp.birth[0]) * rnd()) * durationSec;
         pos[i * 3] = effect.to[0] + Math.cos(theta) * rr;
-        pos[i * 3 + 1] = offsetY + 0.045;
+        pos[i * 3 + 1] = gTo + 0.045;
         pos[i * 3 + 2] = effect.to[2] + Math.sin(theta) * rr;
         _shadowV.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
         _shadowS.set(s, s, s);
@@ -2555,7 +2566,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
     if (look.column) {
       const cl = look.column;
       const group = new THREE.Group();
-      group.position.set(effect.to[0], offsetY, effect.to[2]);
+      group.position.set(effect.to[0], gTo, effect.to[2]);
       const mats: THREE.ShaderMaterial[] = [];
       // haz sin "tapa": alpha con degradado vertical (fade arriba/abajo) + borde suave (fresnel)
       const columnMat = (color: THREE.ColorRepresentation, opacity: number) => new THREE.ShaderMaterial({
@@ -2632,7 +2643,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
         }),
       );
       mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(effect.to[0], offsetY + 0.055 + gi * 0.002, effect.to[2]);
+      mesh.position.set(effect.to[0], gTo + 0.055 + gi * 0.002, effect.to[2]);
       mesh.frustumCulled = false;
       return { mesh, mat: mesh.material as THREE.MeshBasicMaterial, spec: g };
     });
@@ -2646,7 +2657,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
         }),
       );
       mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(effect.to[0], offsetY + 0.06 + i * 0.004, effect.to[2]);
+      mesh.position.set(effect.to[0], gTo + 0.06 + i * 0.004, effect.to[2]);
       mesh.frustumCulled = false;
       return { mesh, mat: mesh.material as THREE.MeshBasicMaterial, idx: i };
     }) : []);
@@ -2755,7 +2766,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
       const stagger = vc.stagger ?? 0.1;
       const swayK = vc.sway ?? 1;
       const _rndV = seededRandom((seed ^ 0x7a11) >>> 0);
-      const floorY = offsetY + 0.02;
+      const floorY = gTo + 0.02;
       vineTendrils = [];
       const spikeMats: THREE.Matrix4[] = [];
       const spikeCols: THREE.Color[] = [];
@@ -3288,7 +3299,7 @@ export function VfxBurst({ effect, offsetY = 0, sizeScale = 1 }: { effect: VfxEf
             const s = (0.35 + 0.65 * u) * (p.size * 2.2);
             _shadowS.set(s, s * 0.62, 1);
           }
-          _shadowM.compose(_shadowV.set(p.ex, offsetY + 0.05, p.ez), _shadowQ, _shadowS);
+          _shadowM.compose(_shadowV.set(p.ex, gTo + 0.05, p.ez), _shadowQ, _shadowS);
           engine.shadowMesh.setMatrixAt(si++, _shadowM);
         }
       }

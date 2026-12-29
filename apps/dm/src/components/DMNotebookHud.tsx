@@ -9,11 +9,14 @@ import {
   Pin,
   Scale,
   ScrollText,
+  Search,
   Trash2,
   Users,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import HudPanel from './HudPanel';
+import ConfirmModal from './ConfirmModal';
 import VoiceInputButton from './VoiceInputButton';
 import { api, DMNotebook, DMNotebookVersion } from '@/lib/api';
 
@@ -56,8 +59,10 @@ export default function DMNotebookHud({ campaignId, onClose }: DMNotebookHudProp
   const [titleDraft, setTitleDraft] = useState('');
   const [contentDraft, setContentDraft] = useState('');
   const [filterCat, setFilterCat] = useState<string>('all');
+  const [search, setSearch] = useState('');
   const [showVersions, setShowVersions] = useState(false);
   const [versions, setVersions] = useState<DMNotebookVersion[]>([]);
+  const [deleteTarget, setDeleteTarget] = useState<DMNotebook | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -78,9 +83,15 @@ export default function DMNotebookHud({ campaignId, onClose }: DMNotebookHudProp
     });
   }, [selectedId, campaignId]);
 
-  const filtered = filterCat === 'all'
-    ? notebooks
-    : notebooks.filter((n) => n.category === filterCat);
+  const query = search.trim().toLowerCase();
+  const filtered = notebooks.filter((n) => {
+    if (filterCat !== 'all' && n.category !== filterCat) return false;
+    if (!query) return true;
+    return (
+      n.title.toLowerCase().includes(query) ||
+      (n.content || '').toLowerCase().includes(query)
+    );
+  });
 
   const handleDictation = useCallback((text: string) => {
     setContentDraft((prev) => (prev ? `${prev} ${text}` : text));
@@ -105,16 +116,17 @@ export default function DMNotebookHud({ campaignId, onClose }: DMNotebookHudProp
     setEditing(false);
   }, [campaignId, selectedId, titleDraft, contentDraft]);
 
-  const handleDelete = useCallback(async (id: string) => {
-    if (!confirm('¿Eliminar esta nota?')) return;
-    await api.notebooks.delete(campaignId, id);
-    setNotebooks((prev) => prev.filter((n) => n.id !== id));
-    if (selectedId === id) {
+  const handleDelete = useCallback(async () => {
+    if (!deleteTarget) return;
+    await api.notebooks.delete(campaignId, deleteTarget.id);
+    setNotebooks((prev) => prev.filter((n) => n.id !== deleteTarget.id));
+    if (selectedId === deleteTarget.id) {
       setSelectedId(null);
       setEditing(false);
       setShowVersions(false);
     }
-  }, [campaignId, selectedId]);
+    setDeleteTarget(null);
+  }, [campaignId, selectedId, deleteTarget]);
 
   const handlePin = useCallback(async (id: string, pinned: number) => {
     const updated = await api.notebooks.update(campaignId, id, { pinned: pinned ? 0 : 1 });
@@ -161,6 +173,27 @@ export default function DMNotebookHud({ campaignId, onClose }: DMNotebookHudProp
   return (
     <HudPanel title="Cuaderno del DM" panelId="notebook" onClose={onClose} defaultX={Math.max(8, window.innerWidth - 380)} defaultY={120} defaultWidth={360}>
       <div className="space-y-3">
+        {/* Buscador */}
+        <div className="relative">
+          <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-[var(--text-secondary)]" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar en título o contenido..."
+            className="w-full text-[11px] bg-[var(--bg-secondary)] border border-[var(--bg-tertiary)] rounded pl-7 pr-7 py-1.5 text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:border-[var(--accent)] focus:outline-none"
+            data-testid="notebook-search"
+          />
+          {search && (
+            <button
+              onClick={() => setSearch('')}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              title="Limpiar búsqueda"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+
         {/* Category Filter */}
         <div className="flex items-center gap-1 flex-wrap">
           <button
@@ -234,6 +267,7 @@ export default function DMNotebookHud({ campaignId, onClose }: DMNotebookHudProp
                   onChange={(e) => setTitleDraft(e.target.value)}
                   className="flex-1 text-sm font-bold bg-transparent text-[var(--text-primary)] border-b border-[var(--bg-tertiary)] focus:border-[var(--accent)] focus:outline-none"
                   autoFocus
+                  data-testid="notebook-title"
                 />
               ) : (
                 <span className="flex-1 text-sm font-bold">{selected.title}</span>
@@ -267,7 +301,7 @@ export default function DMNotebookHud({ campaignId, onClose }: DMNotebookHudProp
               </button>
               <VoiceInputButton onResult={handleDictation} disabled={!editing} />
               <button
-                onClick={() => handleDelete(selected.id)}
+                onClick={() => setDeleteTarget(selected)}
                 className="text-[var(--text-secondary)] hover:text-red-400 text-xs"
                 title="Eliminar"
               >
@@ -345,33 +379,60 @@ export default function DMNotebookHud({ campaignId, onClose }: DMNotebookHudProp
           </div>
         ) : (
           /* Note List */
-          <div className="space-y-0.5 max-h-64 overflow-y-auto">
+          <div className="space-y-0.5 max-h-72 overflow-y-auto">
             {filtered.length === 0 ? (
               <p className="text-xs text-[var(--text-secondary)] text-center py-4">
-                Sin notas todavía. Hacé clic en "+ Nueva nota" para empezar.
+                {query
+                  ? `Sin resultados para «${search.trim()}».`
+                  : 'Sin notas todavía. Hacé clic en "+ Nueva nota" para empezar.'}
               </p>
             ) : (
-              filtered.map((n) => (
-                <button
-                  key={n.id}
-                  onClick={() => setSelectedId(n.id)}
-                  className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-tertiary)] transition-colors flex items-center gap-2"
-                >
-                  <CategoryGlyph category={n.category} />
-                  <span className="text-xs font-medium truncate flex-1 flex items-center gap-1">
-                    {n.pinned && <Pin className="h-3 w-3 shrink-0 text-amber-400" />}
-                    {n.ai_context ? <Bot className="h-3 w-3 shrink-0 text-emerald-400" /> : null}
-                    {n.title}
-                  </span>
-                  <span className="text-[10px] text-[var(--text-secondary)] shrink-0">
-                    {formatTime(n.updated_at)}
-                  </span>
-                </button>
-              ))
+              filtered.map((n) => {
+                const snippet = (n.content || '')
+                  .replace(/\s+/g, ' ')
+                  .trim()
+                  .slice(0, 90);
+                return (
+                  <button
+                    key={n.id}
+                    onClick={() => setSelectedId(n.id)}
+                    className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-tertiary)] transition-colors flex items-start gap-2"
+                  >
+                    <CategoryGlyph category={n.category} />
+                    <span className="flex-1 min-w-0">
+                      <span className="text-xs font-medium truncate flex items-center gap-1">
+                        {n.pinned && <Pin className="h-3 w-3 shrink-0 text-amber-400" />}
+                        {n.ai_context ? <Bot className="h-3 w-3 shrink-0 text-emerald-400" /> : null}
+                        {n.title}
+                      </span>
+                      {snippet && (
+                        <span className="block text-[10px] text-[var(--text-secondary)] truncate mt-0.5">
+                          {snippet}
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-[10px] text-[var(--text-secondary)] shrink-0 pt-0.5">
+                      {formatTime(n.updated_at)}
+                    </span>
+                  </button>
+                );
+              })
             )}
           </div>
         )}
       </div>
+
+      {/* Modal de confirmación para eliminar */}
+      <ConfirmModal
+        open={deleteTarget !== null}
+        title="Eliminar nota"
+        message={deleteTarget ? `¿Seguro que querés eliminar «${deleteTarget.title}»? Esta acción no se puede deshacer.` : ''}
+        confirmLabel="Eliminar"
+        cancelLabel="Cancelar"
+        variant="danger"
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </HudPanel>
   );
 }

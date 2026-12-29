@@ -71,6 +71,45 @@ class Session(Base):
         return data if isinstance(data, dict) and data else None
 
     campaign = relationship("Campaign", back_populates="sessions")
+    log_entries = relationship("SessionLogEntry", back_populates="session", order_by="SessionLogEntry.created_at")
+
+
+class SessionLogEntry(Base):
+    """Entrada individual de la bitácora de sesión.
+
+    Cada entrada es una nota timestamped que el DM agrega durante la partida.
+    A diferencia de `raw_notes` (un bloque de texto), la bitácora es una
+    secuencia cronológica de eventos/observaciones que el RAG puede indexar.
+    """
+
+    __tablename__ = "session_log_entries"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    session_id = Column(String, ForeignKey("sessions.id"), nullable=False)
+    text = Column(Text, nullable=False)
+    category = Column(String, default="note")  # note, event, decision, combat, roleplay
+    importance = Column(Integer, default=0)  # 0=normal, 1=important, 2=critical
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    session = relationship("Session", back_populates="log_entries")
+
+
+class SceneNote(Base):
+    """Nota individual de una escena (submapa o mapa principal).
+
+    `Scene.notes` sigue siendo el bloque libre de la escena (alimenta al Scene
+    Agent); `SceneNote` es la bitácora rápida del DM: muchas notas cortas con
+    timestamp, cada una editable y borrable. El RAG las indexa como `scene_note`.
+    """
+
+    __tablename__ = "scene_notes"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    scene_id = Column(String, ForeignKey("scenes.id"), nullable=False)
+    text = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class Character(Base):
@@ -563,3 +602,25 @@ class LightRequest(Base):
     token_id = Column(String, nullable=False)
     status = Column(String, default="pending")  # pending | granted | ignored
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class WikiPage(Base):
+    """Reference world wiki page (explicitly separated from campaign CANON).
+
+    Follows `docs/SETTING-INGESTION.md`: external/imported lore lives as
+    `REFERENCE` unless the DM promotes facts into campaign canon.
+    """
+
+    __tablename__ = "wiki_pages"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    campaign_id = Column(String, ForeignKey("campaigns.id"), nullable=False)
+    title = Column(String, nullable=False)
+    slug = Column(String, default="")
+    category = Column(String, default="lore")
+    setting_preset = Column(String, default="generic")
+    content = Column(Text, default="")
+    source_name = Column(String, default="manual")  # filename / URL / manual
+    status = Column(String, default="REFERENCE")  # REFERENCE | CANON_REF
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

@@ -4578,8 +4578,10 @@ const startFogMode = useCallback(() => {
           )}
           {showSessionLog && (
             <SessionLogHud
+              campaignId={campaignId!}
               sessionId={null}
               sessionTitle=""
+              sessionNumber={null}
               onClose={() => setShowSessionLog(false)}
             />
           )}

@@ -298,6 +298,33 @@ type SessionCreateFields = {
 
 type SessionUpdateFields = Partial<SessionCreateFields> & { status?: string };
 
+export interface SessionLogEntry {
+  id: string;
+  session_id: string;
+  text: string;
+  category: "note" | "event" | "decision" | "combat" | "roleplay";
+  importance: number;
+  created_at: string;
+  updated_at: string;
+}
+
+type SessionLogEntryCreateFields = {
+  text: string;
+  category?: "note" | "event" | "decision" | "combat" | "roleplay";
+  importance?: number;
+};
+
+type SessionLogEntryUpdateFields = Partial<SessionLogEntryCreateFields>;
+
+export interface SceneNote {
+  id: string;
+  scene_id: string;
+  text: string;
+  created_at: string;
+  updated_at: string;
+}
+
+
 export interface Event {
   id: string;
   campaign_id: string;
@@ -956,6 +983,46 @@ export const api = {
       request<Session>(`/campaigns/${campaignId}/sessions/${id}/end`, { method: 'POST' }),
   },
 
+  sessionLog: {
+    list: (campaignId: string, sessionId: string) =>
+      request<SessionLogEntry[]>(`/campaigns/${campaignId}/sessions/${sessionId}/log`),
+    get: (campaignId: string, sessionId: string, entryId: string) =>
+      request<SessionLogEntry>(`/campaigns/${campaignId}/sessions/${sessionId}/log/${entryId}`),
+    create: (campaignId: string, sessionId: string, data: SessionLogEntryCreateFields) =>
+      request<SessionLogEntry>(`/campaigns/${campaignId}/sessions/${sessionId}/log`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+    update: (campaignId: string, sessionId: string, entryId: string, data: SessionLogEntryUpdateFields) =>
+      request<SessionLogEntry>(`/campaigns/${campaignId}/sessions/${sessionId}/log/${entryId}`, {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      }),
+    delete: (campaignId: string, sessionId: string, entryId: string) =>
+      request<{ deleted: boolean; id: string }>(`/campaigns/${campaignId}/sessions/${sessionId}/log/${entryId}`, {
+        method: 'DELETE',
+      }),
+  },
+
+  sceneNotes: {
+    list: (campaignId: string, sceneId: string) =>
+      request<SceneNote[]>(`/campaigns/${campaignId}/scenes/${sceneId}/notes`),
+    create: (campaignId: string, sceneId: string, text: string) =>
+      request<SceneNote>(`/campaigns/${campaignId}/scenes/${sceneId}/notes`, {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      }),
+    update: (campaignId: string, sceneId: string, noteId: string, text: string) =>
+      request<SceneNote>(`/campaigns/${campaignId}/scenes/${sceneId}/notes/${noteId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ text }),
+      }),
+    delete: (campaignId: string, sceneId: string, noteId: string) =>
+      request<{ deleted: boolean; id: string }>(`/campaigns/${campaignId}/scenes/${sceneId}/notes/${noteId}`, {
+        method: 'DELETE',
+      }),
+  },
+
   events: {
     listBySession: (campaignId: string, sessionId: string) =>
       request<Event[]>(`/campaigns/${campaignId}/sessions/${sessionId}/events`),
@@ -1286,6 +1353,52 @@ export const api = {
         `/campaigns/${campaignId}/agents/lore`,
         { question },
       ),
+    search: (
+      campaignId: string,
+      query: string,
+      options?: { limit?: number; include_non_canon?: boolean; setting_preset?: 'generic' | 'fantasy' | 'dark_fantasy' | 'cyberpunk' },
+    ) =>
+      apiPost<{
+        agent_id: string;
+        status: string;
+        data: {
+          query: string;
+          tokens: string[];
+          corrections: Array<{ from: string; to: string; display: string }>;
+          expanded_concepts: string[];
+          graph_path: { from: string; to: string; steps: string[]; relations: string[] } | null;
+          graph_stats: { nodes?: number; edges?: number };
+          capabilities: Record<string, boolean>;
+          hits: Array<{
+            doc_id: string;
+            source_type: string;
+            title: string;
+            snippet: string;
+            score: number;
+            status: string;
+            canon: boolean;
+            entity_id: string;
+            chunk_index: number;
+            metadata: Record<string, string>;
+            match_reasons: string[];
+            related_entities: Array<{ id: string; name: string; type: string; relation: string }>;
+          }>;
+          related_entities: Array<{ id: string; name: string; type: string; relation: string }>;
+          answer: string;
+          total_docs: number;
+          total_chunks: number;
+          elapsed_ms: number;
+          setting_preset: string;
+        } | null;
+        error: string | null;
+      }>(`/campaigns/${campaignId}/agents/search`, {
+        query,
+        limit: options?.limit ?? 8,
+        include_non_canon: options?.include_non_canon ?? false,
+        ...(options?.setting_preset ? { setting_preset: options.setting_preset } : {}),
+      }),
+    searchCapabilities: (campaignId: string) =>
+      request<Record<string, boolean>>(`/campaigns/${campaignId}/agents/search/capabilities`),
     narrate: (campaignId: string, data: { scene_description: string; current_action?: string; characters_present?: string[]; mood_hint?: string }) =>
       apiPost<{ agent_id: string; status: string; data: { narration: string; mood: string; environmental_cues: string[]; suggested_effects: string[] } | null; error: string | null }>(
         `/campaigns/${campaignId}/agents/narrate`,
@@ -1299,6 +1412,43 @@ export const api = {
       request<{ proposals: number; canon_review: number; pending: number }>(
         `/campaigns/${campaignId}/agents/digest`,
       ),
+  },
+
+  wiki: {
+    list: (campaignId: string) =>
+      request<Array<{
+        id: string;
+        campaign_id: string;
+        title: string;
+        slug: string;
+        category: string;
+        setting_preset: string;
+        content: string;
+        source_name: string;
+        status: string;
+        created_at: string | null;
+        updated_at: string | null;
+      }>>(`/campaigns/${campaignId}/wiki`),
+    create: (
+      campaignId: string,
+      data: { title: string; content: string; category?: string; setting_preset?: string; source_name?: string },
+    ) =>
+      apiPost<{ id: string; title: string; status: string }>(`/campaigns/${campaignId}/wiki`, data),
+    importFile: async (campaignId: string, file: File, settingPreset?: string, category?: string) => {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('setting_preset', settingPreset || 'generic');
+      form.append('category', category || 'lore');
+      const res = await fetch(`${API_BASE}/campaigns/${campaignId}/wiki/import`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: form,
+      });
+      if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+      return res.json() as Promise<{ id: string; title: string; source_name: string; status: string }>;
+    },
+    remove: (campaignId: string, pageId: string) =>
+      request<{ deleted: boolean; id: string }>(`/campaigns/${campaignId}/wiki/${pageId}`, { method: 'DELETE' }),
   },
 
   narrative: {

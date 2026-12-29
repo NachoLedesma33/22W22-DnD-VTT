@@ -219,6 +219,11 @@ function ImageSprite({ item, isSelected, onClick, onContextMenu, renderMode = DE
     onDragStart?.({ clientX: e.nativeEvent.clientX, clientY: e.nativeEvent.clientY })
   }
 
+  // Mismo gate que SceneBackgroundImage: el material nace con `map` ya
+  // seteado. Si se renderiza antes con map=undefined, el shader compila sin
+  // USE_MAP y asignar la textura despues no la muestra (plano blanco).
+  if (item.image && !texture) return null
+
   if (horizontal) {
     // Tumbado: el plano yace en XZ (se ve desde arriba). En mode 'map' es la
     // superficie caminable a `surfaceHeight`; si no, es un asset horizontal.
@@ -231,9 +236,25 @@ function ImageSprite({ item, isSelected, onClick, onContextMenu, renderMode = DE
         onContextMenu={(e) => { e.stopPropagation(); onContextMenu?.(e.nativeEvent) }}
         onPointerDown={handlePointerDown}
       >
-        <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[item.scale * sx, item.scale * sy, 1]} renderOrder={isMap ? 2 : 5}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[item.scale * sx, item.scale * sy, 1]} renderOrder={isMap ? undefined : 5}>
           {texture ? <planeGeometry args={[w, h]} /> : <circleGeometry args={[0.4, 32]} />}
-          <meshBasicMaterial map={texture ?? undefined} color="#ffffff" transparent opacity={item.opacity ?? 1} side={THREE.DoubleSide} toneMapped={false} depthWrite={false} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
+          {isMap ? (
+            // Un submapa es un mapa: mismo material que SceneBackgroundImage
+            // (Standard, FrontSide, opaco, escribe depth). Sin esto se ve
+            // desde abajo y no recibe las luces de la escena.
+            <meshStandardMaterial
+              map={texture ?? undefined}
+              color="#ffffff"
+              transparent={(item.opacity ?? 1) < 1}
+              opacity={item.opacity ?? 1}
+              side={THREE.FrontSide}
+              polygonOffset
+              polygonOffsetFactor={-1}
+              polygonOffsetUnits={-1}
+            />
+          ) : (
+            <meshBasicMaterial map={texture ?? undefined} color="#ffffff" transparent opacity={item.opacity ?? 1} side={THREE.DoubleSide} toneMapped={false} depthWrite={false} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
+          )}
         </mesh>
         {isSelected && (
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.005, 0]} scale={[item.scale * sx, item.scale * sy, 1]} renderOrder={6}>

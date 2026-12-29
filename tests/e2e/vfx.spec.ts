@@ -259,7 +259,10 @@ test.describe('VFX', () => {
           .find((m) => m.type === 'vfx' && m.vfx_type === 'fire');
         return vfx?.from && vfx?.to ? JSON.stringify([vfx.from, vfx.to]) : null;
       }, { timeout: 10_000 })
-      .toBe(JSON.stringify([[1, 0.6, 2], [1, 0.6, 2]]));
+      // Sin otros tokens visibles, el "Usar" apunta hacia el facing del token
+      // (rotación 0 → +Z) a AIM_FALLBACK=12 unidades: from != to, si no el
+      // efecto direccional colapsa a un punto.
+      .toBe(JSON.stringify([[1, 0.6, 2], [1, 0.6, 14]]));
 
     expect(manualPosts).toBe(0);
   });

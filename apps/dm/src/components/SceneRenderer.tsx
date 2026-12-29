@@ -1593,16 +1593,24 @@ function vfxEffectScale(effect: VfxEffect, chars: SceneEntity[]): number {
   return s > 0 ? s : 1;
 }
 
-function ScaledVfx({ effect, offsetY, scale, chars }: { effect: VfxEffect; offsetY: number; scale: number; chars: SceneEntity[] }) {
+function ScaledVfx({ effect, offsetY, scale, chars, items }: { effect: VfxEffect; offsetY: number; scale: number; chars: SceneEntity[]; items: SceneItem[] }) {
   const cx = (effect.from[0] + effect.to[0]) / 2;
   const cz = (effect.from[2] + effect.to[2]) / 2;
-  const local = useMemo(
-    () => ({
-      from: [(effect.from[0] - cx) / scale, effect.from[1], (effect.from[2] - cz) / scale] as [number, number, number],
-      to: [(effect.to[0] - cx) / scale, effect.to[1], (effect.to[2] - cz) / scale] as [number, number, number],
-    }),
-    [effect.from, effect.to, cx, cz, scale],
-  );
+  const local = useMemo(() => {
+    // Los tokens sobre un submapa (superficie 'map') se elevan con
+    // surfaceHeightAt; el VFX tiene que seguirlos o queda enterrado bajo el
+    // plano del submapa. La altura va en coords locales del grupo escalado.
+    const hFrom = surfaceHeightAt(effect.from[0], effect.from[2], items);
+    const hTo = surfaceHeightAt(effect.to[0], effect.to[2], items);
+    return {
+      from: [(effect.from[0] - cx) / scale, effect.from[1] + hFrom / scale, (effect.from[2] - cz) / scale] as [number, number, number],
+      to: [(effect.to[0] - cx) / scale, effect.to[1] + hTo / scale, (effect.to[2] - cz) / scale] as [number, number, number],
+      // Piso bajo cada extremo para los decalcos de suelo (discos, anillos,
+      // manchas): sin esto se dibujan a y=0 y un submapa elevado los tapa.
+      groundFromY: hFrom / scale,
+      groundToY: hTo / scale,
+    };
+  }, [effect.from, effect.to, cx, cz, scale, items]);
   const areaPoints = useMemo(() => {
     if (effect.type !== 'arrowrain' && effect.type !== 'hail' && effect.type !== 'chainlightning') return undefined;
     const pts: [number, number][] = [];
@@ -1636,7 +1644,7 @@ function ScaledVfx({ effect, offsetY, scale, chars }: { effect: VfxEffect; offse
   }, [chars, scale, effect.from, effect.to]);
   return (
     <group position={[cx, offsetY, cz]} scale={scale}>
-      <VfxBurst effect={{ ...effect, from: local.from, to: local.to, areaPoints, anchorFromY: anchors.fromY, anchorToY: anchors.toY }} offsetY={0} sizeScale={scale} />
+      <VfxBurst effect={{ ...effect, from: local.from, to: local.to, areaPoints, anchorFromY: anchors.fromY, anchorToY: anchors.toY, groundFromY: local.groundFromY, groundToY: local.groundToY }} offsetY={0} sizeScale={scale} />
     </group>
   );
 }
@@ -2183,7 +2191,7 @@ const SceneRendererImpl = function SceneRenderer({
         </mesh>
       ))}
       {(vfx ?? []).map((e) => (
-        <ScaledVfx key={e.id} effect={e} offsetY={tokenOffY} scale={vfxEffectScale(e, characters)} chars={characters} />
+        <ScaledVfx key={e.id} effect={e} offsetY={tokenOffY} scale={vfxEffectScale(e, characters)} chars={characters} items={renderItems} />
       ))}
       {visibleCharsVisual.map((ch) => {
         const isMovable = movableEntityIds

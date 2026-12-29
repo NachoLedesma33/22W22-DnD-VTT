@@ -35,6 +35,7 @@ if _TEST_DB.exists():
 
 os.environ["ROLEITO_DB_PATH"] = str(_TEST_DB)
 os.environ["ROLEITO_SKIP_SEEDS"] = "1"
+os.environ["ROLEITO_SKIP_RAG_WARMUP"] = "1"
 
 
 def _app():

@@ -302,6 +302,50 @@ class SessionResponse(BaseModel):
         from_attributes = True
 
 
+class SessionLogEntryCreate(BaseModel):
+    text: str
+    category: str = "note"
+    importance: int = 0
+
+
+class SessionLogEntryUpdate(BaseModel):
+    text: Optional[str] = None
+    category: Optional[str] = None
+    importance: Optional[int] = None
+
+
+class SessionLogEntryResponse(BaseModel):
+    id: str
+    session_id: str
+    text: str
+    category: str
+    importance: int
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class SceneNoteCreate(BaseModel):
+    text: str
+
+
+class SceneNoteUpdate(BaseModel):
+    text: Optional[str] = None
+
+
+class SceneNoteResponse(BaseModel):
+    id: str
+    scene_id: str
+    text: str
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class EventCreate(BaseModel):
     session_id: str
     type: str
