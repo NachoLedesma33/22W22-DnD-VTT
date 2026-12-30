@@ -144,3 +144,6 @@ data/tunnel_url.txt
 # La URL publica del tunel: es de esta maquina y cambia por partida
 apps/dm/public/tunnel-url.txt
 apps/dm/dist/tunnel-url.txt
+
+# Frames entrantes para convertir a webp (temporales, no van al repo)
+data/frames-incoming/

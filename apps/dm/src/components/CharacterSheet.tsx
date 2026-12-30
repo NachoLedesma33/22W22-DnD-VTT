@@ -6,6 +6,7 @@ import { api, Character, NPC, InventoryItem, Spell, CampaignAbility } from '@/li
 import AssetTray from './AssetTray';
 import { Activity, Package, Sparkles, Image as ImageIcon } from 'lucide-react';
 import { STATUS_OPTIONS } from '@/lib/statusMarkers';
+import { FrameSelect, type FrameOption } from './FrameSelect';
 import { ABILITY_ICON_OPTIONS, abilityIconView, abilityFallbackGlyph } from '@/lib/abilityIcons';
 
 interface CharacterSheetProps {
@@ -487,26 +488,20 @@ export default function CharacterSheet({
           {entityType === 'character' && !entity.model_path && (
             <div className="space-y-2">
               <div className="flex items-center gap-2">
-                <label htmlFor={`token-frame-${entity.id}`} className="text-[10px] text-[var(--text-secondary)] uppercase tracking-wide">
+                <span className="text-[10px] text-[var(--text-secondary)] uppercase tracking-wide">
                   Marco del token 2D
-                </label>
-                <select
-                  id={`token-frame-${entity.id}`}
-                  className="flex-1 text-[11px] bg-[var(--bg-tertiary)] border border-[var(--bg-tertiary)] rounded px-2 py-1"
-                  value={entity.frame ?? 'none'}
+                </span>
+                <FrameSelect
+                  options={[
+                    ...(frameCatalog as FrameOption[]),
+                    ...(frameAsset
+                      ? [{ id: 'custom', name: frameAsset.name, url: frameAsset.url, type: frameAsset.type }]
+                      : []),
+                  ]}
+                  value={entity.frame === 'custom' ? 'custom' : (entity.frame ?? 'none')}
                   disabled={frameCatalog.length === 0}
-                  onChange={(e) => handleFrameChange(e.target.value)}
-                >
-                  {frameCatalog.length === 0 && (
-                    <option value={entity.frame ?? 'none'}>
-                      {frameCatalogError ? 'Catálogo no disponible' : 'Cargando catálogo…'}
-                    </option>
-                  )}
-                  {frameCatalog.map((frame) => (
-                    <option key={frame.id} value={frame.id}>{frame.name}</option>
-                  ))}
-                  {frameAsset && <option value="custom">{frameAsset.name}</option>}
-                </select>
+                  onChange={(id) => handleFrameChange(id === 'custom' ? 'custom' : id)}
+                />
               </div>
               {frameCatalogError && (
                 <p role="alert" className="text-[10px] text-[var(--danger)]">{frameCatalogError}</p>

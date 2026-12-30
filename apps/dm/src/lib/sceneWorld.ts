@@ -13,6 +13,14 @@ export const WORLD_HALF_SPAN = 10;
 export const MAX_2D_MAP_SCALE = 300;
 export const MAX_3D_MAP_SCALE = 1000;
 
+/**
+ * Factor de render del tamaño de token. `token_scale` se guarda en unidades
+ * " viejas" (1 = orbe de radio 0.4); al dibujar se multiplica por esta base
+ * para que el tamaño original se vea como el antiguo x10 y haya margen de
+ * agrandado por encima. Se aplica una sola vez en SceneRenderer.
+ */
+export const TOKEN_SCALE_BASE = 10;
+
 export function sceneMapScaleMax(backgroundPath: string | null | undefined): number {
   return /\.(glb|gltf)$/i.test(backgroundPath ?? '') ? MAX_3D_MAP_SCALE : MAX_2D_MAP_SCALE;
 }

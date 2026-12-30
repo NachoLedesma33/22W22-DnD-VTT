@@ -10,6 +10,7 @@ import { VfxBurst, VFX_AREA_RADIUS, type VfxEffect } from './VfxBurst';
 import { getRoomSkin, roomBoundsForScene } from '@/lib/roomSkins';
 import { TOKEN_SPRITE_CENTER_Y, tokenModelHeights } from '@/lib/tokenBounds';
 import { isFocusedMapSurface, imageMeta, imageWorldSize, mapSurfaceAt, surfaceHeightAt } from '@/lib/surfaceHeight';
+import { TOKEN_SCALE_BASE } from '@/lib/sceneWorld';
 import { isNewMapFocus } from '@/lib/mapFocus';
 import {
   ParticleField,
@@ -322,7 +323,8 @@ type DragStarter = (
   clientX?: number,
   clientY?: number,
   tokenX?: number,
-  tokenZ?: number
+  tokenZ?: number,
+  tokenScale?: number
 ) => void;
 
 function SceneBackground({ url, mapScale = 1, modelYOffset = 0, offsetX = 0, offsetZ = 0 }: { url: string; mapScale?: number; modelYOffset?: number; offsetX?: number; offsetZ?: number }) {
@@ -623,6 +625,8 @@ function DragController({
     sceneCharId: string;
     /** Presente cuando el drag es de un asset de imagen (no de un token). */
     itemId?: string;
+    /** tokenScale ya escalado por TOKEN_SCALE_BASE (radio de repulsión). */
+    tokenScale?: number;
     offsetX: number;
     offsetZ: number;
     startClientX: number;
@@ -648,9 +652,8 @@ function DragController({
   );
 
   const clampToBackground = useCallback(
-    (v: THREE.Vector3) => {
+    (v: THREE.Vector3, tokenRadius = 0.4) => {
       if (mapSurfaceAt(v.x, v.z, items)) return v;
-      const tokenRadius = 0.4;
       scene.traverse((o) => {
         if (o.name === 'scene-background' && o instanceof THREE.Mesh) {
           const params = (o.geometry as THREE.PlaneGeometry).parameters;
@@ -680,7 +683,7 @@ function DragController({
       hit.z += st.offsetZ;
       // Los assets no se clampean al fondo: un asset en mode 'map' puede ser
       // más grande que el fondo y tiene que poder sobresalir.
-      return st.itemId ? hit : clampToBackground(hit);
+      return st.itemId ? hit : clampToBackground(hit, st.tokenScale ? 0.4 * st.tokenScale : 0.4);
     };
 
     const onPointerMove = (e: PointerEvent) => {
@@ -757,7 +760,7 @@ function DragController({
           newPos.z = (Math.round(newPos.z / gridSize - 0.5) + 0.5) * gridSize;
         }
         if (otherTokens) {
-          const myRadius = 0.4;
+          const myRadius = 0.4 * (st.tokenScale ?? 1);
           for (const other of otherTokens) {
             if (other.sceneCharId === st.sceneCharId) continue;
             const otherRadius = 0.4 * (other.tokenScale ?? 1);
@@ -877,7 +880,7 @@ function DragController({
       __isTokenDragging?: (sceneCharId: string) => boolean;
       __worldToScreen?: (x: number, y: number, z: number) => { x: number; y: number };
     };
-    canvas.__startDrag = (sceneCharId, clientX?, clientY?, tokenX = 0, tokenZ = 0) => {
+    canvas.__startDrag = (sceneCharId, clientX?, clientY?, tokenX = 0, tokenZ = 0, tokenScale: number | undefined = undefined) => {
       let offsetX = 0;
       let offsetZ = 0;
       if (clientX != null && clientY != null) {
@@ -891,6 +894,7 @@ function DragController({
         pending: true,
         active: false,
         sceneCharId,
+        tokenScale,
         offsetX,
         offsetZ,
         startClientX: clientX ?? 0,
@@ -1164,7 +1168,8 @@ function DraggableToken({
             native?.clientX,
             native?.clientY,
             entity.x,
-            entity.z
+            entity.z,
+            entity.tokenScale
           );
         }
       }
@@ -1782,6 +1787,15 @@ const SceneRendererImpl = function SceneRenderer({
   // tokens Y luces pegadas, eliminando el lag de un ciclo WS.
   const visualPos = useVisualInterpolation(characters, draggingId);
 
+  // TOKEN_SCALE_BASE: `token_scale` se guarda en unidades "viejas" (1 = orbe
+  // de radio 0.4). Acá se escala una sola vez para que el tamaño original se
+  // vea como el antiguo x10 y el slider pueda agrandar por encima de eso.
+  // Aplica igual a DM, PlayerView y la preview de SceneDetail.
+  const scaledChars = useMemo(
+    () => characters.map((c) => ({ ...c, tokenScale: (c.tokenScale ?? 1) * TOKEN_SCALE_BASE })),
+    [characters],
+  );
+
   // Las posiciones REALES de los tokens: las escribe el token mismo en cada
   // frame (DraggableToken) y las leen las luces pegadas.
   //
@@ -1801,7 +1815,7 @@ const SceneRendererImpl = function SceneRenderer({
   // arma con esta posicion) se quedaban con la posicion vieja: el halo
   // pegado seguia al token (eso lo mueve el useFrame del LightRenderer ✓)
   // pero la iluminacion de verdad, varios segundos atras ✗.
-  const visibleCharsVisual = characters
+  const visibleCharsVisual = scaledChars
     .filter((c) => c.visible || !readOnly || sensedIds?.has(c.sceneCharId))
     .map((c) => {
       const vp = visualPos.get(c.sceneCharId);
@@ -2191,7 +2205,7 @@ const SceneRendererImpl = function SceneRenderer({
         </mesh>
       ))}
       {(vfx ?? []).map((e) => (
-        <ScaledVfx key={e.id} effect={e} offsetY={tokenOffY} scale={vfxEffectScale(e, characters)} chars={characters} items={renderItems} />
+        <ScaledVfx key={e.id} effect={e} offsetY={tokenOffY} scale={vfxEffectScale(e, scaledChars)} chars={scaledChars} items={renderItems} />
       ))}
       {visibleCharsVisual.map((ch) => {
         const isMovable = movableEntityIds

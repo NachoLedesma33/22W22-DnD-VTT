@@ -470,9 +470,10 @@ test.describe('Character Sheet HUD', () => {
 
     await openSheet(page, campaign.id, scene.id, request, char);
 
-    const frameSelect = page.getByLabel('Marco del token 2D');
-    await expect(frameSelect).toBeVisible();
-    await expect(frameSelect.locator('option[value="1"]')).toHaveCount(1);
+    const frameButton = page.getByRole('button', { name: /Marco del token 2D/ });
+    await expect(frameButton).toBeVisible();
+    await frameButton.click();
+    await expect(page.getByRole('option', { name: '1', exact: true })).toHaveCount(1);
 
     const updatePromise = page.waitForResponse(
       (res) =>
@@ -481,7 +482,7 @@ test.describe('Character Sheet HUD', () => {
         res.status() === 200,
       { timeout: 30_000 },
     );
-    await frameSelect.selectOption('1');
+    await page.getByRole('option', { name: '1', exact: true }).click();
     await updatePromise;
 
     const stored = await request.get(`${BACKEND_URL}/api/campaigns/${campaign.id}/characters/${char.id}`);

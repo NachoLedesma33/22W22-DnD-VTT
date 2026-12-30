@@ -4727,7 +4727,7 @@ const startFogMode = useCallback(() => {
           <input
             type="range"
             min={0.5}
-            max={10}
+            max={30}
             step={0.1}
             value={quickEditChar.token_scale ?? 1}
             onChange={(e) => handleTokenPatch(tokenQuickEdit.sceneCharId, { token_scale: parseFloat(e.target.value) })}

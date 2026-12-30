@@ -100,9 +100,11 @@ test.describe('Picking alineado al plano del mapa', () => {
     // Esperar a que el token monte su useFrame (posicion del Billboard) antes de clickear.
     await page.waitForTimeout(700);
 
-    // TokenSprite aplica +0.6 al grupo y +0.6 al circulo: el sprite visible
-    // esta a entity.y + 1.2 (mas el bob de ~0.04).
-    const screen = await worldToScreen(page, { x: 0, y: OFFSET_Y + 1.2, z: 0 });
+    // TokenSprite duplica el offset: el grupo sube TOKEN_SPRITE_CENTER_Y
+    // (0.5) * tokenScale y la mallaOther otra 0.5 * tokenScale adentro ->
+    // centro a 1.0 * tokenScale sobre la entidad. Con TOKEN_SCALE_BASE (x10)
+    // y token_scale=1 el centro queda a OFFSET_Y + 10 (mas el bob de ~0.4).
+    const screen = await worldToScreen(page, { x: 0, y: OFFSET_Y + 10, z: 0 });
     await page.mouse.click(screen.x, screen.y, { button: 'right' });
     await expect(page.getByTestId('context-menu').first()).toBeVisible({ timeout: 5000 });
     await expect(page.getByRole('button', { name: /Seleccionar Aria Offset/ })).toBeVisible();
