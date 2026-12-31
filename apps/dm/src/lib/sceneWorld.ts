@@ -25,6 +25,15 @@ export function sceneMapScaleMax(backgroundPath: string | null | undefined): num
   return /\.(glb|gltf)$/i.test(backgroundPath ?? '') ? MAX_3D_MAP_SCALE : MAX_2D_MAP_SCALE;
 }
 
+/**
+ * Tope del slider "Tamaño del recurso" (assets sueltos, no el mapa base).
+ * Los assets pueden agrandarse el doble que el mapa: se usan como escenografía
+ * gigante (columnas, árboles, edificios) alrededor de la zona de juego.
+ */
+export function sceneAssetScaleMax(backgroundPath: string | null | undefined): number {
+  return sceneMapScaleMax(backgroundPath) * 2;
+}
+
 /** `map_scale` ausente se trata como escala 1. Alto del mundo en unidades de grilla. */
 export function sceneWorldHeight(mapScale: number | null | undefined): number {
   return WORLD_HALF_SPAN * (mapScale ?? 1);

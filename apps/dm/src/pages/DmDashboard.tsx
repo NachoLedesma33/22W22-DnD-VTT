@@ -27,7 +27,7 @@ import { MELEE_VFX, vfxDurationMs, type VfxType } from '@/lib/vfxParticles';
 import { buildOccluders } from '@/lib/lightOcclusion';
 import { extractFogRegions } from '@/lib/fogMask';
 import { computeReachableCells } from '@/lib/movementRange';
-import { sceneMapScaleMax, sceneWorldHeight, sceneWorldSize } from '@/lib/sceneWorld';
+import { sceneAssetScaleMax, sceneWorldHeight, sceneWorldSize } from '@/lib/sceneWorld';
 import { DEFAULT_RENDER_MODE } from '@/lib/overlayY';
 import BackgroundSelector, { generateBackgroundCSS } from '@/components/BackgroundSelector';
 import SessionLogHud from '@/components/SessionLogHud';
@@ -4341,6 +4341,10 @@ const startFogMode = useCallback(() => {
                         label: i18n.t('dmContext.duplicateAsset', 'Duplicar recurso'),
                         icon: '▢',
                         onClick: () => handleDuplicateSceneItem(itemId),
+                      }, {
+                        label: i18n.t('dmContext.deleteAsset', 'Eliminar recurso'),
+                        icon: '✕',
+                        onClick: () => { handleDeleteItem(itemId); setSelectedItemId(null) },
                       }],
                     })
                   }
@@ -4818,7 +4822,7 @@ const startFogMode = useCallback(() => {
             type="range"
             aria-label={t('dm.resourceSize', 'Tamaño del recurso')}
             min={0.1}
-            max={sceneMapScaleMax(activeScene?.background_path)}
+            max={sceneAssetScaleMax(activeScene?.background_path)}
             step={0.1}
             value={quickEditAsset.scale}
             onChange={(e) => {

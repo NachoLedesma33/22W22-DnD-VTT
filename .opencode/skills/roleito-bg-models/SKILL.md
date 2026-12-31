@@ -24,8 +24,12 @@ description: Carga un modelo 3D nuevo al catálogo de ambientes de fondo (room s
    "
    ```
 
-3. **Calcular `modelScale`** para que el radio aparente sea ~300 (igual que los skyboxes existentes):
-   `modelScale = 300 / radiusFuente`.
+3. **Calcular `modelScale`** para que la **huella final** sea ~12.000 unidades de mundo (referencia: Anime Sky / anime-skybox-4-night, que se ven bien):
+   `huellaFinal = tamañoNaturalDelModelo × modelScale × 20` (el `BACKGROUND_SCALE_BOOST=20` multiplica `modelScale`; la escala final puede crecer más si `fitRoomBackgroundScale` exige cubrir los mapas de la escena).
+   `modelScale = 12000 / (20 × tamañoX_del_modelo)`.
+   - Medir `tamañoX` = bounding box completo del GLB (todos los nodos con su transformación), no solo el primer mesh. `npx gltf-transform inspect scene.glb` reporta `bboxMin/bboxMax` por escena.
+   - ⚠️ Si la huella supera `camera.far` (200.000) el modelo se clipea y no se ve; si es muy menor que el mapa queda diminuto.
+   - `floorOffset`: **el modelo NO se centra** — `<primitive position scale>` pisa el `position.sub(center)` de `prepareRoomBackground`, así que `worldY = floorOffset + escala × localY` (cuando la escala final = baseScale; si `fitRoomBackgroundScale` la agranda, `posY` suma `sizeY×(scale−base)/2`). Para apoyar un punto del modelo en altura mundial `H`: `floorOffset = H − escala × localY_del_piso`. Medir `localY_del_piso` con raycast vertical sobre el GLB (ver `scripts/analyze-skin.mjs`, modo raw=1). `offsetX/offsetZ` compensan el centro del bbox: `offset = −escala × centroLocal` para centrar el modelo en el mapa.
 
 4. **Agregar entrada** en `apps/dm/src/lib/roomSkins.ts` (array `ROOM_SKINS`):
    ```ts

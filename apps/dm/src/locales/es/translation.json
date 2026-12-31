@@ -339,6 +339,7 @@
     "attachLight": "Adjuntar \"{{name}}\"{{mode}}",
     "cone": " (cono)",
     "coneDeg": " (cono {{angle}}°)",
+    "deleteAsset": "Eliminar recurso",
     "detachLight": "Desprender \"{{name}}\"",
     "editLight": "Editar \"{{name}}\"{{mode}}",
     "hidePlayers": "Ocultar a los jugadores",

@@ -48,24 +48,28 @@ describe('roomBoundsForScene', () => {
   });
 
   describe('room skin presentation', () => {
-    it('keeps Oggy at its authored scale instead of applying the global background boost', () => {
-      expect(getRoomSkin('oggys').scaleBoost).toBeUndefined();
+    it('applies the global background boost to Oggy like the other skins', () => {
+      expect(getRoomSkin('oggys').scaleBoost).toBe(BACKGROUND_SCALE_BOOST);
     });
 
-    it('places the map above Oggys playable floor and centers it on the floor footprint', () => {
+    it('places the map on Oggys floor and centers it on the floor footprint', () => {
       const oggy = getRoomSkin('oggys');
-      const modelScale = oggy.modelScale ?? 40;
-      const modelCenterY = 7;
-      const floorTopY = 0.287;
+      // La escala efectiva es modelScale * scaleBoost (RoomBackground la aplica).
+      // Ojo: el render NO centra el modelo (el position del primitive pisa el
+      // offset de prepareRoomBackground): world = floorOffset + local*scale.
+      const modelScale = (oggy.modelScale ?? 40) * (oggy.scaleBoost ?? 1);
+      const floorBottomY = 0;
       const floorLeftX = -13;
-      const floorRightX = 0;
+      const floorRightX = 13;
       const mapPlaneY = (oggy.mapAnchor?.y ?? 0) - 0.01;
-      const platformTopY =
-        (oggy.floorOffset ?? 0) + (floorTopY - modelCenterY) * modelScale;
+      const floorWorldY = (oggy.floorOffset ?? 0) + floorBottomY * modelScale;
       const floorLeft = (oggy.offsetX ?? 0) + floorLeftX * modelScale;
       const floorRight = (oggy.offsetX ?? 0) + floorRightX * modelScale;
 
-      expect(mapPlaneY).toBeGreaterThan(platformTopY);
+      // El piso del cuarto queda ~10 unidades por debajo del mapa (el plano
+      // del mapa no z-fightea con el piso y los tokens pisan el suelo).
+      expect(floorWorldY).toBeCloseTo((oggy.mapAnchor?.y ?? 0) - 10, 0);
+      expect(mapPlaneY).toBeGreaterThanOrEqual(floorWorldY - 1);
       expect(floorLeft).toBeLessThan(oggy.mapAnchor.x);
       expect(floorRight).toBeGreaterThan(oggy.mapAnchor.x);
     });

@@ -339,6 +339,7 @@
     "attachLight": "Attach \"{{name}}\"{{mode}}",
     "cone": " (cone)",
     "coneDeg": " (cone {{angle}}°)",
+    "deleteAsset": "Delete asset",
     "detachLight": "Detach \"{{name}}\"",
     "editLight": "Edit \"{{name}}\"{{mode}}",
     "hidePlayers": "Hide from players",
